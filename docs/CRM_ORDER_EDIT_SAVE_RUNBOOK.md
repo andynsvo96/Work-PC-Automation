@@ -111,6 +111,30 @@ The browser tests include two concurrently loaded order tabs, requests started
 before result polling, locked-stock skips, ignored supplier error text, dry runs,
 and duplicate-submission receipts. Live purchases and macOS remain unverified.
 
+## Push Back due-date extensions
+
+Push Back reads the saved order page before evaluating the deadline, including
+for the 813 report. It skips orders with a populated or unreadable **Absolute
+Latest Date** and reports the order ID and reason in **Queue > View Report**.
+
+An overdue in-house or Mach6 order qualifies when CRM shows free shipping and
+the **Absolute Latest Date** under Sales Notes is confirmed blank. The proposed
+production date is the first business day after the saved production date
+that falls on or after today. The new Due Date is the following business day.
+Push Back saves both dates and appends this Sales Note in one **Save Order** action.
+
+```text
+Pushed back due date to get stock
+Original due date: 11/16/2026
+```
+
+After refreshing, Push Back checks both dates and the saved note before ordering.
+An unclear save stops for review. Push Back makes one extension per order in
+that run. Its fallback to Shipping Bypasser uses the saved Due Date as a
+cutoff. Paid or rush shipping and reviewed subcontractors retain their CRM Due
+Date. Dry runs show the proposed dates without saving or ordering. Restart the
+app and refresh the dashboard to load the report labels.
+
 ## Required Local Setup On A New Computer
 
 1. Install dependencies:

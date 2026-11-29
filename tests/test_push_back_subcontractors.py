@@ -18,6 +18,7 @@ class SubcontractorPushBackTests(unittest.TestCase):
             "order_type": subcontractor_order_type("WSA PROMOTIONS LLC"),
             "subcontractor": "WSA PROMOTIONS LLC (IA)",
             "production_date": date(2026, 11, 30), "due_date": date(2026, 12, 7),
+            "absolute_latest_date": "", "shipping_class": "free",
             "latest_ship_date": date(2026, 12, 3), "latest_ship_date_error": "", **changes,
         }
 

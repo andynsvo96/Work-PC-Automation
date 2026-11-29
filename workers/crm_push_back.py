@@ -1,9 +1,9 @@
 """
 CRM Push Back automation worker.
 
-Push Back moves eligible CRM order production dates out by one business day,
-without changing fulfillment/due dates. Free/ALL subcontractor reports retain
-the saved Production Notes deadline checks used by Shipping Bypasser.
+Push Back can extend an overdue free in-house or Mach6 order's Due Date when its
+Absolute Latest Date is blank. Subcontractor orders retain their saved
+Production Notes deadline checks.
 """
 
 import argparse
@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from datetime import date
 
 from _bootstrap import ensure_project_root_on_path
 
@@ -48,9 +49,11 @@ from crm_order_goods import (
 )
 from crm_shipping_bypasser import (
     _change_crm_production_date,
+    _crm_order_has_free_shipping,
     _extract_order_data,
     _format_date_for_crm,
     _next_business_day_after,
+    _next_business_day_on_or_after,
     _parse_crm_date,
 )
 from crm_validate_address import (
@@ -344,6 +347,7 @@ def _run_shipping_bypasser_with_current_crm_driver(driver, order_id, dry_run=Fal
                 sanmar_driver,
                 order_id,
                 dry_run=dry_run,
+                from_push_back=True,
             )
             if not any(isinstance(item, dict) and item.get("stop_run") for item in report_items):
                 crm_shipping_bypasser_worker._cleanup_after_failed_order(sanmar_driver, order_id, report_items)
@@ -382,7 +386,7 @@ def _shipping_bypass_failure_detail(shipping_bypass):
     return ""
 
 
-def _precheck_row(row, use_saved_deadline=False):
+def _precheck_row(row):
     order_id = str((row or {}).get("orderId") or "").strip()
     row_color = str((row or {}).get("colorLabel") or "").strip().lower()
     if row_color == "lime_green":
@@ -396,50 +400,6 @@ def _precheck_row(row, use_saved_deadline=False):
             ),
             manual_review_required=False,
             row_color=row_color,
-        )
-    if use_saved_deadline:
-        # FREE/ALL subcontractor reports carry customer due dates. Their saved
-        # Production Notes deadline must be checked after opening the order.
-        return None
-    production_date = _production_date_from_row(row)
-    due_date = _fulfillment_date_from_row(row, production_date=production_date)
-    target_date = _next_business_day_after(production_date) if production_date is not None else None
-    if production_date is None:
-        return _result(
-            order_id,
-            False,
-            "missing_production_date",
-            "Skipped before opening because the CRM list row did not expose a production date.",
-            manual_review_required=True,
-            row_text=(row or {}).get("rowText"),
-            row_color=(row or {}).get("colorLabel"),
-        )
-    if due_date is None:
-        return _result(
-            order_id,
-            False,
-            "missing_due_date",
-            "Skipped before opening because the CRM list row did not expose a fulfillment/due date.",
-            manual_review_required=True,
-            production_date=production_date,
-            target_production_date=target_date,
-            row_text=(row or {}).get("rowText"),
-            row_color=(row or {}).get("colorLabel"),
-        )
-    if target_date >= due_date:
-        return _result(
-            order_id,
-            True,
-            "due_date_guard_skipped",
-            (
-                "Skipped before opening because pushing production date from "
-                f"{_date_text(production_date)} to {_date_text(target_date)} would be on or after due date {_date_text(due_date)}."
-            ),
-            manual_review_required=False,
-            production_date=production_date,
-            target_production_date=target_date,
-            due_date=due_date,
-            row_color=(row or {}).get("colorLabel"),
         )
     return None
 
@@ -742,11 +702,13 @@ def _verify_subcontractor_push_back_state(current, expected, target_date):
         raise RuntimeError("Push Back production must be before LATEST SHIP DATE; no stock was ordered.")
 
 
-def _change_crm_production_date_with_retry(driver, order_id, target_date, processing_filter, list_url, expected_order=None):
+def _change_crm_production_date_with_retry(driver, order_id, target_date, processing_filter, list_url, expected_order=None, expected_due_date=None):
     save_options = {}
     if expected_order is not None:
         _verify_subcontractor_push_back_state(_extract_order_data(driver, order_id), expected_order, target_date)
         save_options["expected_due_date"] = expected_order["due_date"]
+    elif expected_due_date is not None:
+        save_options["expected_due_date"] = expected_due_date
     try:
         return _change_crm_production_date(driver, order_id, target_date, **save_options), 0, None
     except Exception as first_error:
@@ -755,6 +717,10 @@ def _change_crm_production_date_with_retry(driver, order_id, target_date, proces
             "Refreshing the order once and retrying."
         )
         refreshed = _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, list_url)
+        if expected_due_date is not None and (
+            refreshed.get("due_date") != expected_due_date or refreshed.get("absolute_latest_date") != ""
+        ):
+            raise RuntimeError("CRM Due Date or Absolute Latest Date changed before the Push Back retry.")
         if expected_order is not None:
             _verify_subcontractor_push_back_state(refreshed, expected_order, target_date)
         refreshed_date = refreshed.get("production_date")
@@ -774,21 +740,29 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
     if not order_id:
         raise RuntimeError("Push Back row did not include an order ID.")
 
-    precheck = _precheck_row(row, use_saved_deadline=True) if _normalize_processing_filter(processing_filter) in {"free", "all"} else _precheck_row(row)
+    precheck = _precheck_row(row)
     if precheck is not None:
         return precheck
 
     row_production_date = _production_date_from_row(row)
     row_due_date = _fulfillment_date_from_row(row, production_date=row_production_date)
-    row_target_date = _next_business_day_after(row_production_date) if row_production_date is not None else None
     _publish_status(f"Opening CRM order {order_id} for Push Back.", stage="opening_order", order_id=order_id)
     data = _open_and_read_order(driver, order_id, processing_filter, list_url)
     production_date = data.get("production_date") or row_production_date
     due_date = data.get("due_date") or row_due_date
+    absolute_latest_date = data.get("absolute_latest_date")
+    if absolute_latest_date != "":
+        return _result(
+            order_id, False,
+            "absolute_latest_date_skipped" if absolute_latest_date else "absolute_latest_date_unavailable",
+            f"Order {order_id} skipped because Absolute Latest Date is set to {absolute_latest_date}."
+            if absolute_latest_date else f"Order {order_id} skipped because Absolute Latest Date could not be verified.",
+            manual_review_required=True, absolute_latest_date=absolute_latest_date,
+        )
     subcontractor_deadline = bool(crm_shipping_bypasser_worker.subcontractor_destination(data.get("order_type")))
     deadline = data.get("latest_ship_date") if subcontractor_deadline else due_date
     deadline_label = "LATEST SHIP DATE" if subcontractor_deadline else "due date"
-    target_date = _next_business_day_after(production_date) if production_date is not None else row_target_date
+    target_date = _next_business_day_after(production_date) if production_date is not None else None
 
     if production_date is None:
         return _result(
@@ -819,6 +793,18 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             (data.get("latest_ship_date_error") or "Push Back could not confirm the newest saved LATEST SHIP DATE.") + " No production date was changed or stock ordered.",
             manual_review_required=True, production_date=production_date, due_date=due_date,
         )
+    original_due_date = data.get("due_date")
+    today = date.today()
+    extended_due_date = None
+    if (
+        data.get("order_type") in {"inhouse", "mach6"}
+        and original_due_date is not None and original_due_date < today
+        and data.get("production_date") is not None
+        and _crm_order_has_free_shipping(driver)
+    ):
+        target_date = max(target_date, _next_business_day_on_or_after(today))
+        extended_due_date = _next_business_day_after(target_date)
+        deadline = extended_due_date
     if target_date >= deadline:
         return _result(
             order_id,
@@ -856,18 +842,20 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
         _publish_status(f"Checking stock order readiness for CRM order {order_id}.", stage="checking_stock_order", order_id=order_id)
         stock_results = _run_order_goods_with_push_back_status(driver, order_id, dry_run=True)
         stock_success = _stock_order_success(stock_results)
+        extension_text = f"extend the due date to {_date_text(extended_due_date)}, " if extended_due_date else ""
         return _result(
             order_id,
             stock_success,
             "push_back_ready_stock_ready" if stock_success else "push_back_ready_stock_failed",
             (
                 f"Dry run would push production date from {_date_text(production_date)} to {_date_text(target_date)}, "
-                f"then order stock. {_stock_order_summary(stock_results, dry_run=True)}"
+                f"{extension_text}then order stock. {_stock_order_summary(stock_results, dry_run=True)}"
             ),
             manual_review_required=False,
             production_date=production_date,
             target_production_date=target_date,
             due_date=due_date,
+            target_due_date=extended_due_date,
             row_color=(row or {}).get("colorLabel"),
             stock_order_attempted=True,
             stock_order_dry_run=True,
@@ -881,15 +869,19 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
     saved_production_dates = []
     total_save_retry_count = 0
     save_retry_errors = []
+    due_date_details = {}
+    extension_summary = ""
 
     while True:
-        target_date = _next_business_day_after(current_production_date)
+        extend_now = extended_due_date is not None and not saved_production_dates
+        if not extend_now:
+            target_date = _next_business_day_after(current_production_date)
         if target_date >= deadline:
             return _result(
                 order_id,
                 False,
                 "push_back_no_purchase_plan_due_date_reached",
-                f"Order needs extension: production must be before LATEST SHIP DATE {_date_text(deadline)}." if subcontractor_deadline else "Order need extension",
+                f"Order needs extension: production must be before LATEST SHIP DATE {_date_text(deadline)}." if subcontractor_deadline else f"{extension_summary}CRM found no purchase plan before the due date. Review the order.",
                 manual_review_required=True,
                 production_date=original_production_date,
                 saved_production_date=current_production_date,
@@ -902,6 +894,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                 stock_order_attempted=True,
                 stock_order_success=False,
                 stock_order_attempts=stock_order_attempts,
+                **due_date_details,
             )
 
         _publish_status(
@@ -909,14 +902,30 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             stage="saving_order",
             order_id=order_id,
         )
-        saved_date, save_retry_count, save_retry_error = _change_crm_production_date_with_retry(
-            driver,
-            order_id,
-            target_date,
-            processing_filter,
-            list_url,
-            **({"expected_order": data} if subcontractor_deadline else {}),
-        )
+        if extend_now:
+            note = f"Pushed back due date to get stock\nOriginal due date: {original_due_date:%m/%d/%Y}"
+            try:
+                saved_date = _change_crm_production_date(
+                    driver, order_id, target_date,
+                    expected_due_date=original_due_date,
+                    due_date_extension=(extended_due_date, note, production_date),
+                )
+            except Exception as error:
+                return _result(
+                    order_id, False, "push_back_due_date_extension_unverified",
+                    f"Review order {order_id} before retrying. Push Back could not confirm the due-date extension "
+                    f"from {_date_text(original_due_date)} to {_date_text(extended_due_date)} and its Sales Note. {error}",
+                    original_due_date=original_due_date, target_due_date=extended_due_date,
+                )
+            due_date = extended_due_date
+            due_date_details = {"original_due_date": original_due_date}
+            extension_summary = f"Extended due date from {_date_text(original_due_date)} to {_date_text(due_date)} and verified the Sales Note. "
+            save_retry_count, save_retry_error = 0, None
+        else:
+            saved_date, save_retry_count, save_retry_error = _change_crm_production_date_with_retry(
+                driver, order_id, target_date, processing_filter, list_url,
+                **({"expected_order": data} if subcontractor_deadline else {"expected_due_date": original_due_date}),
+            )
         saved_production_dates.append(saved_date)
         total_save_retry_count += int(save_retry_count or 0)
         if save_retry_error:
@@ -951,6 +960,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                 "push_back_shipping_bypass_ordered" if bypass_success else "push_back_shipping_bypass_failed",
                 (
                     f"Pushed production date from {_date_text(original_production_date)} to {_date_text(saved_date)}. "
+                    f"{extension_summary}"
                     "CRM rejected Auto Ordering because shipment cost exceeded the configured percentage, so Push Back "
                     f"ran Shipping Bypasser. {shipping_bypass.get('message') or ''} {bypass_failure_detail}"
                 ).strip(),
@@ -967,6 +977,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                 stock_order_results=normalized_stock_results,
                 stock_order_attempts=stock_order_attempts,
                 shipping_bypass=shipping_bypass,
+                **due_date_details,
             )
 
         if _stock_order_has_outcome(stock_results, "auto_order_no_purchase_plan"):
@@ -1008,7 +1019,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             order_id,
             stock_success,
             "push_back_saved_stock_ordered" if stock_success else "push_back_saved_stock_failed",
-            f"Pushed production date from {_date_text(original_production_date)} to {_date_text(saved_date)}. {stock_summary}",
+            f"Pushed production date from {_date_text(original_production_date)} to {_date_text(saved_date)}. {extension_summary}{stock_summary}",
             manual_review_required=not stock_success,
             production_date=original_production_date,
             target_production_date=target_date,
@@ -1022,6 +1033,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             stock_order_success=stock_success,
             stock_order_results=normalized_stock_results,
             stock_order_attempts=stock_order_attempts,
+            **due_date_details,
         )
 
 
@@ -1517,17 +1529,7 @@ def _run_single(order_id, processing_filter="rush", dry_run=False, profile_path=
                 headless_mode=headless_mode,
                 profile_label=f"CRM push back single {normalized_order_id}",
             )
-            data = _open_and_read_order(driver, normalized_order_id, normalized_filter, target_url)
-            production_date = data.get("production_date")
-            due_date = data.get("due_date")
-            row = {
-                "orderId": normalized_order_id,
-                "rowText": "",
-                "productionText": f"Production Date: {_date_text(production_date)}",
-                "colorLabel": None,
-            }
-            if due_date is not None:
-                row["rowText"] = f"Due Date: {_date_text(due_date)}"
+            row = {"orderId": normalized_order_id}
             item = _run_order_with_driver(driver, row, normalized_filter, target_url, dry_run=dry_run)
             item["duration_seconds"] = _elapsed_seconds(started_at)
             payload = {

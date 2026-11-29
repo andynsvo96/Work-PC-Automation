@@ -5753,6 +5753,10 @@ def _crm_order_goods_outcome_label(outcome, success):
         return "Ready"
     if key == "push_back_ready_stock_failed":
         return "Stock dry run needs attention"
+    if key == "absolute_latest_date_skipped":
+        return "Skipped (Absolute Latest Date)"
+    if key == "absolute_latest_date_unavailable":
+        return "Skipped (date unavailable)"
     if key in {"due_date_guard_skipped", "stock_already_ordered_skipped", "max_rush_lime_green_skipped", "missing_production_date", "missing_due_date", "missing_order_production_date", "missing_order_due_date"}:
         return "Skipped"
     if key in {"sanmar_cart_not_empty", "eta_on_or_after_due_date", "no_single_warehouse", "multiple_warehouses", "checkout_warehouse_mismatch", "sanmar_product_mismatch"}:
@@ -9769,6 +9773,10 @@ def _build_crm_push_back_order_results(payload):
                 "target_production_date": item.get("target_production_date"),
                 "saved_production_date": item.get("saved_production_date"),
                 "due_date": item.get("due_date"),
+                "original_due_date": item.get("original_due_date"),
+                "target_due_date": item.get("target_due_date"),
+                "absolute_latest_date": item.get("absolute_latest_date"),
+                "manual_review_required": bool(item.get("manual_review_required")),
                 "stock_order_attempted": bool(item.get("stock_order_attempted")),
                 "stock_order_success": item.get("stock_order_success") if item.get("stock_order_attempted") else None,
                 "stock_order_results": item.get("stock_order_results") if isinstance(item.get("stock_order_results"), list) else None,

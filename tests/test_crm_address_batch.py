@@ -2854,6 +2854,7 @@ class CrmPushBackTests(unittest.TestCase):
         mock_open.return_value = {
             "production_date": crm_shipping_bypasser.datetime(2026, 6, 30).date(),
             "due_date": crm_shipping_bypasser.datetime(2026, 7, 3).date(),
+            "absolute_latest_date": "",
         }
 
         result = crm_push_back._run_order_with_driver(mock.Mock(), row, "rush", "https://crm.example/report")
@@ -2931,6 +2932,7 @@ class CrmPushBackTests(unittest.TestCase):
             return_value={
                 "production_date": crm_shipping_bypasser.datetime(2026, 7, 20).date(),
                 "due_date": crm_shipping_bypasser.datetime(2026, 7, 24).date(),
+                "absolute_latest_date": "",
             },
         ), mock.patch.object(
             crm_push_back,
@@ -2939,7 +2941,7 @@ class CrmPushBackTests(unittest.TestCase):
         ), mock.patch.object(
             crm_push_back,
             "_change_crm_production_date_with_retry",
-            side_effect=lambda _driver, _order_id, target, _filter, _url: (target, 0, None),
+            side_effect=lambda _driver, _order_id, target, _filter, _url, **_options: (target, 0, None),
         ) as change_date, mock.patch.object(
             crm_push_back,
             "_run_order_goods_with_push_back_status",
@@ -2975,6 +2977,7 @@ class CrmPushBackTests(unittest.TestCase):
             return_value={
                 "production_date": crm_shipping_bypasser.datetime(2026, 7, 20).date(),
                 "due_date": crm_shipping_bypasser.datetime(2026, 7, 22).date(),
+                "absolute_latest_date": "",
             },
         ), mock.patch.object(
             crm_push_back,
@@ -2983,7 +2986,7 @@ class CrmPushBackTests(unittest.TestCase):
         ), mock.patch.object(
             crm_push_back,
             "_change_crm_production_date_with_retry",
-            side_effect=lambda _driver, _order_id, target, _filter, _url: (target, 0, None),
+            side_effect=lambda _driver, _order_id, target, _filter, _url, **_options: (target, 0, None),
         ), mock.patch.object(
             crm_push_back,
             "_run_order_goods_with_push_back_status",
@@ -2994,7 +2997,7 @@ class CrmPushBackTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["outcome"], "push_back_no_purchase_plan_due_date_reached")
         self.assertEqual(result["saved_production_date"], "2026-07-21")
-        self.assertEqual(result["message"], "Order need extension")
+        self.assertIn("CRM found no purchase plan before the due date", result["message"])
 
     def test_push_back_routes_shipment_cost_failure_to_shipping_bypasser(self):
         row = {
@@ -3014,6 +3017,7 @@ class CrmPushBackTests(unittest.TestCase):
             return_value={
                 "production_date": crm_shipping_bypasser.datetime(2026, 7, 20).date(),
                 "due_date": crm_shipping_bypasser.datetime(2026, 7, 24).date(),
+                "absolute_latest_date": "",
             },
         ), mock.patch.object(
             crm_push_back,
@@ -3022,7 +3026,7 @@ class CrmPushBackTests(unittest.TestCase):
         ), mock.patch.object(
             crm_push_back,
             "_change_crm_production_date_with_retry",
-            side_effect=lambda _driver, _order_id, target, _filter, _url: (target, 0, None),
+            side_effect=lambda _driver, _order_id, target, _filter, _url, **_options: (target, 0, None),
         ), mock.patch.object(
             crm_push_back,
             "_run_order_goods_with_push_back_status",
@@ -3058,6 +3062,7 @@ class CrmPushBackTests(unittest.TestCase):
             return_value={
                 "production_date": crm_shipping_bypasser.datetime(2026, 7, 20).date(),
                 "due_date": crm_shipping_bypasser.datetime(2026, 7, 24).date(),
+                "absolute_latest_date": "",
             },
         ), mock.patch.object(
             crm_push_back,
@@ -3066,7 +3071,7 @@ class CrmPushBackTests(unittest.TestCase):
         ), mock.patch.object(
             crm_push_back,
             "_change_crm_production_date_with_retry",
-            side_effect=lambda _driver, _order_id, target, _filter, _url: (target, 0, None),
+            side_effect=lambda _driver, _order_id, target, _filter, _url, **_options: (target, 0, None),
         ), mock.patch.object(
             crm_push_back,
             "_run_order_goods_with_push_back_status",

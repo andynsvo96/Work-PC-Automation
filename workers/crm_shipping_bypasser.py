@@ -8,6 +8,7 @@ order, then records the same PO in CRM under Manual Order.
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -956,7 +957,7 @@ function ownText(node) {
     .map((child) => child.textContent)
     .join(' '));
 }
-const bodyText = normalize(document.body && (document.body.innerText || document.body.textContent));
+const bodyText = document.body ? document.body.innerText : '';
 const all = Array.from(document.querySelectorAll('body *')).filter(isVisible).map((node) => {
   const rect = node.getBoundingClientRect();
   return {
@@ -1140,6 +1141,17 @@ return {
 """
 
 
+def _absolute_latest_date_from_text(text):
+    # The value may be on the label's line or below it. Require the next
+    # field to be visible before treating an empty value as confirmed blank.
+    labels = list(re.finditer(r"^[ \t]*Absolute Latest Date[ \t]*:", str(text or ""), re.I | re.M))
+    if len(labels) != 1:
+        return None
+    remainder = text[labels[0].end():]
+    following = re.search(r"^[ \t]*Event Date[ \t]*:", remainder, re.I | re.M)
+    return _normalize_text(remainder[:following.start()]) if following else None
+
+
 def _extract_order_data(driver, order_id, tab_context=None):
     if refresh_if_crm_challenge_attempts_exceeded(driver, f"Shipping Bypasser CRM order {order_id}", top_level=False):
         time.sleep(1)
@@ -1248,6 +1260,7 @@ def _extract_order_data(driver, order_id, tab_context=None):
         "order_type": order_type,
         "latest_ship_date": latest_ship_date,
         "latest_ship_date_error": latest_ship_date_error,
+        "absolute_latest_date": _absolute_latest_date_from_text(data.get("bodyText")),
         "shipping_class": shipping_class,
         "stock_tab_index": tab_context.get("stock_tab_index"),
         "stock_tab_count": tab_context.get("stock_tab_count"),
@@ -4859,13 +4872,17 @@ def _parse_sanmar_eta(value):
         return None
 
 
-def _set_crm_edit_date_field(driver, label_text, target_date, allow_previous_days=0):
+CRM_DUE_DATE_EDITOR_SELECTOR = 'input[name="Fulfillment Date"],input[ng-model="order.getResource().fulfillmentDate"]'
+
+
+def _set_crm_edit_date_field(driver, label_text, target_date, allow_previous_days=0, *, selector=None):
     target = _format_date_for_crm_input(target_date)
     iso_target = _format_date_for_crm(target_date)
     script = r"""
 const labelText = String(arguments[0] || '');
 const target = String(arguments[1] || '');
 const isoTarget = String(arguments[2] || '');
+const selector = arguments[3];
 const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 function isVisible(node) {
   if (!node) return false;
@@ -4889,8 +4906,11 @@ const labels = Array.from(document.querySelectorAll('body *'))
   .map((node) => ({ node, text: ownText(node) || normalize(node.innerText || node.textContent) }))
   .filter((item) => labelRx.test(item.text) || normalize(item.text).toLowerCase() === labelText.toLowerCase())
   .sort((a, b) => a.text.length - b.text.length);
-let best = null;
+const exactInputs = selector ? Array.from(document.querySelectorAll(selector)).filter(isVisible) : [];
+if (selector && exactInputs.length !== 1) return { success: false, message: labelText + ' input is missing or ambiguous' };
+let best = selector ? { input: exactInputs[0], score: 0 } : null;
 for (const item of labels) {
+  if (selector) break;
   const labelRect = item.node.getBoundingClientRect();
   for (let scope = item.node.parentElement, depth = 0; scope && scope !== document.body && depth < 5; scope = scope.parentElement, depth += 1) {
     const inputs = Array.from(scope.querySelectorAll('input:not([type="hidden"])')).filter(isVisible);
@@ -4964,7 +4984,7 @@ if (normalize(input.value) !== target && normalize(input.value) !== isoTarget) {
 const value = normalize(input.value);
 return { success: value === target || value === isoTarget, value, score: best.score, desired, modelName };
 """
-    result = driver.execute_script(script, label_text, target, iso_target)
+    result = driver.execute_script(script, label_text, target, iso_target, selector)
     if not isinstance(result, dict) or not result.get("success"):
         value = result.get("value") if isinstance(result, dict) else ""
         actual_date = _parse_crm_date(value)
@@ -5107,24 +5127,87 @@ def _reload_crm_order_for_production_verify(driver, order_id):
     return bool(_wait_for_order_goods_page_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT)))
 
 
-def _change_crm_production_date(driver, order_id, target_date, expected_due_date=None):
+def _crm_editor_due_date(driver):
+    value = driver.execute_script(r"""
+const fields = Array.from(document.querySelectorAll(arguments[0]))
+  .filter(input => input.getBoundingClientRect().width && input.getBoundingClientRect().height);
+return fields.length === 1 ? fields[0].value : '';
+""", CRM_DUE_DATE_EDITOR_SELECTOR)
+    return _parse_crm_date(value)
+
+
+def _crm_order_has_free_shipping(driver):
+    from crm_product_separator import _order_scope
+
+    try:
+        charge = _order_scope(driver, "return r.shippingCharges;")
+    except Exception:
+        return False
+    # Read the order's charge, where a note or a shipping quote cannot be
+    # mistaken for the customer's actual shipping price.
+    return bool(re.fullmatch(r"0+(?:\.0+)?", str(charge).strip()))
+
+
+def _stage_crm_sales_note(driver, note):
+    from crm_product_separator import _order_scope
+
+    staged = _order_scope(driver, r"""
+        const note = arguments[0];
+        const draft = String(r.addSalesNotes || '');
+        const after = draft.includes(note) ? draft : draft.trim() ? draft + '\n' + note : note;
+        runInAngular(s, () => {
+            r.addSalesNotes = after;
+            if (s.order.setAddSalesNotes) s.order.setAddSalesNotes(after);
+        });
+        return String(s.order.getResource().addSalesNotes || '') === after;
+    """, note)
+    if staged is not True:
+        raise RuntimeError("CRM could not stage the due-date extension Sales Note in the editor.")
+
+
+def _crm_sales_note_saved(driver, note):
+    from crm_product_separator import _order_scope
+
+    notes = _order_scope(driver, "return [r.salesNotes || '', r.filteredSalesNotes || ''];")
+    return isinstance(notes, list) and any(
+        _normalize_text(note) in _normalize_text(html.unescape(re.sub(r"<[^>]*>", " ", str(value))))
+        for value in notes
+    )
+
+
+def _change_crm_production_date(driver, order_id, target_date, expected_due_date=None, due_date_extension=None):
+    saved_due_date = expected_due_date
+    if due_date_extension is not None:
+        saved_due_date, sales_note, original_production_date = due_date_extension
+        current = _extract_order_data(driver, order_id)
+        if (
+            current.get("due_date") != expected_due_date
+            or current.get("absolute_latest_date") != ""
+            or not _crm_order_has_free_shipping(driver)
+            or current.get("order_type") not in {"inhouse", "mach6"}
+            or current.get("production_date") != original_production_date
+        ):
+            raise RuntimeError("CRM dates, shipping, or Absolute Latest Date changed before the extension. Review the current order.")
     edit = _find_clickable_by_text(driver, r"edit\s+order")
     if edit is None:
         raise RuntimeError("CRM edit order button was not found for production date update.")
     _click_with_fallback(driver, edit)
     time.sleep(1.0)
+    if due_date_extension is not None:
+        if _crm_editor_due_date(driver) != expected_due_date:
+            raise RuntimeError("CRM Due Date changed or could not be verified in the editor.")
+        _set_crm_edit_date_field(driver, "Due Date", saved_due_date, selector=CRM_DUE_DATE_EDITOR_SELECTOR)
     saved_target_date = _set_crm_edit_date_field(driver, "Production Date", target_date)
     _wait_for_crm_shipping_method_selection(driver, timeout=25)
     _acknowledge_crm_production_date_warning(driver, timeout=12)
     _wait_for_crm_shipping_method_selection(driver, timeout=6, initial_grace=1)
-    if expected_due_date is not None:
-        due_value = driver.execute_script(r"""
-const fields = Array.from(document.querySelectorAll('input[name="Fulfillment Date"],input[ng-model="order.getResource().fulfillmentDate"]'))
-  .filter(input => input.getBoundingClientRect().width && input.getBoundingClientRect().height);
-return fields.length === 1 ? fields[0].value : '';
-""")
-        if _parse_crm_date(due_value) != expected_due_date:
-            raise RuntimeError("CRM Due Date changed or could not be verified in the editor. The order was not saved; review before purchasing.")
+    if saved_due_date is not None and _crm_editor_due_date(driver) != saved_due_date:
+        raise RuntimeError("CRM Due Date changed or could not be verified in the editor. The order was not saved; review before purchasing.")
+    if due_date_extension is not None:
+        page_text = driver.execute_script("return document.body ? document.body.innerText : '';")
+        if not _crm_order_has_free_shipping(driver) or _absolute_latest_date_from_text(page_text):
+            raise RuntimeError("CRM shipping or Absolute Latest Date changed in the editor. The order was not saved.")
+        _stage_crm_sales_note(driver, sales_note)
     save = _find_clickable_by_text(driver, r"save\s+order")
     if save is None:
         raise RuntimeError("CRM save order button was not found after production date update.")
@@ -5136,12 +5219,21 @@ return fields.length === 1 ? fields[0].value : '';
     _wait_for_text(driver, r"edit\s+order", timeout=25)
     seen_values = []
     for _attempt in range(2):
-        _reload_crm_order_for_production_verify(driver, order_id)
+        reloaded = _reload_crm_order_for_production_verify(driver, order_id)
+        if due_date_extension is not None and not reloaded:
+            raise RuntimeError("CRM could not be reloaded to verify the extended dates and Sales Note.")
         refreshed = _extract_order_data(driver, order_id)
         actual_date = refreshed.get("production_date")
-        if expected_due_date is not None and refreshed.get("due_date") != expected_due_date:
+        if saved_due_date is not None and refreshed.get("due_date") != saved_due_date:
             raise RuntimeError("CRM Due Date changed after the production-date save. Review the saved order before purchasing.")
         if actual_date == saved_target_date:
+            if due_date_extension is not None and (
+                refreshed.get("absolute_latest_date") != ""
+                or not _crm_order_has_free_shipping(driver)
+                or refreshed.get("order_type") != current.get("order_type")
+                or not _crm_sales_note_saved(driver, sales_note)
+            ):
+                raise RuntimeError("CRM shipping, Absolute Latest Date, or the saved Sales Note could not be confirmed after the extension.")
             return saved_target_date
         seen_values.append(actual_date.isoformat() if hasattr(actual_date, "isoformat") else str(actual_date or "blank"))
         time.sleep(1.0)
@@ -6083,7 +6175,7 @@ def _nj_shipping_failure(order, group, shipping_state, stock_buffer):
     if shipping.get("ship_mode") != "ship" or eta is None:
         return _result(order["order_id"], False, "sanmar_ups_unavailable", "ADD stock delivery dates could not be confirmed. No ADD stock was ordered.")
     target = _shipping_bypasser_production_target_for_eta(eta)
-    if order.get("shipping_class") == "free" and eta > order["due_date"]:
+    if _can_extend_shipping_due_date(order, eta, order["due_date"]):
         return None
     if target >= order["due_date"]:
         return _result(
@@ -6147,13 +6239,18 @@ def _apply_nj_shipping_dates(crm_driver, order, shipping_state):
     if eta is None:
         return
     production_target = _shipping_bypasser_production_target_for_eta(eta)
-    if order.get("shipping_class") == "free" and eta > order["due_date"]:
+    if _can_extend_shipping_due_date(order, eta, order["due_date"]):
         due_target = _next_business_day_on_or_after(eta)
         if due_target <= production_target:
             due_target = _next_business_day_after(production_target)
         order["due_date"] = _change_crm_due_date(crm_driver, order["order_id"], due_target)
     if production_target > order["production_date"]:
-        order["production_date"] = _change_crm_production_date(crm_driver, order["order_id"], production_target)
+        options = {"expected_due_date": order["due_date"]} if order.get("from_push_back") else {}
+        order["production_date"] = _change_crm_production_date(crm_driver, order["order_id"], production_target, **options)
+
+
+def _can_extend_shipping_due_date(order, eta, deadline):
+    return not order.get("from_push_back") and order.get("shipping_class") == "free" and eta > deadline
 
 
 class _CrmProductionNotePersistenceError(RuntimeError):
@@ -6384,6 +6481,7 @@ def _process_open_order(
     stock_tab_context=None,
     allow_low_stock_buffer=False,
     allow_nj_only_pickup=False,
+    from_push_back=False,
 ):
     _require_crm_order_ready_once_with_refresh(crm_driver, order_id)
     stock_tab_label = _stock_tab_summary_label(stock_tab_label)
@@ -6437,6 +6535,14 @@ def _process_open_order(
         if stock_tab_count and stock_tab_count > 1 and stock_tab_index:
             _activate_stock_tab(crm_driver, int(stock_tab_index) - 1)
         order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context)
+    if from_push_back:
+        if order.get("absolute_latest_date") != "":
+            return done(_result(
+                order_id, False, "absolute_latest_date_skipped",
+                f"Skipped Shipping Bypasser for order {order_id}. Absolute Latest Date is set or could not be verified.",
+                retryable=False,
+            ))
+        order["from_push_back"] = True
     nj_receipt = _load_nj_stock_order(order_id, order.get("po"))
     if nj_receipt:
         return done(_process_nj_stock_order(crm_driver, sanmar_driver, order, receipt=nj_receipt, dry_run=dry_run))
@@ -6692,7 +6798,7 @@ def _process_open_order(
         production_target = _shipping_bypasser_production_target_for_eta(eta)
         if new_subcontractor:
             production_target = max(production_target, order["production_date"])
-        free_due_extension = not new_subcontractor and order.get("shipping_class") == "free" and eta > deadline
+        free_due_extension = not new_subcontractor and _can_extend_shipping_due_date(order, eta, deadline)
         if (
             plan_attempt
             or multi_warehouse
@@ -6771,7 +6877,7 @@ def _process_open_order(
                 production_target = max(production_target, order["production_date"])
             late_outcome = "eta_after_latest_ship_date" if new_subcontractor else "eta_after_due_date"
             if eta > deadline:
-                if not new_subcontractor and order.get("shipping_class") == "free":
+                if not new_subcontractor and _can_extend_shipping_due_date(order, eta, deadline):
                     # Free-ship orders may be moved out to receive stock; paid/rush orders may not.
                     due_target = _next_business_day_on_or_after(eta)
                     if due_target <= production_target:
@@ -6824,14 +6930,14 @@ def _process_open_order(
                 try:
                     if dry_run:
                         order["proposed_production_date"] = production_target
-                    elif new_subcontractor:
+                    elif new_subcontractor or from_push_back:
                         order["production_date"] = _change_crm_production_date(
                             crm_driver, order_id, production_target, expected_due_date=order["due_date"],
                         )
                     else:
                         order["production_date"] = _change_crm_production_date(crm_driver, order_id, production_target)
                 except RuntimeError as exc:
-                    if new_subcontractor or "production date did not persist" in str(exc).lower():
+                    if new_subcontractor or from_push_back or "production date did not persist" in str(exc).lower():
                         return done(_result(
                             order_id,
                             False,
@@ -6946,7 +7052,7 @@ def _process_open_order(
     ))
 
 
-def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, allow_low_stock_buffer=False, allow_nj_only_pickup=False):
+def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, allow_low_stock_buffer=False, allow_nj_only_pickup=False, *, from_push_back=False):
     normalized_order_id = _normalize_target_order_id(order_id)
     if not normalized_order_id:
         raise RuntimeError("Order ID must be a 7-digit value or CRM order URL.")
@@ -6992,6 +7098,7 @@ def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, 
                 detected_design_tab_numbers=tab_number_hints,
             )
         ]
+    push_back_options = {"from_push_back": True} if from_push_back else {}
     if tab_count <= 1:
         tab_label = _stock_tab_summary_label((tabs[0] or {}).get("label")) if tabs else ""
         result = _process_open_order(
@@ -7005,6 +7112,7 @@ def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, 
             stock_tab_context=tabs[0] if tabs else None,
             allow_low_stock_buffer=allow_low_stock_buffer,
             allow_nj_only_pickup=allow_nj_only_pickup,
+            **push_back_options,
         )
         if dry_run and result.get("success") and str(result.get("outcome") or "") == "shipping_bypass_ready":
             result["sanmar_cart_cleanup"] = _clear_sanmar_cart(sanmar_driver, order_id=normalized_order_id)
@@ -7083,6 +7191,7 @@ def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, 
                         stock_tab_context=tab,
                         allow_low_stock_buffer=allow_low_stock_buffer,
                         allow_nj_only_pickup=allow_nj_only_pickup,
+                        **push_back_options,
                     )
                     result["stock_tab_preflight_reason"] = "needs_shipping_bypass"
         except Exception as exc:
