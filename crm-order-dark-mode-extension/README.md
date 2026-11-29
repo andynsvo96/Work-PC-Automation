@@ -15,6 +15,18 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Slow order saves - 1.8.22
+
+**Save All** starts the native saves together and checks each order for up to
+two minutes. Orders appear as saved individually when CRM finishes. The popup
+shows a new CRM validation or error message on the affected order. A save that
+reaches the wait limit stays pending. Select **Check save status** to compare
+the current page with the applied changes. Each check reads the open CRM page
+without refreshing or resubmitting the order.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local app can stay running.
+
 ## Today marker in order calendars - 1.8.21
 
 The **Due Date** and **Production Date** calendars in **All Orders editor**

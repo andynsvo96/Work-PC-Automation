@@ -2,6 +2,15 @@ import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl,
 import { assertStockIdle, runWindowOrderAll } from "./window-order-all.mjs";
 
 export const EDITOR_PREFIX = "crm-all-orders-editor:";
+const saveWaitMs = 120000;
+const savePollMs = 1000;
+const pendingSaveMessage = "Waiting for CRM to confirm this save. Select Check save status to see the latest result.";
+const pendingBatchMessage = "Some saves are still unconfirmed. Select Check save status to see the latest results.";
+
+function savePhase(orders) {
+  if (orders.every(order => ["saved", "verified", "skipped"].includes(order.status))) return "complete";
+  return orders.every(order => ["saved", "verified", "skipped", "save-pending"].includes(order.status)) ? "save-pending" : "review";
+}
 
 export function editorBounds(screen = {}, source = {}) {
   const number = (value, fallback) => Number.isFinite(value) ? Math.round(value) : fallback;
@@ -233,7 +242,7 @@ export class AllOrdersController {
   }
 
   async execute(order, state, command, discover = false) {
-    await this.tab(order, state.windowId);
+    await this.tab(order, state.windowId, command.op === "save-status");
     const target = { tabId: order.tabId };
     if (discover) target.allFrames = true;
     else if (order.documentId) target.documentIds = [order.documentId];
@@ -250,7 +259,7 @@ export class AllOrdersController {
     if (found.length !== 1) throw Error("The CRM order frame is missing or ambiguous. Reload the extension, refresh the order page, and scan again.");
     const response = found[0].result;
     if (response.success !== true) throw Error(response.message || "CRM rejected the action. Review this order.");
-    if (discover && response.adapterVersion !== 6) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
+    if (discover && response.adapterVersion !== 7) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
     if (discover) { order.frameId = found[0].frameId; order.documentId = found[0].documentId; }
     return response;
   }
@@ -312,11 +321,32 @@ export class AllOrdersController {
   }
 
   async checkSaveStatus(order, state) {
+    const allowPending = order.status === "save-pending";
     const read = await this.inspect(order, state);
-    if (read.editMode || read.busy || read.pending) throw Error("The native editor is still open or busy. Review this order's save status in CRM.");
-    await this.execute(order, state, { op: "verify", expected: order.expected });
+    if (!allowPending && (read.editMode || read.busy || read.pending)) throw Error("The native editor is still open or busy. Review this order's save status in CRM.");
+    const result = await this.execute(order, state, { op: "verify", expected: order.expected, allowPending });
+    if (result.pending) return;
     order.status = "verified";
     order.message = "Current page values match the applied changes. No refresh was requested.";
+  }
+
+  async waitForSave(order, state) {
+    const until = Date.now() + saveWaitMs;
+    let result = await this.execute(order, state, { op: "save" });
+    // Short read-only calls let the service worker monitor slow tabs after the popup closes.
+    while (result.pending) {
+      const remaining = until - Date.now();
+      if (remaining <= 0) break;
+      await this.sleep(Math.min(savePollMs, remaining));
+      result = await this.execute(order, state, { op: "save-status" });
+    }
+    if (result.pending) {
+      order.status = "save-pending";
+      order.message = pendingSaveMessage;
+    } else {
+      order.status = "saved";
+      order.message = "Native Save Order completed. Inspect the order page.";
+    }
   }
 
   async confirmCanceled(order, state) {
@@ -448,22 +478,18 @@ export class AllOrdersController {
             await this.closeNativeEditor(order, state, true);
             order.status = "skipped";
             order.message = "Skipped. No changes needed.";
-          } else {
-            await this.execute(order, state, { op: "save" });
-            order.status = "saved";
-            order.message = "Native Save Order completed. Inspect the order page.";
-          }
+          } else await this.waitForSave(order, state);
         } catch (error) { order.status = "review"; order.message = error.message; }
         await this.persist(state);
       }));
       const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
       if (recordingFailure) throw recordingFailure.reason;
-      const success = orders.every(order => ["saved", "skipped"].includes(order.status));
+      state.phase = savePhase(orders);
       const skipped = orders.filter(order => order.status === "skipped").length;
-      state.phase = success ? "complete" : "review";
-      state.message = success ? skipped ? `${orders.length - skipped} saved, ${skipped} skipped.` :
-        "All included orders completed native Save Order. No refresh was requested." :
-        "Some orders need review. Check the affected pages in CRM. No saves were retried and no refreshes were requested.";
+      if (state.phase === "complete") state.message = skipped ? `${orders.length - skipped} saved, ${skipped} skipped.` :
+        "All included orders completed native Save Order. No refresh was requested.";
+      else if (state.phase === "save-pending") state.message = pendingBatchMessage;
+      else state.message = "Some orders need review. Check the affected pages in CRM. No saves were retried and no refreshes were requested.";
       return;
     }
     if (action === "verify") {
@@ -472,14 +498,14 @@ export class AllOrdersController {
         catch (error) { order.status = "review"; order.message = error.message; }
         await this.persist(state);
       }
-      const success = orders.every(order => ["saved", "verified", "skipped"].includes(order.status));
-      state.phase = success ? "complete" : "review";
-      state.message = success ? "Current order pages checked. No saves or refreshes were requested." :
-        "Some orders need review in CRM. Check save status only reads the current pages; it never saves or refreshes them.";
+      state.phase = savePhase(orders);
+      if (state.phase === "complete") state.message = "Current order pages checked. No saves or refreshes were requested.";
+      else if (state.phase === "save-pending") state.message = pendingBatchMessage;
+      else state.message = "Some orders need review in CRM. Check save status only reads the current pages; it never saves or refreshes them.";
       return;
     }
     if (action === "cancel") {
-      for (const order of orders.filter(order => !closedEditorStatuses.includes(order.status))) {
+      for (const order of orders.filter(order => !closedEditorStatuses.includes(order.status) && order.status !== "save-pending")) {
         try {
           const read = await this.inspect(order, state);
           if (read.busy) throw Error("CRM is still saving. Wait and review this order.");
@@ -492,8 +518,10 @@ export class AllOrdersController {
           order.message = "Native editor closed. Previously saved changes are retained.";
         } catch (error) { order.status = "review"; order.message = error.message; }
       }
-      state.phase = orders.every(order => closedEditorStatuses.includes(order.status)) ? "complete" : "review";
-      state.message = "Unsaved batch edits were canceled where CRM could confirm ownership. Review any remaining order errors.";
+      const unfinished = orders.filter(order => !closedEditorStatuses.includes(order.status));
+      state.phase = unfinished.length ? savePhase(unfinished) : "complete";
+      state.message = state.phase === "save-pending" ? pendingBatchMessage :
+        "Unsaved batch edits were canceled where CRM could confirm ownership. Review any remaining order errors.";
     }
   }
 }

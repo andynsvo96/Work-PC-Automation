@@ -11,7 +11,9 @@ var CRMAllOrdersPage = (() => {
     due: 'input[type="date"][ng-model="order.getResource().fulfillmentDate"]',
     production: 'input[ng-model="scheduledPrintDate"]:is([custom-class-datepicker-popup], [datepicker-popup], [uib-datepicker-popup])'
   };
-  const dialogSelector = '.modal, [role="dialog"], .modal-dialog, .modal-content, .ngdialog-content';
+  const dialogSelector = '.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .modal-content, .ngdialog-content';
+  const errorSelector = '.alert-danger, .alert-error, .toast-error, .validation-summary-errors, .field-validation-error, .has-error .help-block';
+  const errorText = /^(?:error\b|validation (?:error|failed)\b|(?:unable|failed) to save\b|(?:cannot|could not) save\b|save failed\b)/i;
   const field = kind => "add" + kind[0].toUpperCase() + kind.slice(1) + "Notes";
   const active = values => (values || []).filter(value => value && model.key(value.crudAction) !== "d");
   const serialize = value => JSON.stringify(value, (name, item) => {
@@ -238,11 +240,14 @@ var CRMAllOrdersPage = (() => {
       methods: model.choices(ctx.statics.printMethods).map(value => value.description),
       dates: readDates(ctx), dateMinimums: Object.fromEntries(Object.keys(dateFields).map(kind => [kind, dateLimit(dateInput(kind), kind, "min")])) };
   }
+  function hasPendingEdits(ctx) {
+    return kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.());
+  }
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 6, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
-      pending: kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.()), snapshot: snapshot(ctx) };
+    return { success: true, adapterVersion: 7, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+      pending: hasPendingEdits(ctx), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
     const until = Date.now() + timeout;
@@ -254,6 +259,43 @@ var CRMAllOrdersPage = (() => {
       await wait(150);
     }
     throw Error("CRM did not become ready. Check this order's validation messages or dialogs; no action is retried automatically.");
+  }
+  function saveErrors() {
+    const errors = new Map();
+    for (const node of document.querySelectorAll(`${errorSelector}, [role="alert"], ${dialogSelector}`)) {
+      if (!visible(node)) continue;
+      const detail = node.querySelector(".modal-body");
+      const message = model.clean(detail?.innerText || node.innerText);
+      const title = model.clean(node.querySelector(".modal-title, .modal-header")?.innerText);
+      const dangerHeader = node.querySelector(".modal-header:is(.bg-danger, .alert-danger, .text-danger)");
+      if (message && (node.matches(errorSelector) || errorText.test(message) || errorText.test(title) ||
+          (dangerHeader && visible(dangerHeader)))) errors.set(node, message);
+    }
+    return errors;
+  }
+  function checkSaveErrors() {
+    const errors = saveErrors();
+    for (const [node, message] of errors) {
+      if (session.saveErrorsBefore.get(node) !== message) throw Error(message);
+    }
+    session.saveErrorsBefore = errors;
+  }
+  function saveStatus(command) {
+    if (routeId() !== command.orderId || session?.batchId !== command.batchId || session.phase !== "saving") {
+      throw Error("The original CRM save is no longer available on this page. Use Check save status to review the current order.");
+    }
+    checkSaveErrors();
+    const ctx = context(command.orderId);
+    const ready = ctx && !ctx.scope.editMode && !busy(ctx) && !hasDialog();
+    if (!ready || session.saveResource !== ctx.resource) {
+      session.saveResource = ready ? ctx.resource : null;
+      return { success: true, pending: true };
+    }
+    if (session.changedDates) verify(ctx, session.expected);
+    session.phase = "saved";
+    delete session.saveErrorsBefore;
+    delete session.saveResource;
+    return { success: true };
   }
   function owned(command, phase) {
     const ctx = context(command.orderId);
@@ -395,12 +437,12 @@ var CRMAllOrdersPage = (() => {
         }
         // Mark before clicking: a lost response can never trigger a second save.
         session.phase = "saving";
+        // Messages already visible belong to an earlier CRM action.
+        session.saveErrorsBefore = saveErrors();
         nativeButton("saveOrder").click();
-        const saved = await stable(command.orderId, value => !value.scope.editMode && !busy(value), 25000);
-        if (session.changedDates) verify(saved, session.expected);
-        session.phase = "saved";
-        return { success: true };
+        return saveStatus(command);
       }
+      if (command.op === "save-status") return saveStatus(command);
       if (command.op === "check") {
         owned(command, "applied");
         return { success: true, dateWarning: session.changedDates && hasDialog() };
@@ -408,6 +450,10 @@ var CRMAllOrdersPage = (() => {
       if (command.op === "verify") {
         const ctx = context(command.orderId);
         if (!ctx) throw Error("The saved CRM order is not ready.");
+        if (command.allowPending) {
+          if (session?.batchId === command.batchId && session.phase === "saving") checkSaveErrors();
+          if (ctx.scope.editMode || busy(ctx) || hasPendingEdits(ctx) || hasDialog()) return { success: true, pending: true };
+        }
         return verify(ctx, command.expected);
       }
       if (command.op === "cancel") {

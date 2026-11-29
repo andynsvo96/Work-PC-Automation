@@ -308,12 +308,12 @@ All included orders enter Edit Order before applying shared changes. Notes use
 only the three native append inputs; saved history cannot be edited through the
 popup. In 1.8.3, **Save All** journals the whole submission batch and starts all
 included native Save Order actions together. Per-order completion and failures
-remain visible. The extension does not reload tabs after saving, as explicitly
-requested for this user-operated workflow. **Check save status** only reads
-values already loaded in the current pages and never resubmits writes or
-refreshes; persisted values are left for manual CRM inspection. Worker workflows
-retain their existing save/reload-verification contracts. Popup state lives in
-extension session storage, which
+remain visible. Starting with 1.8.22 the extension checks each save for up to
+two minutes and shows new CRM validation or error messages. Saves still
+awaiting confirmation remain pending. **Check save status** compares the values
+on the current pages with the applied changes without resubmitting or refreshing.
+Worker workflows verify persistence with their own reload checks. Popup state
+lives in extension session storage, which
 survives a dormant service worker but clears when Chrome or the extension
 session ends. See the [All Orders guide](../crm-order-dark-mode-extension/README.md#all-orders-popup-editor---180)
 for the workflow, permission/reload requirements, and local fixture checks.

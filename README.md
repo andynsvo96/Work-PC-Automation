@@ -45,6 +45,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Slow order saves:** CRM Order Assistant **1.8.22** gives **Save All** up to two minutes
+  to observe each native CRM save. The popup shows CRM validation messages when they
+  appear. Saves still awaiting confirmation stay pending and can be checked again with
+  **Check save status**. After saving open edits, reload the extension at
+  `chrome://extensions` and refresh the CRM order tabs. The local app can stay running.
+  See the [Save All guide](crm-order-dark-mode-extension/README.md#slow-order-saves---1822).
+
 - **Bulk order dates:** CRM Order Assistant **1.8.20** fills blank Due Dates and
   Production Dates in **All Orders editor**. Earlier dates move forward to the
   selected day. Click a blue date button to clear its staged date. **Apply

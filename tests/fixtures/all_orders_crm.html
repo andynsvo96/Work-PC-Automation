@@ -158,9 +158,17 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
   };
   $scope.saveOrder = () => {
     fixtureSaveCount++;
-    if (window.fixtureRejectSave) return;
     $scope.savingOrder = true;
     $timeout(() => {
+      if (window.fixtureSaveError) {
+        $scope.savingOrder = false;
+        const modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.innerHTML = '<div class="modal-title">Error</div><div class="modal-body"></div>';
+        modal.querySelector('.modal-body').textContent = window.fixtureSaveError;
+        document.body.append(modal);
+        return;
+      }
       if (window.fixtureDropDate) fixtureResource.scheduledPrintDate = saved.scheduledPrintDate;
       kinds.forEach(kind => {
         const field = 'add'+kind[0].toUpperCase()+kind.slice(1)+'Notes';

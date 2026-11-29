@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { AllOrdersController, EDITOR_PREFIX, editorBounds } from "../crm-order-dark-mode-extension/all-orders.mjs";
 import { CRM_ORIGIN, SESSION_PREFIX, emptyDraft, orderIdFromUrl, editorGroups, normalizeDraft } from "../crm-order-dark-mode-extension/all-orders-model.mjs";
 
-function fixture() {
+function fixture(options = {}) {
   const storage = {};
   const events = [];
   const pages = new Map();
@@ -72,7 +72,7 @@ function fixture() {
       }
       events.push([command.op, page.id]);
       let result;
-      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 5 : 6, orderId: page.orderId, editMode: page.editMode, pending: false, busy: false, snapshot: page.snapshot };
+      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 6 : 7, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
       if (command.op === "begin") {
         if (page.beginWait) await page.beginWait;
         if (page.failBegin) throw Error("Edit unavailable");
@@ -88,18 +88,21 @@ function fixture() {
         page.saved++;
         if (page.saveWait) await page.saveWait;
         if (page.failSave) throw Error("Save rejected; inspect CRM");
-        page.editMode = false;
+        if (!page.savePending) page.editMode = false;
         if (page.lostResponse) throw Error("Response lost");
-        result = { success: true };
+        result = { success: true, pending: page.savePending };
       }
-      if (command.op === "verify") { if (page.failVerify) throw Error("Saved art notes could not be verified"); result = { success: true }; }
+      if (command.op === "save-status" || command.op === "verify") {
+        if (command.op === "verify" && page.failVerify) throw Error("Saved art notes could not be verified");
+        result = { success: true, pending: page.savePending };
+      }
       if (command.op === "cancel") { page.editMode = false; if (page.lostCancelResponse) throw Error("Cancel navigated its document"); result = { success: true }; }
       const reply = { frameId: page.frameId || 0, documentId: page.doc, result };
       return page.ambiguous && target.allFrames ? [reply, { ...reply, frameId: 9 }] : [reply];
     } }
   };
   const sender = { id: "fixture", url: api.runtime.getURL("popup.html") };
-  const controller = new AllOrdersController(api, { id: () => "batch-fixture" });
+  const controller = new AllOrdersController(api, { id: () => "batch-fixture", ...options });
   const request = (action, extra = {}, current = controller) => current.handle({ action, windowId: 11, ...extra }, sender);
   const run = async (action, extra = {}, current = controller) => {
     await request(action, extra, current);
@@ -297,6 +300,28 @@ test("a rejected save preserves its editor while other native saves finish witho
   await f.run("verify");
   assert.equal(f.pages.get(2).saved, 1); assert.equal(f.pages.get(2).reloads, 0);
   assert.ok([...f.pages.values()].every(page => !page.reloads));
+});
+
+test("an unconfirmed save stays pending at the deadline and can be verified later without resubmitting", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture({ sleep: async ms => { now += ms; } });
+  await f.run("scan"); await f.run("prepare"); await f.draft(); await f.run("apply");
+  const slow = f.pages.get(1);
+  slow.savePending = true;
+  const state = await f.run("save");
+  assert.equal(now, 120000);
+  assert.equal(state.phase, "save-pending");
+  assert.equal(state.busy, false);
+  assert.deepEqual(state.orders.map(order => order.status), ["save-pending", "saved"]);
+  assert.match(state.orders[0].message, /Waiting for CRM/);
+  assert.equal((await f.run("verify")).phase, "save-pending");
+  await assert.rejects(f.request("save"), /Apply and review/);
+  slow.savePending = false;
+  slow.editMode = false;
+  assert.equal((await f.run("verify")).phase, "complete");
+  assert.equal(slow.saved, 1);
+  assert.ok(!f.events.some(([op]) => ["cancel", "reload"].includes(op)));
 });
 
 test("lost save responses recover through read-only verification without adding notes or saving twice", async () => {

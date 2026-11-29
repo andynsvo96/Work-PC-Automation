@@ -87,7 +87,14 @@ class AllOrdersBrowserTests(unittest.TestCase):
 
     def execute(self, op, **extra):
         command = {"op": op, "orderId": "1000001", "batchId": "browser-batch", **extra}
-        return self.driver.execute_async_script("const done=arguments[arguments.length-1]; CRMAllOrdersPage.execute(arguments[0]).then(done);", command)
+        result = self.driver.execute_async_script("const done=arguments[arguments.length-1]; CRMAllOrdersPage.execute(arguments[0]).then(done);", command)
+        if op == "save" and result.get("pending"):
+            def settled(_):
+                status = self.execute("save-status")
+                return status if not status.get("pending") else False
+
+            return self.wait.until(settled)
+        return result
 
     def draft(self):
         return {"changes": {"front": {"location": "Front-Left Chest"}}, "additions": [],
@@ -120,6 +127,17 @@ class AllOrdersBrowserTests(unittest.TestCase):
         again = self.execute("apply", draft=self.draft())
         self.assertFalse(again["success"])
         self.assertEqual(self.driver.execute_script("return fixtureResource.addSalesNotes;"), "New shared Sales Note")
+
+    def test_save_reports_the_native_crm_error_and_preserves_the_editor(self):
+        self.assertTrue(self.execute("begin")["success"])
+        self.assertTrue(self.execute("apply", draft=self.draft())["success"])
+        message = "The order is missing a required shipping method."
+        self.driver.execute_script("window.fixtureSaveError = arguments[0];", message)
+        result = self.execute("save")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["message"], message)
+        self.assertEqual(self.driver.execute_script("return [fixtureSaveCount, fixtureScope.editMode];"), [1, True])
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".modal").is_displayed())
 
     def test_missing_native_art_input_blocks_all_changes_before_mutation(self):
         self.execute("begin")
@@ -693,17 +711,45 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.find_element(By.ID, "orders-note-sales").send_keys("Concurrent native save")
         self.click_wait("orders-apply", "Changes are applied")
         self.driver.switch_to.default_content()
-        self.driver.execute_script("document.getElementById('tab-1').contentWindow.fixtureSaveDelay=1500;")
+        self.driver.execute_script("""
+          const first = document.getElementById('tab-1').contentWindow;
+          first.fixtureSaveDelay = 31000;
+          const alert = first.document.createElement('div');
+          alert.className = 'alert-danger';
+          alert.textContent = 'A message from an earlier action';
+          first.document.body.append(alert);
+          first.setTimeout(() => {
+            const progress = first.document.createElement('div');
+            progress.setAttribute('role', 'alert');
+            progress.textContent = 'Saving order…';
+            first.document.body.append(progress);
+          }, 300);
+        """)
         self.popup()
         self.driver.find_element(By.ID, "orders-save").click()
         self.driver.switch_to.default_content()
         self.wait.until(lambda d: d.execute_script("""
           const first=document.getElementById('tab-1').contentWindow;
           const second=document.getElementById('tab-2').contentWindow;
-          return first.fixtureScope.savingOrder && second.fixtureSaveCount===1 && !second.fixtureScope.editMode;
+          const rows = fixtureController.states.get(11)?.orders;
+          return first.fixtureScope.savingOrder && second.fixtureSaveCount===1 &&
+            rows?.[0].status==='saving' && rows?.[1].status==='saved';
         """))
-        self.wait.until(lambda d: d.execute_script("return fixtureController.states.get(11)?.phase==='complete';"))
+        self.driver.execute_script("document.getElementById('popup').src='about:blank';")
+        WebDriverWait(self.driver, 45).until(
+            lambda d: d.execute_script("return fixtureController.states.get(11)?.phase === 'complete';")
+        )
         self.assertEqual(self.driver.execute_script("return fixtureTabs.filter(tab=>tab.windowId===11).map(tab=>tab.doc);"), ['doc-1', 'doc-2'])
+        self.assertEqual(self.driver.execute_script("""
+          return [1, 2].map(id => {
+            const win = document.getElementById('tab-' + id).contentWindow;
+            const saved = JSON.parse(win.localStorage.getItem('offline-all-orders:100000' + id));
+            return [win.fixtureSaveCount, saved.salesNotes];
+          });
+        """), [[1, "Keep original Sales Note\nConcurrent native save"]] * 2)
+        self.driver.execute_script("reopenPopup();")
+        self.popup()
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".order-row.saved")), 2)
 
     def test_footer_is_one_row_with_small_actions_left_and_main_actions_right(self):
         self.driver.get(self.url + "/harness")
