@@ -250,7 +250,7 @@ export class AllOrdersController {
     if (found.length !== 1) throw Error("The CRM order frame is missing or ambiguous. Reload the extension, refresh the order page, and scan again.");
     const response = found[0].result;
     if (response.success !== true) throw Error(response.message || "CRM rejected the action. Review this order.");
-    if (discover && response.adapterVersion !== 4) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
+    if (discover && response.adapterVersion !== 5) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
     if (discover) { order.frameId = found[0].frameId; order.documentId = found[0].documentId; }
     return response;
   }

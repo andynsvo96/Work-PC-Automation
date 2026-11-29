@@ -226,7 +226,7 @@ function renderDates() {
     button.disabled = orders.some(order => {
       const existing = order.snapshot?.dates?.[kind];
       const minimum = order.snapshot?.dateMinimums?.[kind];
-      return existing && existing < date && minimum && date < minimum;
+      return typeof existing === "string" && existing < date && minimum && date < minimum;
     });
     const labels = [displayDate.format(day)];
     if (date === draft) labels.push("New minimum");

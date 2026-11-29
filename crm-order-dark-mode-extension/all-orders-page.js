@@ -117,7 +117,8 @@ var CRMAllOrdersPage = (() => {
       return [String(value.getFullYear()).padStart(4, "0"), String(value.getMonth() + 1).padStart(2, "0"),
         String(value.getDate()).padStart(2, "0")].join("-");
     }
-    if (value === "" || value === null) return "";
+    // CRM's date service renders the zero-date sentinel as an empty field.
+    if (value === undefined || value === null || value === "" || value === "0000-00-00") return "";
     const date = typeof value === "string" && value.match(/^(\d{4}-\d{2}-\d{2})(?:$|T\d{2}:\d{2})/)?.[1];
     const parsed = date && new Date(date + "T00:00:00Z");
     return parsed && Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : null;
@@ -142,16 +143,19 @@ var CRMAllOrdersPage = (() => {
     const original = readDates(ctx);
     const target = { ...original };
     const changes = [];
+    const unreadable = kind => Error(`CRM's current ${dateLabels[kind]} could not be read. Review this order.`);
     for (const kind of Object.keys(dateFields).filter(kind => requested[kind])) {
       const date = requested[kind];
       if (calendarDate(date) !== date) throw Error(`Choose a valid ${dateLabels[kind]}.`);
-      if (original[kind] === null) throw Error(`CRM's current ${dateLabels[kind]} could not be read. Review this order.`);
-      if (!original[kind] || original[kind] >= date) continue;
+      if (original[kind] === null) throw unreadable(kind);
+      if (original[kind] >= date) continue;
       target[kind] = date;
       changes.push(kind);
     }
     if (!changes.length) return { target, changes };
-    if (Object.values(original).some(date => date === null)) throw Error("CRM's current order dates could not be read. Review this order.");
+    for (const kind of Object.keys(dateFields)) {
+      if (original[kind] === null) throw unreadable(kind);
+    }
     if (hasDialog()) throw Error("Review the open CRM dialog before applying dates.");
     const dueChanges = changes.includes("due");
     // CRM clears its production date when the due date changes. If there is
@@ -230,7 +234,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 4, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 5, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.()), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
