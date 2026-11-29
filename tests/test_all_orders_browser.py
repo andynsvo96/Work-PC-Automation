@@ -300,6 +300,39 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.find_element(By.ID, button_id).click()
         self.wait.until(lambda d: text in d.find_element(By.ID, "orders-status").text)
 
+    def test_popup_starts_production_changes_together_and_waits_for_each_shipping_check(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("""
+          for (const id of [1, 2]) document.getElementById('tab-'+id).contentWindow.fixtureHoldShipping = true;
+        """)
+        self.popup()
+        self.click_wait("orders-edit", "Choose your shared edits")
+        for kind, date in (("due", "2026-12-04"), ("production", "2026-12-03")):
+            self.driver.find_element(By.ID, "orders-date-" + kind).click()
+            self.driver.find_element(By.CSS_SELECTOR, f'[data-calendar-key="{date}"]').click()
+        self.driver.find_element(By.ID, "orders-apply").click()
+
+        self.driver.switch_to.default_content()
+        self.wait.until(lambda d: d.execute_script("""
+          return [1, 2].every(id => {
+            const order = document.getElementById('tab-'+id).contentWindow;
+            return order.fixtureResource.scheduledPrintDate === '2026-12-03' && order.fixtureScope.selectingShipping;
+          });
+        """))
+        self.driver.execute_script("document.getElementById('tab-1').contentWindow.fixtureFinishShipping();")
+        self.wait.until(lambda d: d.execute_script("""
+          const state = fixtureController.states.get(11);
+          return state.busy && state.orders[0].status === 'applied' && state.orders[1].status === 'applying';
+        """))
+        self.popup()
+        self.assertFalse(self.driver.find_element(By.ID, "orders-save").is_enabled())
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('tab-2').contentWindow.fixtureFinishShipping();")
+        self.popup()
+        self.wait.until(lambda d: d.find_element(By.ID, "orders-save").is_enabled())
+        self.click_wait("orders-save", "completed native Save Order")
+
     def test_popup_highlights_mixed_dates_and_saves_new_dates_only_in_its_window(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))

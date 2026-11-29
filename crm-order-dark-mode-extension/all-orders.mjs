@@ -383,9 +383,7 @@ export class AllOrdersController {
         state.message = "Every included order validates. Review the affected orders and tabs, then Apply changes.";
         return;
       }
-      for (const order of orders) {
-        order.status = "applying";
-        await this.persist(state);
+      const applyOrder = async order => {
         try {
           const result = await this.execute(order, state, { op: "apply", draft: state.draft });
           order.expected = result.expected;
@@ -394,14 +392,33 @@ export class AllOrdersController {
           order.message = order.skipSave ? "No changes needed. This order will be skipped." :
             result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
             "Applied to the native editor; not saved yet.";
-          await this.persist(state);
         } catch (error) {
           order.status = "review";
           order.message = error.message;
-          state.phase = "review";
-          state.message = "Apply stopped. No orders were saved. Review the pages or cancel the unsaved batch.";
-          return;
         }
+        await this.persist(state);
+      };
+      if (state.draft.dates?.due || state.draft.dates?.production) {
+        // Record every intent before starting native edits. A production date
+        // can trigger a shipping-method check, including when restored after a due date change.
+        for (const order of orders) order.status = "applying";
+        state.message = "Applying dates and waiting for CRM shipping checks…";
+        await this.persist(state);
+        const outcomes = await Promise.allSettled(orders.map(applyOrder));
+        const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
+        if (recordingFailure) throw recordingFailure.reason;
+      } else {
+        for (const order of orders) {
+          order.status = "applying";
+          await this.persist(state);
+          await applyOrder(order);
+          if (order.status === "review") break;
+        }
+      }
+      if (orders.some(order => order.status === "review")) {
+        state.phase = "review";
+        state.message = "Some edits need review. Inspect the affected orders or cancel the unsaved batch.";
+        return;
       }
       state.phase = "applied";
       state.message = orders.every(order => order.skipSave) ? "No orders need changes. Choose Save All to close the batch." :

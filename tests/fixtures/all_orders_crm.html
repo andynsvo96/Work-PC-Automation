@@ -121,7 +121,7 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
     fixtureResource.scheduledPrintDate = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
       .map(value => String(value).padStart(2, '0')).join('-');
     $scope.selectingShipping = true;
-    $timeout(() => {
+    const finishShipping = () => {
       $scope.selectingShipping = false;
       if (window.fixtureDateWarning) {
         const modal = document.createElement('div');
@@ -129,7 +129,9 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
         modal.textContent = 'Review this shipping method';
         document.body.append(modal);
       }
-    }, 100);
+    };
+    if (window.fixtureHoldShipping) window.fixtureFinishShipping = () => $scope.$apply(finishShipping);
+    else $timeout(finishShipping, 100);
   };
   let saved = angular.copy(fixtureResource);
   $scope.onDesignTabSelect = index => {$scope.activeDesignIndex = index;};

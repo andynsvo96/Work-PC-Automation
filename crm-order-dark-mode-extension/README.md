@@ -15,7 +15,7 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
-## Bulk order dates - 1.8.18
+## Bulk order dates - 1.8.19
 
 In **All Orders editor**, select the orders, click **Edit All Orders**, and
 open **Due Date** or **Production Date** under **Order dates**. The calendar
@@ -30,18 +30,20 @@ would land on or after its Due Date, **Apply changes** identifies the order and
 shows its Due Date. Choose an earlier production date, stage a later Due Date
 in the same batch, or exclude the conflicting order.
 
-Choose **Apply changes** to update the native CRM editors. The Production Date
-field works even when CRM renders its calendar elsewhere on the page. CRM clears
-Production Date when Due Date changes, so the editor selects each order's original
-production date again if it fits the new date range. If CRM's calendar disallows
-that production date, choose a new Production Date before applying. CRM may
+Choose **Apply changes** to start date updates across the affected orders
+together. **Save All** becomes available after all CRM shipping checks finish.
+The Production Date field works even when CRM renders its calendar elsewhere
+on the page. CRM clears Production Date when Due Date changes, so the editor
+selects each order's original production date again if it fits the new date
+range. If CRM's calendar disallows that production date, choose a new Production
+Date before applying. CRM may
 recalculate shipping and open a dialog. Review any dialogs on the order pages,
 then choose **Save All**. The batch closes its unchanged editors and saves
 orders with pending changes. Shared print-area and note edits still apply to
 included orders whose dates already meet the selected minimum. The editor
 checks the dates on each saved page.
 
-Reload **CRM Order Assistant 1.8.18** at `chrome://extensions` and refresh the
+Reload **CRM Order Assistant 1.8.19** at `chrome://extensions` and refresh the
 open CRM order pages after saving existing edits. An app restart is unnecessary.
 
 ## Hide Associations - 1.8.14
