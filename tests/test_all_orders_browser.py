@@ -333,6 +333,42 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.wait.until(lambda d: d.find_element(By.ID, "orders-save").is_enabled())
         self.click_wait("orders-save", "completed native Save Order")
 
+    def test_popup_outlines_today_in_both_calendars_using_the_local_date(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.popup()
+        self.click_wait("orders-edit", "Choose your shared edits")
+        self.driver.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "America/New_York"})
+        self.addCleanup(self.driver.execute_cdp_cmd, "Emulation.setTimezoneOverride", {"timezoneId": ""})
+        self.driver.execute_script("""
+          // This instant is still November 30 in the browser's time zone.
+          window.Date = class extends Date {
+            constructor(...args) { super(...(args.length ? args : ['2026-12-01T04:30:00Z'])); }
+          };
+        """)
+
+        for kind in ("due", "production"):
+            self.driver.find_element(By.ID, "orders-date-" + kind).click()
+            marked = self.driver.find_elements(By.CSS_SELECTOR, '[aria-current="date"]')
+            self.assertEqual([day.get_attribute("data-calendar-key") for day in marked], ["2026-11-30"])
+            today, = marked
+            self.assertIn("Today", today.get_attribute("title"))
+            legend = self.driver.find_element(By.CSS_SELECTOR, ".calendar-legend .calendar-today")
+            self.assertEqual(legend.text, "Today")
+            current = self.driver.find_element(By.CSS_SELECTOR, ".calendar-days .current-date:not(.calendar-today)")
+            ordinary = self.driver.find_element(By.CSS_SELECTOR, ".calendar-days button:not(.current-date, .calendar-today)")
+            for other in (current, ordinary):
+                self.assertNotEqual(today.value_of_css_property("border-top-color"), other.value_of_css_property("border-top-color"))
+            if kind == "due":
+                self.assertIn("Current on #1000001", today.get_attribute("aria-label"))
+                self.assertEqual(today.value_of_css_property("background-color"), current.value_of_css_property("background-color"))
+                self.driver.save_screenshot(str(self.artifacts / "popup-calendar-today.png"))
+                next_month = '[aria-label="Next month"]'
+                self.driver.find_element(By.CSS_SELECTOR, next_month).click()
+                self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, '[aria-current="date"]').get_attribute("data-calendar-key"), "2026-11-30")
+                self.driver.find_element(By.CSS_SELECTOR, next_month).click()
+                self.assertFalse(self.driver.find_elements(By.CSS_SELECTOR, '[aria-current="date"]'))
+
     def test_popup_highlights_mixed_dates_and_saves_new_dates_only_in_its_window(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))

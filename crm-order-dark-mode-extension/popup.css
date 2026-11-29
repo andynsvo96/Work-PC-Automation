@@ -74,8 +74,10 @@ h2 { font-size: 14px; margin: 17px 0 7px; color: #eff5fa; }
 .calendar-days button { padding: 3px 0; min-height: 25px; }
 .calendar-days .outside-month { color: #a8b3bd; }
 .calendar-days .current-date, .calendar-legend .current-date { opacity: 1; border-color: #ba8a43; color: #ffe1ac; background: #503a21; }
+.calendar-days .calendar-today, .calendar-legend .calendar-today { opacity: 1; border-color: #6ee7d8; box-shadow: inset 0 0 0 1px #6ee7d8; font-weight: 700; }
+.calendar-days .calendar-today:disabled:not(.current-date) { color: #a8b3bd; }
 .order-dates .new-date { border-color: #4aa7e5; color: #f0f8ff; background: #155b89; }
-.calendar-legend { display: flex; margin-top: 8px; }
+.calendar-legend { display: flex; gap: 6px; margin-top: 8px; }
 .calendar-legend span { padding: 2px 6px; border: 1px solid; border-radius: 3px; font-size: 11px; }
 #orders-areas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
 .area-card { border: 1px solid #4e5964; border-radius: 5px; overflow: hidden; }
