@@ -870,17 +870,22 @@ def _prepare_and_send_salesforce_email(
             "replacement": replacement,
             **content,
         }
+    from workers.salesforce_activity_confirmation import UnconfirmedEmailError, send_and_confirm
+    try:
+        confirmation = send_and_confirm(
+            driver, order_id, content["subject"], customer_email,
+            shared._click_salesforce_send_button,
+            body=content["body"],
+            reviewed_request={"days": days, "products": products},
+            prepare_retry=lambda: _prepare_and_send_salesforce_email(
+                driver, crm_handle, order_id, customer_email, stock_text, days, products, activity,
+                dry_run=True, login_wait_seconds=login_wait_seconds,
+            ),
+        )
+    except UnconfirmedEmailError:
+        activity["email_send_attempted"] = True
+        raise
     activity["email_send_attempted"] = True
-    from workers.salesforce_activity_confirmation import send_and_confirm
-    confirmation = send_and_confirm(
-        driver, order_id, content["subject"], customer_email,
-        shared._click_salesforce_send_button,
-        body=content["body"],
-        prepare_retry=lambda: _prepare_and_send_salesforce_email(
-            driver, crm_handle, order_id, customer_email, stock_text, days, products, activity,
-            dry_run=True, login_wait_seconds=login_wait_seconds,
-        ),
-    )
     activity["email_sent"] = True
     return {
         **confirmation,

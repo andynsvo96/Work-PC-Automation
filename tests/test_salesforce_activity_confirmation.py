@@ -17,6 +17,7 @@ class ActivityConfirmationTests(unittest.TestCase):
         self.addCleanup(state.stop)
         self.row = {'subject': 'Order #1234567', 'sender': 'Staff', 'recipient': 'Customer'}
         self.draft = {'sent': False, 'dry_run': True, 'subject': 'Order #1234567', 'body': 'Email body'}
+        self.reviewed_request = {'days': 5, 'products': [{'style': 'DM130'}]}
 
     def send(self, driver, click, **kwargs):
         return confirmation.send_and_confirm(driver, '1234567', 'Order #1234567',
@@ -34,6 +35,104 @@ class ActivityConfirmationTests(unittest.TestCase):
         self.assertGreaterEqual(result['timing']['total_seconds'], result['timing']['after_click_seconds'])
         self.assertTrue(self.send(driver, click)['skipped'])
         click.assert_called_once_with(driver)
+
+    def test_windows_receipt_replace_retries_without_dispatching_send_again(self):
+        driver = Mock()
+        driver.execute_script.side_effect = [[], [self.row]]
+        click = Mock(return_value=True)
+        replace = confirmation.os.replace
+        denied = PermissionError('Windows temporarily denied replacement')
+        denied.winerror = 5
+
+        def replace_after_denial(*args):
+            if write.call_count == 1:
+                raise denied
+            return replace(*args)
+
+        with patch.object(confirmation.os, 'replace', side_effect=replace_after_denial) as write, \
+                patch.object(confirmation.time, 'sleep') as wait:
+            result = self.send(driver, click)
+        self.assertTrue(result['activity_verified'])
+        self.assertEqual(write.call_count, 2)
+        wait.assert_called_once_with(confirmation.WINDOWS_REPLACE_RETRY_DELAYS[0])
+        click.assert_called_once_with(driver)
+        self.assertTrue(self.send(driver, click)['skipped'])
+
+    def test_receipt_creation_failure_stops_before_send_and_allows_retry(self):
+        driver = Mock()
+        driver.execute_script.return_value = []
+        click = Mock(return_value=True)
+        with patch.object(Path, 'mkdir', side_effect=PermissionError('access denied')):
+            with self.assertRaisesRegex(confirmation.EmailNotSentError, 'before Send'):
+                self.send(driver, click)
+        click.assert_not_called()
+        driver.execute_script.side_effect = [[], [self.row]]
+        self.assertTrue(self.send(driver, click)['activity_verified'])
+        click.assert_called_once_with(driver)
+
+    def test_activity_found_during_persistent_receipt_failure_still_blocks_resend(self):
+        driver = Mock()
+        driver.execute_script.side_effect = [[], [self.row]]
+        click = Mock(return_value=True)
+        with patch.object(confirmation, '_write_receipt', side_effect=PermissionError('access denied')):
+            with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'Activity appeared'):
+                self.send(driver, click)
+        with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'previous email send attempt'):
+            self.send(driver, click)
+        click.assert_called_once_with(driver)
+
+    def test_reviewed_unsent_receipt_allows_only_one_separately_reserved_attempt(self):
+        previous = self.write_reviewed_receipt()
+        driver = Mock()
+        driver.execute_script.return_value = []
+        click = Mock(return_value=True)
+        prepare = Mock(return_value=self.draft)
+        with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'No new matching'):
+            self.send(driver, click, timeout=0, prepare_retry=prepare, reviewed_request=self.reviewed_request)
+        with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'previous email send attempt'):
+            self.send(driver, click, reviewed_request=self.reviewed_request)
+        self.assertEqual(previous.read_text(encoding='utf-8'), self.original_receipt)
+        click.assert_called_once_with(driver)
+        prepare.assert_not_called()
+
+    def test_reviewed_unsent_receipt_stops_if_matching_activity_now_exists(self):
+        previous = self.write_reviewed_receipt()
+        driver = Mock()
+        driver.execute_script.return_value = [self.row]
+        click = Mock()
+        with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'Activity changed'):
+            self.send(driver, click, reviewed_request=self.reviewed_request)
+        self.assertFalse(previous.with_suffix('.reviewed-retry.json').exists())
+        click.assert_not_called()
+
+    def test_reviewed_unsent_receipt_keeps_confirmation_for_followup_retries(self):
+        self.write_reviewed_receipt()
+        driver = Mock()
+        driver.execute_script.side_effect = [[], [self.row]]
+        click = Mock(return_value=True)
+        self.assertTrue(self.send(driver, click, reviewed_request=self.reviewed_request)['activity_verified'])
+        self.assertTrue(self.send(driver, click, reviewed_request=self.reviewed_request)['skipped'])
+        click.assert_called_once_with(driver)
+
+    def test_review_cannot_enable_a_send_with_different_stock_selections(self):
+        self.write_reviewed_receipt()
+        click = Mock()
+        changed_request = {**self.reviewed_request, 'days': 6}
+        with self.assertRaisesRegex(confirmation.UnconfirmedEmailError, 'previous email send attempt'):
+            self.send(Mock(), click, reviewed_request=changed_request)
+        click.assert_not_called()
+
+    def write_reviewed_receipt(self):
+        path = confirmation._receipt_path('1234567', 'Order #1234567', 'customer@example.test', None)
+        past_attempt = {'activity_verified': False, 'send_attempts': 1, 'baseline_count': 0}
+        self.original_receipt = json.dumps(past_attempt)
+        path.parent.mkdir(parents=True)
+        path.write_text(self.original_receipt, encoding='utf-8')
+        path.with_suffix('.reviewed-unsent.json').write_text(
+            json.dumps({'decision': 'confirmed_unsent', 'receipt': past_attempt, 'request': self.reviewed_request}),
+            encoding='utf-8',
+        )
+        return path
 
     def test_old_matching_activity_cannot_confirm_send_and_retry_is_blocked(self):
         driver = Mock()

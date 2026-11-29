@@ -163,16 +163,23 @@ class SalesforceEmailWorkflowTests(unittest.TestCase):
                     stack.enter_context(patch.object(color, '_replace_stock_color_placeholders'))
                     stack.enter_context(patch.object(color, '_selected_product_text_is_linked', return_value=False))
                 products = [{'style': 'DM130', 'description': 'Tees', 'color': 'Red'}]
+                args = (driver, 'crm', '1234567', 'customer@example.test', 'DM130 red Tees',
+                        5 if workflow == 'extension' else 'Navy', products)
                 activity = {}
-                result = worker._prepare_and_send_salesforce_email(
-                    driver, 'crm', '1234567', 'customer@example.test', 'DM130 red Tees',
-                    5 if workflow == 'extension' else 'Navy', products, activity)
+                result = worker._prepare_and_send_salesforce_email(*args, activity)
                 self.assertTrue(result['activity_verified'])
                 self.assertTrue(activity['email_sent'])
                 self.assertEqual(result['send_attempts'], 2)
                 self.assertEqual(click.call_count, 2)
                 self.assertEqual(verify.call_count, 2)
                 self.assertEqual(recipients.call_count, 2)
+
+                activity = {'email_send_attempted': False, 'email_sent': False}
+                with patch.object(confirmation, 'send_and_confirm',
+                                  side_effect=confirmation.EmailNotSentError('Receipt could not be saved before Send.')):
+                    with self.assertRaises(confirmation.EmailNotSentError):
+                        worker._prepare_and_send_salesforce_email(*args, activity)
+                self.assertEqual(activity, {'email_send_attempted': False, 'email_sent': False})
 
 
 class SalesforceEmailNotificationTests(unittest.TestCase):

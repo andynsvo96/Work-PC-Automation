@@ -56,6 +56,7 @@ return matches;
 
 FAILURE_MARKER = 'Salesforce email confirmation stopped for order'
 REFRESH_MARKER = 'Salesforce refresh used for order'
+WINDOWS_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 def refresh_warning(order_id):
@@ -66,16 +67,34 @@ class UnconfirmedEmailError(RuntimeError):
     pass
 
 
+class EmailNotSentError(RuntimeError):
+    """The receipt could not be reserved before the first Send click."""
+
+
 def _write_receipt(path, receipt):
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as stream:
             temp_path = Path(stream.name)
             json.dump(receipt, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        for delay in WINDOWS_REPLACE_RETRY_DELAYS:
+            try:
+                os.replace(temp_path, path)
+                return
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
         os.replace(temp_path, path)
     finally:
         if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                # Temporary-file cleanup must not mask the receipt write result.
+                pass
 
 
 def _receipt_path(order_id, subject, recipient, receipt_scope):
@@ -88,7 +107,7 @@ def _receipt_path(order_id, subject, recipient, receipt_scope):
     return Path(STATE_DIR) / 'extra_print_email_confirmations' / f'{key}.json'
 
 
-def _read_previous_receipt(path, order_id):
+def _load_receipt(path, order_id):
     try:
         previous = json.loads(path.read_text(encoding='utf-8'))
         if not isinstance(previous, dict):
@@ -100,6 +119,12 @@ def _read_previous_receipt(path, order_id):
             f'{FAILURE_MARKER} {order_id}: the previous email receipt cannot be read. '
             'Review Salesforce Activity before retrying; no email was resent.'
         ) from exc
+    return previous
+
+
+def _check_previous_receipt(previous, order_id):
+    if previous is None:
+        return None
     if previous.get('activity_verified') is True:
         return {**previous, 'skipped': True}
     raise UnconfirmedEmailError(
@@ -108,33 +133,64 @@ def _read_previous_receipt(path, order_id):
     )
 
 
+def _active_receipt(path, order_id, reviewed_request):
+    previous = _load_receipt(path, order_id)
+    if reviewed_request is not None and previous is not None and previous.get('activity_verified') is False:
+        review = _load_receipt(path.with_suffix('.reviewed-unsent.json'), order_id)
+        if (review and review.get('decision') == 'confirmed_unsent'
+                and review.get('receipt') == previous and review.get('request') == reviewed_request):
+            # Keep the original receipt and reserve the reviewed attempt separately.
+            reviewed_path = path.with_suffix('.reviewed-retry.json')
+            return reviewed_path, _load_receipt(reviewed_path, order_id), previous
+    return path, previous, None
+
+
 def previous_email_receipt(order_id, subject, recipient, *, receipt_scope):
     subject = ' '.join(str(subject).split())
-    return _read_previous_receipt(_receipt_path(order_id, subject, recipient, receipt_scope), order_id)
+    path = _receipt_path(order_id, subject, recipient, receipt_scope)
+    return _check_previous_receipt(_load_receipt(path, order_id), order_id)
 
 
 def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeout=30,
-                     prepare_retry=None, body=None, receipt_scope=None):
+                     prepare_retry=None, body=None, receipt_scope=None, reviewed_request=None):
     """Confirm Activity, refresh, then allow one validated resend within this run.
 
     Persist every attempt before clicking. A later run must never restart the
-    two-attempt budget, including when an older unconfirmed receipt exists.
+    two-attempt budget. A reviewed and verified-unsent receipt permits a single
+    separately reserved attempt after checking Activity against the old baseline.
     """
     subject = ' '.join(str(subject).split())
     path = _receipt_path(order_id, subject, recipient, receipt_scope)
-    previous = _read_previous_receipt(path, order_id)
+    path, saved, reviewed = _active_receipt(path, order_id, reviewed_request)
+    previous = _check_previous_receipt(saved, order_id)
     if previous is not None:
         return previous
     check_started = time.perf_counter()
     baseline = driver.execute_script(ACTIVITY_SCRIPT, subject) or []
     baseline_seconds = time.perf_counter() - check_started
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if reviewed is not None and len(baseline) != reviewed.get('baseline_count'):
+        raise UnconfirmedEmailError(
+            f'{FAILURE_MARKER} {order_id}: matching Salesforce Activity changed since the original attempt. '
+            'Review the current Activity; no email was resent.'
+        )
     receipt = {'order_id': str(order_id), 'subject': subject, 'activity_verified': False,
-               'send_attempts': 0, 'refreshes': 0, 'refresh_used': False, 'baseline_count': len(baseline)}
-    # Keep the existing receipt folder/identity for Extra Print Areas and Extension Required.
-    # Exclusive creation prevents concurrent sends; a partial file also blocks retry.
-    with path.open('x', encoding='utf-8') as stream:
-        json.dump(receipt, stream)
+               'send_attempts': 1, 'refreshes': 0, 'refresh_used': False, 'baseline_count': len(baseline)}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Write the first reservation once, before Send. Exclusive creation also
+        # guards against two workers reserving the same email at the same time.
+        with path.open('x', encoding='utf-8') as stream:
+            json.dump(receipt, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError as exc:
+        raise UnconfirmedEmailError(
+            f'{FAILURE_MARKER} {order_id}: another attempt already reserved this email.'
+        ) from exc
+    except OSError as exc:
+        raise EmailNotSentError(
+            f'Could not save the Salesforce email receipt for order {order_id} before Send ({exc}).'
+        ) from exc
     polls = 0
     click_seconds = 0
     click_finished = check_started
@@ -178,14 +234,17 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
                              'click_seconds': round(click_seconds, 4),
                              'after_click_seconds': round(finished - click_finished, 4),
                              'total_seconds': round(finished - check_started, 4), 'polls': polls}}
-        _write_receipt(path, result)
+        try:
+            _write_receipt(path, result)
+        except OSError as exc:
+            stop(f'Matching Salesforce email Activity appeared, but its confirmation receipt could not be saved ({exc}).')
         return result
 
     try:
         for attempt in (1, 2):
             if attempt == 2:
-                if prepare_retry is None:
-                    stop('No new matching Salesforce email Activity appeared, and the draft cannot be rebuilt.')
+                if prepare_retry is None or reviewed is not None:
+                    stop('No new matching Salesforce email Activity appeared after Send and refresh.')
                 draft = prepare_retry()
                 state = draft.get('email_state') or draft
                 if (draft.get('dry_run') is not True or draft.get('sent')
@@ -197,8 +256,12 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
                 row = new_activity()
                 if row is not None:
                     return confirmed(row, 'before_resend')
-            receipt['send_attempts'] = attempt
-            _write_receipt(path, receipt)
+                next_receipt = {**receipt, 'send_attempts': attempt}
+                try:
+                    _write_receipt(path, next_receipt)
+                except OSError as exc:
+                    stop(f'The second send could not be reserved ({exc}).')
+                receipt = next_receipt
             click_started = time.perf_counter()
             if not click_send(driver):
                 stop('Salesforce Send button was not confirmed.')
