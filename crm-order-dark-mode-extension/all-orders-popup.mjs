@@ -167,7 +167,7 @@ function renderDates() {
   const orders = state.orders.filter(order => order.selected);
   const editable = orders.length && orders.every(order => order.status === "prepared") &&
     ["prepared", "previewed"].includes(state.phase) && !state.busy && !localRequest;
-  if (!editable) openDate = undefined;
+  if (!editable || state.draft.dates?.[openDate]) openDate = undefined;
   for (const [kind, label] of Object.entries(dateLabels)) {
     const current = currentDates(orders, kind);
     const draft = state.draft.dates?.[kind];
@@ -179,9 +179,8 @@ function renderDates() {
     trigger.textContent = label + " · " + value;
     trigger.classList.toggle("new-date", Boolean(draft));
     trigger.disabled = !editable;
+    trigger.title = editable ? (draft ? `Clear staged ${label}` : `Open ${label} calendar`) : "";
     trigger.setAttribute("aria-expanded", String(openDate === kind));
-    const keep = byId("keep-" + kind);
-    keep.hidden = !draft || !editable;
   }
   const calendar = byId("date-calendar");
   calendar.hidden = !openDate;
@@ -214,7 +213,6 @@ function renderDates() {
     days.append(node("span", weekdays.format(day)));
   }
   const current = currentDates(orders, kind);
-  const draft = state.draft.dates?.[kind];
   for (let day = new Date(start), i = 0; i < 42; i++, day.setUTCDate(day.getUTCDate() + 1)) {
     const date = day.toISOString().slice(0, 10);
     const button = node("button", day.getUTCDate());
@@ -222,25 +220,22 @@ function renderDates() {
     button.dataset.calendarKey = date;
     button.classList.toggle("outside-month", day.getUTCMonth() !== calendarMonth.getUTCMonth());
     button.classList.toggle("current-date", current.has(date));
-    button.classList.toggle("new-date", date === draft);
     button.disabled = orders.some(order => {
       const existing = order.snapshot?.dates?.[kind];
       const minimum = order.snapshot?.dateMinimums?.[kind];
       return typeof existing === "string" && existing < date && minimum && date < minimum;
     });
     const labels = [displayDate.format(day)];
-    if (date === draft) labels.push("New minimum");
     if (current.has(date)) labels.push("Current on " + current.get(date).join(", "));
     if (button.disabled) labels.push("Outside the CRM date range");
     const label = labels.join(" · ");
     button.title = label;
     button.setAttribute("aria-label", label);
-    button.setAttribute("aria-pressed", String(date === draft));
     button.addEventListener("click", () => setDate(kind, date));
     days.append(button);
   }
   const legend = node("div", undefined, "calendar-legend");
-  legend.append(node("span", "Current dates", "current-date"), node("span", "New minimum", "new-date"));
+  legend.append(node("span", "Current dates", "current-date"));
   calendar.append(heading, days, legend);
   if (focused) [...calendar.querySelectorAll("button")].find(button => button.dataset.calendarKey === focused)?.focus({ preventScroll: true });
 }
@@ -330,17 +325,20 @@ byId("add").addEventListener("click", () => {
 byId("discard").addEventListener("click", () => { state.draft = emptyDraft(); persistDraft(); render(); });
 for (const kind of Object.keys(dateLabels)) {
   byId("date-" + kind).addEventListener("click", () => {
+    if (state.draft.dates?.[kind]) {
+      setDate(kind, "");
+      return;
+    }
     openDate = openDate === kind ? undefined : kind;
     if (openDate) {
       const current = currentDates(state.orders.filter(order => order.selected), kind);
-      const initial = state.draft.dates?.[kind] || [...current.keys()].sort()[0];
+      const initial = [...current.keys()].sort()[0];
       const today = new Date();
       calendarMonth = initial ? dateAt(initial.slice(0, 7) + "-01") : new Date(Date.UTC(today.getFullYear(), today.getMonth(), 1));
     }
     renderDates();
     if (openDate) byId("date-calendar").scrollIntoView({ block: "nearest" });
   });
-  byId("keep-" + kind).addEventListener("click", () => setDate(kind, ""));
 }
 byId("date-calendar").addEventListener("keydown", event => {
   if (event.key !== "Escape" || !openDate) return;

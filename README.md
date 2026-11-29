@@ -44,13 +44,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
-- **Bulk order dates:** CRM Order Assistant **1.8.19** fills blank Due Dates and
+- **Bulk order dates:** CRM Order Assistant **1.8.20** fills blank Due Dates and
   Production Dates in **All Orders editor**. Earlier dates move forward to the
-  selected day. Dates on that day or later are skipped. **Apply changes** starts
-  date updates together and waits for CRM shipping checks before enabling
+  selected day. Click a blue date button to clear its staged date. **Apply
+  changes** starts date updates together and waits for CRM shipping checks before enabling
   **Save All**. Reload the extension at `chrome://extensions` and refresh your
   CRM order tabs after saving open edits. See the
-  [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1819).
+  [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1820).
 
 - **Hide Associations:** CRM Order Assistant **1.8.14** adds the red **×** to
   **Associations**, with the existing lock and **Unhide** controls. The saved
