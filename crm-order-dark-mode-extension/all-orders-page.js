@@ -9,7 +9,7 @@ var CRMAllOrdersPage = (() => {
   const dateLabels = { due: "Due Date", production: "Production Date" };
   const dateSelectors = {
     due: 'input[type="date"][ng-model="order.getResource().fulfillmentDate"]',
-    production: 'input[custom-class-datepicker-popup][ng-model="scheduledPrintDate"]'
+    production: 'input[ng-model="scheduledPrintDate"]:is([custom-class-datepicker-popup], [datepicker-popup], [uib-datepicker-popup])'
   };
   const dialogSelector = '.modal, [role="dialog"], .modal-dialog, .modal-content, .ngdialog-content';
   const field = kind => "add" + kind[0].toUpperCase() + kind.slice(1) + "Notes";
@@ -128,16 +128,19 @@ var CRMAllOrdersPage = (() => {
   }
   function dateInput(kind) {
     const inputs = [...document.querySelectorAll(dateSelectors[kind])].filter(visible);
-    return inputs.length === 1 && !inputs[0].disabled && !inputs[0].readOnly ? inputs[0] : null;
+    if (inputs.length !== 1) return null;
+    const [input] = inputs;
+    if (input.matches(':disabled, [aria-disabled="true"]') || (kind === "due" && input.readOnly)) return null;
+    return input;
   }
   function dateLimit(input, kind, bound) {
     if (!input) return null;
     return calendarDate(kind === "due" ? input.getAttribute(bound) :
       window.angular.element(input).scope()?.$eval(input.getAttribute(bound + "-date")));
   }
-  function productionPicker(input) {
-    const popup = input?.nextElementSibling;
-    return popup?.hasAttribute("datepicker-popup-wrap") ? window.angular.element(popup).scope() : null;
+  function productionModel(input) {
+    const nativeModel = input && window.angular.element(input).data("$ngModelController");
+    return typeof nativeModel?.$setViewValue === "function" && typeof nativeModel.$render === "function" ? nativeModel : null;
   }
   function dateEditorPlan(ctx, requested = {}) {
     const original = readDates(ctx);
@@ -168,9 +171,8 @@ var CRMAllOrdersPage = (() => {
     for (const kind of Object.keys(dateFields)) {
       if (kind === "due" ? !dueChanges : !selectProduction) continue;
       const input = dateInput(kind);
-      if (!input || (kind === "production" && typeof productionPicker(input)?.dateSelection !== "function")) {
-        throw Error(`CRM's native ${dateLabels[kind]} control is unavailable.`);
-      }
+      if (!input) throw Error(`CRM's ${dateLabels[kind]} field is missing, disabled, or ambiguous in Edit Order.`);
+      if (kind === "production" && !productionModel(input)) throw Error("CRM's Production Date field is visible, but its calendar binding is unavailable.");
       const min = dateLimit(input, kind, "min");
       const max = kind === "production" && dueChanges ? target.due : dateLimit(input, kind, "max");
       if ((min && target[kind] < min) || (max && target[kind] > max)) {
@@ -201,14 +203,19 @@ var CRMAllOrdersPage = (() => {
       verifyDates(ctx, { due: plan.target.due });
     }
     if (plan.selectProduction && readDates(ctx).production !== plan.target.production) {
-      const picker = productionPicker(dateInput("production"));
-      if (typeof picker?.dateSelection !== "function") throw Error("CRM's native Production Date calendar became unavailable.");
+      const nativeModel = productionModel(dateInput("production"));
+      if (!nativeModel) throw Error("CRM's Production Date calendar binding became unavailable.");
       const [year, month, day] = plan.target.production.split("-").map(Number);
       const date = new Date(0);
       date.setFullYear(year, month - 1, day);
       date.setHours(0, 0, 0, 0);
-      // This is the same callback as selecting a day in CRM's calendar.
-      angularRun(ctx, () => picker.dateSelection(date));
+      // CRM's datepicker commits a Date to this model, which runs its native
+      // parsers and printDateChange even when the calendar is outside the input.
+      angularRun(ctx, () => {
+        nativeModel.$setViewValue(date);
+        nativeModel.$commitViewValue?.();
+        nativeModel.$render();
+      });
     }
     if (plan.changes.length) {
       const settled = await stable(ctx.orderId, value => value.scope.editMode && !busy(value));
@@ -234,7 +241,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 5, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 6, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.()), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {

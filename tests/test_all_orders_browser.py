@@ -205,6 +205,28 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureScope;"))
         self.assertTrue(self.execute("verify", expected=applied["expected"])["success"])
 
+    def test_production_date_uses_its_native_binding_when_the_calendar_is_elsewhere(self):
+        self.assertTrue(self.execute("begin")["success"])
+        self.driver.execute_script("""
+          const input = document.querySelector('[custom-class-datepicker-popup]');
+          document.body.append(input.nextElementSibling);
+          input.readOnly = true;
+          input.disabled = true;
+        """)
+        draft = self.draft() | {"dates": {"due": "2026-12-01", "production": "2026-11-30"}}
+        preview = self.execute("preview", draft=draft)
+        self.assertFalse(preview["success"], preview)
+        self.assertIn("Production Date field is missing, disabled, or ambiguous", preview["message"])
+        self.assertEqual(self.driver.execute_script("return fixtureDateChanges;"), [])
+        self.driver.execute_script("document.querySelector('[custom-class-datepicker-popup]').disabled = false;")
+        applied = self.execute("apply", draft=draft)
+        self.assertTrue(applied["success"], applied)
+        self.assertEqual(self.driver.execute_script("return fixtureDateChanges;"), ["due", "production"])
+        self.assertTrue(self.execute("save")["success"])
+        self.driver.refresh()
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureScope;"))
+        self.assertTrue(self.execute("verify", expected=applied["expected"])["success"])
+
     def test_date_cutoff_does_not_discard_other_requested_edits(self):
         self.assertTrue(self.execute("begin")["success"])
         draft = self.draft() | {"dates": {"due": "2026-11-30", "production": "2026-11-28"}}

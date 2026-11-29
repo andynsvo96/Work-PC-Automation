@@ -44,13 +44,14 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
-- **Bulk order dates:** CRM Order Assistant **1.8.17** fills blank Due Dates and
+- **Bulk order dates:** CRM Order Assistant **1.8.18** fills blank Due Dates and
   Production Dates in **All Orders editor**. Earlier dates move forward to the
-  selected day. Dates on that day or later are skipped. **Apply changes** identifies any
-  order whose proposed Production Date falls on or after its Due Date. Reload
-  the extension at `chrome://extensions` and refresh your CRM order tabs after
+  selected day. Dates on that day or later are skipped. **Apply changes** uses
+  CRM's native field even if its calendar appears elsewhere on the page and
+  identifies orders whose proposed Production Date falls on or after their Due
+  Date. Reload the extension at `chrome://extensions` and refresh your CRM order tabs after
   saving open edits. See the
-  [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1817).
+  [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1818).
 
 - **Hide Associations:** CRM Order Assistant **1.8.14** adds the red **×** to
   **Associations**, with the existing lock and **Unhide** controls. The saved
