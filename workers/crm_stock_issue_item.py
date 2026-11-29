@@ -20,6 +20,7 @@ from runtime_paths import STATE_DIR
 from salesforce_templates import STOCK_ISSUE_ITEM_TEMPLATE_NAME, default_template_store
 import slack_delivery_receipts as slack_receipts
 from m6_posting import skipped_post_result
+from stock_issue_data import affected_stock
 from workers import crm_stock_swap as stock_reader
 from workers import crm_stock_issue_extension as extension
 from workers import salesforce_activity_confirmation as confirmation
@@ -338,6 +339,10 @@ def _send_email(driver, crm_handle, order_id, customer_email, request, *, dry_ru
     result = confirmation.send_and_confirm(
         driver, order_id, draft["subject"], customer_email, shared._click_salesforce_send_button,
         body=draft["body"], receipt_scope=AUTOMATION_KEY,
+        stock_issue={"solution": "Suggest different item", "items": [
+            affected_stock(item, item.get("replacement_product") or request.get("product"))
+            for item in request["products"]
+        ]},
         prepare_retry=lambda: _prepare_email(driver, crm_handle, order_id, customer_email, request,
                                              login_wait_seconds=login_wait_seconds))
     if result.get("activity_verified") is not True:

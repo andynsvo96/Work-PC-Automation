@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from stock_issue_data import load_rows
 from workers import crm_stock_swap as stock
 
 
@@ -227,6 +228,10 @@ class StockSwapReceiptTests(unittest.TestCase):
         self.assertTrue(reused["skipped"])
         self.assertEqual(self.click.call_count, 2)
         self.prepare.assert_not_called()
+        affected, = load_rows(self.root)
+        self.assertEqual((affected["style"], affected["color"], affected["sizes"]), ("5000", "Black", ["M"]))
+        self.assertEqual((affected["solution"], affected["suggestion"], affected["reachout_count"]),
+                         ("Stock swap", "PC54 Black Cotton Tees in size medium", 1))
 
     def test_confirmed_legacy_receipt_survives_added_size_display_metadata(self):
         legacy = swaps()

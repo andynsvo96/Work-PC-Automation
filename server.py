@@ -83,6 +83,7 @@ from routes.work_routes import register_work_routes
 from routes.reorder_routes import register_reorder_routes
 from safe_sync import publish_repository_update
 from salesforce_templates import default_template_store
+import stock_issue_data
 from shipping_bypasser_mappings import (
     SHIPPING_BRAND_RULES,
     load_mapping_document,
@@ -15387,6 +15388,17 @@ def api_queue():
         return jsonify(get_automation_queue_payload()), 200
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 500
+
+
+@app.route("/api/stock-issue-data", methods=["GET"])
+def api_stock_issue_data():
+    try:
+        response = jsonify({"success": True, "rows": stock_issue_data.load_rows(STATE_DIR)})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not load Stock Issue Data: %s", exc)
+        return jsonify({"success": False, "message": "Could not load Stock Issue Data. Refresh to try again."}), 503
 
 
 @app.route("/api/queue/<task_id>/cancel", methods=["POST"])

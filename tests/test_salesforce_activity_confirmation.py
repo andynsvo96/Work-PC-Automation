@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from runtime_paths import WINDOWS_REPLACE_RETRY_DELAYS
 from workers import salesforce_activity_confirmation as confirmation
 
 
@@ -54,7 +55,7 @@ class ActivityConfirmationTests(unittest.TestCase):
             result = self.send(driver, click)
         self.assertTrue(result['activity_verified'])
         self.assertEqual(write.call_count, 2)
-        wait.assert_called_once_with(confirmation.WINDOWS_REPLACE_RETRY_DELAYS[0])
+        wait.assert_called_once_with(WINDOWS_REPLACE_RETRY_DELAYS[0])
         click.assert_called_once_with(driver)
         self.assertTrue(self.send(driver, click)['skipped'])
 

@@ -24,6 +24,7 @@ if WORKERS_DIR not in sys.path:
 import crm_copyright_cancel as shared
 from rush_order_notifications import RUSH_ORDER_SLACK_CHANNEL_URL
 from m6_posting import skipped_post_result
+from stock_issue_data import affected_stock
 
 
 AUTOMATION_KEY = "stock_issue_extension"
@@ -877,6 +878,9 @@ def _prepare_and_send_salesforce_email(
             shared._click_salesforce_send_button,
             body=content["body"],
             reviewed_request={"days": days, "products": products},
+            stock_issue={"solution": "Extension required", "items": [
+                affected_stock(product, f"{days}-day extension") for product in products
+            ]},
             prepare_retry=lambda: _prepare_and_send_salesforce_email(
                 driver, crm_handle, order_id, customer_email, stock_text, days, products, activity,
                 dry_run=True, login_wait_seconds=login_wait_seconds,

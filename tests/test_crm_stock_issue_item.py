@@ -270,6 +270,10 @@ class StockIssueItemReceiptTests(unittest.TestCase):
                 self.send()
         self.assertEqual(prepare.call_count, 1)
         self.assertEqual(send.call_count, 1)
+        history = send.call_args.kwargs["stock_issue"]
+        self.assertEqual(history["solution"], "Suggest different item")
+        self.assertEqual([(item["style"], item["suggestion"]) for item in history["items"]],
+                         [("DM130", "Replacement Tee"), ("5000", "Different Tee")])
 
     def test_per_item_request_recognizes_a_confirmed_legacy_single_item_email(self):
         with mock.patch.object(item, '_prepare_email', return_value=self.draft) as prepare, \

@@ -1,0 +1,174 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import server
+import stock_issue_data as stock
+from workers import crm_stock_issue_color as color
+from workers import crm_stock_issue_extension as extension
+from workers import crm_stock_issue_size as size
+from workers import salesforce_activity_confirmation as confirmation
+
+
+def affected(style="5040", color="Dark Black", sizes=None, suggestion="Navy or Charcoal"):
+    product = {"style": style, "description": "Performance Tee", "color": color}
+    return stock.affected_stock(product, suggestion, sizes=sizes)
+
+
+class StockIssueDataTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        state = patch.object(confirmation, "STATE_DIR", str(self.root))
+        state.start()
+        self.addCleanup(state.stop)
+
+    def add(self, order_id, solution, timestamp, *items):
+        stock.record_reachout(self.root, f"{order_id}.json", {
+            "order_id": order_id, "solution": solution, "confirmed_at": timestamp, "items": list(items),
+        })
+
+    def confirm(self, driver, click, **kwargs):
+        return confirmation.send_and_confirm(
+            driver, "1234567", "Stock issue for #1234567", "customer@example.test", click,
+            timeout=0, **kwargs,
+        )
+
+    def test_style_and_color_merge_sizes_with_one_count_per_email(self):
+        self.add("1234567", "Suggest different color", "2026-11-26T19:00:00+00:00",
+                 affected(sizes=["L"]), affected(" 5040 ", " dark  black ", ["XL"]),
+                 affected(color="Red", sizes=["M"]))
+        self.add("7654321", "Extension required", "2026-11-27T19:00:00+00:00",
+                 affected(sizes=["L"], suggestion="5-day extension"))
+
+        black, red = stock.load_rows(self.root)
+        self.assertEqual((black["style"], black["color"]), ("5040", "Dark Black"))
+        self.assertEqual(black["sizes"], ["L", "XL"])
+        self.assertEqual(black["reachout_count"], 2)
+        self.assertEqual((black["solution"], black["suggestion"]), ("Varies", "Varies"))
+        self.assertEqual(black["last_reached_at"], "2026-11-27T19:00:00+00:00")
+        self.assertEqual([row["order_id"] for row in black["reachouts"]], ["7654321", "1234567"])
+        self.assertEqual(black["reachouts"][1]["details"], [{"sizes": ["L", "XL"], "suggestion": "Navy or Charcoal"}])
+        self.assertEqual((red["reachout_count"], red["suggestion"]), (1, "Navy or Charcoal"))
+
+    def test_report_keeps_replacement_pairings_and_unknown_sizes(self):
+        self.add("1234567", "Stock swap", "2026-11-27T19:00:00+00:00",
+                 affected(sizes=["L"], suggestion="PC54 Red"),
+                 affected(sizes=["XL"], suggestion="PC55 Blue"),
+                 affected(style="5000", suggestion="PC56 Black"))
+
+        swapped, unsized = stock.load_rows(self.root)
+        self.assertEqual(swapped["reachout_count"], 1)
+        self.assertEqual((swapped["solution"], swapped["suggestion"]), ("Stock swap", "Varies"))
+        self.assertEqual(swapped["reachouts"][0]["details"], [
+            {"sizes": ["L"], "suggestion": "PC54 Red"},
+            {"sizes": ["XL"], "suggestion": "PC55 Blue"},
+        ])
+        self.assertEqual(unsized["sizes"], [])
+        self.assertEqual(unsized["reachouts"][0]["sizes"], [])
+
+    def test_interrupted_history_write_recovers_from_saved_confirmation(self):
+        driver = Mock()
+        driver.execute_script.side_effect = [[], [{"recipient": "Private customer"}]]
+        click = Mock(return_value=True)
+        issue = {"solution": "Suggest different size", "items": [affected(sizes=["M"], suggestion="Large")]}
+        with (patch.object(confirmation, "record_reachout", side_effect=PermissionError("history file busy")),
+              self.assertLogs(confirmation.logger, level="WARNING")):
+            result = self.confirm(driver, click, stock_issue=issue)
+        self.assertTrue(result["activity_verified"])
+        history_path = self.root / stock.HISTORY_FILENAME
+        self.assertFalse(history_path.exists())
+
+        receipt, = (self.root / stock.EMAIL_CONFIRMATION_DIRECTORY).glob("*.json")
+        confirmed_at = json.loads(receipt.read_text())[stock.REACHOUT_RECEIPT_FIELD]["confirmed_at"]
+        row, = stock.load_rows(self.root)
+        self.assertEqual(row["last_reached_at"], confirmed_at)
+        self.assertEqual(row["reachout_count"], 1)
+        self.assertTrue(self.confirm(driver, click, stock_issue=issue)["skipped"])
+        self.assertEqual(stock.load_rows(self.root), [row])
+        self.assertNotIn("Private customer", history_path.read_text())
+        click.assert_called_once_with(driver)
+
+    def test_legacy_receipts_and_unconfirmed_sends_are_ignored(self):
+        driver = Mock()
+        driver.execute_script.side_effect = [[], [{"subject": "Stock issue for #1234567"}]]
+        click = Mock(return_value=True)
+        issue = {"solution": "Extension required", "items": [affected()]}
+        self.assertTrue(self.confirm(driver, click)["activity_verified"])
+        self.assertTrue(self.confirm(driver, click, stock_issue=issue)["skipped"])
+        driver.execute_script.side_effect = None
+        driver.execute_script.return_value = []
+        with self.assertRaises(confirmation.UnconfirmedEmailError):
+            self.confirm(driver, click, stock_issue=issue, receipt_scope="stock_issue_color")
+        self.assertEqual(stock.load_rows(self.root), [])
+
+    def test_extension_color_and_size_record_only_the_confirmed_selections(self):
+        product = {"style": "5040", "description": "Performance Tee", "color": "Black",
+                   "affected_sizes": ["M"], "available_sizes": ["M", "L"]}
+        subject = "Stock issue for #1234567"
+        workflows = [
+            (extension, "_insert_exact_stock_extension_template", "_replace_stock_body_placeholders",
+             "[DAYS]", 5, "Extension required", "5-day extension", nullcontext()),
+            (color, "_insert_exact_stock_color_template", "_replace_stock_color_placeholders",
+             "[COLOR]", "Navy or Charcoal", "Suggest different color", "Navy or Charcoal", nullcontext()),
+            (color, "_insert_exact_stock_color_template", "_replace_stock_color_placeholders",
+             "[SIZE]", "Large", "Suggest different size", "Large", size._size_workflow()),
+        ]
+        for worker, insert_template, replace_placeholders, placeholder, value, solution, suggestion, settings in workflows:
+            with self.subTest(solution=solution), settings, ExitStack() as stack:
+                activity = iter([[], [{"subject": subject}]])
+                driver = Mock()
+                driver.execute_script.side_effect = lambda script, *_: (
+                    next(activity) if script == confirmation.ACTIVITY_SCRIPT else False)
+                for name in ("_open_salesforce_account", "_verify_salesforce_email", "_click_salesforce_email",
+                             "_wait_for_email_composer", "_set_salesforce_from_orders", "_click_salesforce_send_button"):
+                    stack.enter_context(patch.object(worker.shared, name, return_value=True))
+                stack.enter_context(patch.object(worker.shared, "_read_salesforce_email_state", return_value={
+                    "subject": subject, "body": f"[STOCK] {placeholder}"}))
+                stack.enter_context(patch.object(worker, insert_template))
+                stack.enter_context(patch.object(worker, replace_placeholders))
+                stack.enter_context(patch.object(worker, "_verify_email_content", return_value={
+                    "subject": subject, "body": "Verified body"}))
+                stack.enter_context(patch.object(getattr(worker, "extension", worker), "_verify_final_recipients"))
+                stack.enter_context(patch.object(worker.time, "sleep"))
+                result = worker._prepare_and_send_salesforce_email(
+                    driver, "crm", "1234567", "customer@example.test",
+                    "5040 Black Performance Tee", value, [product], {},
+                )
+                self.assertTrue(result["activity_verified"])
+                row, = stock.load_rows(self.root)
+                entry, = [entry for entry in row["reachouts"] if entry["solution"] == solution]
+                self.assertEqual(entry["details"], [{"sizes": ["M"], "suggestion": suggestion}])
+        self.assertEqual(stock.load_rows(self.root)[0]["reachout_count"], 3)
+
+    def test_concurrent_writes_retain_each_unique_receipt(self):
+        def write(order_id):
+            self.add(str(order_id), "Suggest different color", "2026-11-27T19:00:00+00:00", affected())
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(write, [1234561, 1234562, 1234563, 1234564, 1234564]))
+        row, = stock.load_rows(self.root)
+        self.assertEqual(row["reachout_count"], 4)
+        self.assertEqual({entry["order_id"] for entry in row["reachouts"]},
+                         {"1234561", "1234562", "1234563", "1234564"})
+
+    def test_dashboard_endpoint_requires_the_existing_pin_session(self):
+        self.add("1234567", "Suggest different color", "2026-11-27T19:00:00+00:00", affected())
+        with (patch.object(server, "STATE_DIR", str(self.root)),
+              patch.object(server, "APP_PIN_REQUIRED", True),
+              patch.object(server, "app_security_config", object()),
+              patch.dict(server.app.config, {"SECRET_KEY": "test-fixture-session-key"})):
+            client = server.app.test_client()
+            url = "/api/stock-issue-data"
+            self.assertEqual(client.get(url).status_code, 401)
+            with client.session_transaction() as session:
+                session["app_authenticated"] = True
+            response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.get_json()["rows"][0]["reachout_count"], 1)

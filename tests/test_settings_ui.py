@@ -118,7 +118,7 @@ class SettingsUiStructureTests(unittest.TestCase):
         self.assertIn("Both computers should show this same build.", self.html)
 
     def test_processing_sections_and_main_run_views_are_present(self):
-        expected = {"run", "reports", "tools"}
+        expected = {"run", "reports", "tools", "stock-issues"}
         sections = set(re.findall(r"data-processing-section=['\"]([^'\"]+)", self.html))
         targets = set(re.findall(r"data-processing-target=['\"]([^'\"]+)", self.html))
         self.assertEqual(sections, expected)
@@ -134,6 +134,8 @@ class SettingsUiStructureTests(unittest.TestCase):
             "crmProcessingLatestSteps",
             "crmProcessingMainHistoryRows",
             "crmProcessingToolHealthRows",
+            "stockIssueDataRows",
+            "stockIssueReport",
         ):
             self.assertEqual(len(re.findall(rf"\bid=['\"]{element_id}['\"]", self.html)), 1)
 

@@ -2,7 +2,11 @@
 Centralized locations for local runtime artifacts.
 """
 
+import json
 import os
+from pathlib import Path
+import tempfile
+import time
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 RUNTIME_DIR = os.path.join(SCRIPT_DIR, "runtime")
@@ -12,6 +16,34 @@ SCREENSHOTS_DIR = os.path.join(RUNTIME_DIR, "screenshots")
 LOGS_DIR = os.path.join(RUNTIME_DIR, "logs")
 DEBUG_DIR = os.path.join(RUNTIME_DIR, "debug")
 GENERATED_PROFILES_DIR = os.path.join(RUNTIME_DIR, "generated_profiles")
+
+WINDOWS_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
+def write_json_atomically(path, payload):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary_path = Path(stream.name)
+            json.dump(payload, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        for delay in WINDOWS_REPLACE_RETRY_DELAYS:
+            try:
+                os.replace(temporary_path, path)
+                return
+            except OSError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                # Cleanup must preserve the original write error.
+                pass
 
 
 def ensure_runtime_dirs():

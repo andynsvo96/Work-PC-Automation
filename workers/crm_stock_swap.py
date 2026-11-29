@@ -20,6 +20,7 @@ ensure_project_root_on_path()
 import crm_copyright_cancel as shared
 from runtime_paths import STATE_DIR
 from salesforce_templates import STOCK_SWAP_TEMPLATE_NAME, default_template_store
+from stock_issue_data import affected_stock
 from workers.crm_auto_splitter import _quote_scope
 from workers.crm_stock_issue_extension import _extension_size_text
 from workers import salesforce_activity_confirmation as confirmation
@@ -264,20 +265,25 @@ def _swaps_by_item_id(before, after):
     return swaps
 
 
-def placeholder_values(order_id, swaps, *, legacy=False):
-    def label(product):
-        text = f"{product['style']} {product['color']} {product['description']}"
-        if legacy:
-            sizes = ", ".join(f"{size}: {count}" for size, count in product["quantities"].items() if size)
-            return f"{text} ({sizes})" if sizes else text
-        sizes = _extension_size_text({
-            "affected_sizes": [size for size, count in product["quantities"].items() if size and count > 0],
-            "available_sizes": product.get("ordered_sizes"),
-        }).replace(" in all ordered sizes", " in all sizes")
-        return text + sizes
+def _affected_sizes(product):
+    return [size for size, count in product["quantities"].items() if size and count > 0]
 
+
+def _product_label(product, *, legacy=False):
+    text = f"{product['style']} {product['color']} {product['description']}"
+    if legacy:
+        sizes = ", ".join(f"{size}: {count}" for size, count in product["quantities"].items() if size)
+        return f"{text} ({sizes})" if sizes else text
+    sizes = _extension_size_text({
+        "affected_sizes": _affected_sizes(product),
+        "available_sizes": product.get("ordered_sizes"),
+    }).replace(" in all ordered sizes", " in all sizes")
+    return text + sizes
+
+
+def placeholder_values(order_id, swaps, *, legacy=False):
     def listing(key):
-        return "; ".join((f"{index}. " if len(swaps) > 1 else "") + label(swap[key])
+        return "; ".join((f"{index}. " if len(swaps) > 1 else "") + _product_label(swap[key], legacy=legacy)
                          for index, swap in enumerate(swaps, 1))
 
     return {"[ORDER-NUMBER]": order_id, "[STOCK]": listing("stock"), "[PRODUCT]": listing("product")}
@@ -400,6 +406,10 @@ def _send_email(driver, crm_handle, order_id, customer_email, swaps, *, dry_run=
     result = confirmation.send_and_confirm(
         driver, order_id, draft["subject"], customer_email, shared._click_salesforce_send_button,
         body=draft["body"], receipt_scope=AUTOMATION_KEY,
+        stock_issue={"solution": "Stock swap", "items": [
+            affected_stock(swap["stock"], _product_label(swap["product"]), sizes=_affected_sizes(swap["stock"]))
+            for swap in swaps
+        ]},
         prepare_retry=lambda: _prepare_email(driver, crm_handle, order_id, customer_email, swaps,
                                              login_wait_seconds=login_wait_seconds),
     )

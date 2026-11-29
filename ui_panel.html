@@ -798,6 +798,24 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .rough-activity{display:grid;gap:9px}.rough-activity-row{display:grid;grid-template-columns:9px minmax(0,1fr) auto;gap:9px;align-items:start;padding-bottom:9px;border-bottom:1px solid var(--rough-divider)}.rough-activity-row:last-child{padding-bottom:0;border-bottom:0}.rough-activity-dot{width:8px;height:8px;margin-top:4px;border-radius:50%;background:#22c55e}.rough-activity-dot.blue{background:#3b82f6}.rough-activity-title{font-size:11px;font-weight:700}.rough-activity-note,.rough-activity-time{color:var(--rough-muted);font-size:9px}
 .workspace-nav{width:max-content;max-width:100%;margin:0 0 16px;padding:5px;border-color:var(--rough-border);border-radius:10px;background:var(--rough-shell)}
 .workspace-nav-btn{min-height:30px;padding:7px 11px;border-radius:7px;font-size:11px}.workspace-nav-btn.active{background:var(--rough-card-alt)!important;border-color:transparent!important;color:var(--rough-text)!important}
+.stock-issue-nav{position:relative;margin-inline-start:12px}
+.stock-issue-nav::before{content:'';position:absolute;inset-block:4px;inset-inline-start:-10px;width:1px;background:var(--rough-border)}
+.stock-issue-table{min-width:700px}
+:root .stock-issue-table th button,:root .stock-issue-table .stock-issue-link{padding:3px 4px;border:0;background:transparent;color:inherit;font:inherit}
+:root .stock-issue-table th button:hover:not(:disabled),:root .stock-issue-table .stock-issue-link:hover:not(:disabled){background:var(--rough-divider)}
+.stock-issue-table th button{text-align:left;white-space:nowrap}
+.stock-issue-table th[aria-sort='ascending'] button::after{content:' \25B2'}
+.stock-issue-table th[aria-sort='descending'] button::after{content:' \25BC'}
+.stock-issue-table tr[onclick]{cursor:pointer}
+.stock-issue-table tr[onclick]:hover,.stock-issue-table tr[onclick]:focus-within{background:var(--rough-card-alt)}
+.stock-issue-table .stock-issue-link{text-decoration:underline;font-weight:700}
+.stock-issue-table td,.stock-issue-report-group td{overflow-wrap:anywhere}
+#stockIssueDataStatus:not(:empty){margin-bottom:10px}
+#stockIssueReport{width:min(840px,calc(100% - 32px));max-width:none;padding:0;border:0;border-radius:14px;background:var(--rough-card);color:var(--rough-text)}
+.stock-issue-report-shell{display:flex;flex-direction:column;max-height:calc(100dvh - 48px);margin:0;box-sizing:border-box}
+.stock-issue-report-body{overflow:auto}
+.stock-issue-report-group h4{margin:14px 0 5px}
+.stock-issue-report-group table{min-width:420px}
 .rough-modebar{display:flex;gap:6px;flex-wrap:wrap}.rough-mode{min-height:32px;padding:8px 12px;border:1px solid #4a4a50!important;border-radius:8px;background:var(--rough-card-alt)!important;color:var(--rough-muted)!important;font-size:11px;font-weight:800;text-transform:uppercase}.rough-mode.active{background:#7f1d1d!important;border-color:#ef4444!important;color:#fecaca!important}
 button.toggle-btn.processing-tool-toggle{display:inline-flex;align-items:center;gap:6px;min-height:32px;min-width:0;padding:7px 10px;border-radius:8px;font-size:10px;font-weight:750}.processing-tool-toggle.active:before{content:'✓';color:#89d185;font-weight:900}
 .rough-action-split{display:grid;grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);gap:15px;align-items:stretch;margin-top:15px;padding:14px;border:1px solid var(--rough-border);border-radius:11px;background:var(--rough-shell)}.rough-action-separator{align-self:stretch;background:var(--rough-border)}.rough-action-cell{display:flex;flex-direction:column;justify-content:center;min-height:76px}.rough-action-row{display:grid;grid-template-columns:minmax(0,1fr) 176px;align-items:center;gap:12px}.rough-action-row>button{width:176px;min-height:42px;font-weight:750}.rough-action-title{font-size:12px;font-weight:800}.rough-action-note{margin-top:3px;color:var(--rough-muted);font-size:9px;line-height:1.35}.rough-advanced-details{margin-top:8px}.rough-advanced-details>summary{min-height:28px;padding:5px 9px;font-size:11px}.rough-advanced-panel{margin-top:12px;padding:12px;border:1px solid var(--rough-border);border-radius:9px;background:var(--rough-card-alt)}.processing-schedule-panel{margin-top:12px}.processing-schedule-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px}.processing-schedule-head h3{margin:0;font-size:13px}.processing-schedule-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.processing-schedule-controls input[type=number]{width:76px}.processing-schedule-controls input[type=time]{width:124px}.processing-schedule-controls .check{font-weight:750}
@@ -1085,6 +1103,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     <button class='workspace-nav-btn active' type='button' data-processing-target='run' onclick="showProcessingSection('run')">Run automation</button>
     <button class='workspace-nav-btn' type='button' data-processing-target='reports' onclick="showProcessingSection('reports')">Main run history</button>
     <button class='workspace-nav-btn' type='button' data-processing-target='tools' onclick="showProcessingSection('tools')">Tool details</button>
+    <button class='workspace-nav-btn stock-issue-nav' type='button' data-processing-target='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
   </nav>
 
   <section class='workspace-section active' data-processing-section='run'>
@@ -1404,7 +1423,44 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
   </div>
 
   </section>
+
+  <section class='workspace-section' data-processing-section='stock-issues' aria-labelledby='stockIssueDataTitle'>
+    <div class='card rough-card'>
+      <div class='rough-card-head'>
+        <div><h2 id='stockIssueDataTitle'>Stock Issue Data</h2></div>
+        <button class='secondary tiny' type='button' id='stockIssueRefresh' onclick='loadStockIssueData()'>Refresh</button>
+      </div>
+      <div class='muted' id='stockIssueDataStatus' role='status'></div>
+      <div class='tbl-wrap'>
+        <table class='tbl stock-issue-table'>
+          <thead><tr>
+            <th scope='col'><button type='button' data-stock-issue-sort='style' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Style</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='description' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Product</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='color' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Affected color</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='sizes' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Affected sizes</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='solution' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Solution</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='suggestion' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Suggestion</button></th>
+            <th scope='col'><button type='button' data-stock-issue-sort='reachout_count' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Reachouts</button></th>
+            <th scope='col' aria-sort='descending'><button type='button' data-stock-issue-sort='last_reached_at' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Last reached out</button></th>
+          </tr></thead>
+          <tbody id='stockIssueDataRows'></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </div>
+<dialog id='stockIssueReport' aria-labelledby='stockIssueReportTitle' aria-describedby='stockIssueReportSummary'>
+  <div class='card rough-card stock-issue-report-shell'>
+    <div class='rough-card-head'>
+      <div>
+        <h2 id='stockIssueReportTitle'>Reachout Report</h2>
+        <p class='rough-card-sub' id='stockIssueReportSummary'></p>
+      </div>
+      <form method='dialog'><button class='secondary tiny' type='submit' autofocus>Close</button></form>
+    </div>
+    <div class='stock-issue-report-body' id='stockIssueReportBody'></div>
+  </div>
+</dialog>
 <dialog id='crmOrderIdsDialog' style='max-width:680px;width:min(680px, calc(100vw - 32px));border:none;border-radius:14px;padding:0;'>
   <div class='card' style='margin:0'>
     <div class='row' style='justify-content:space-between;align-items:center'>
@@ -2046,6 +2102,9 @@ const fieldMap = {};
 let lastConfigGroups = null;
 let activeTab = 'automation';
 let activeProcessingSection = 'run';
+let stockIssueRows = [];
+let stockIssueSortColumn = 'last_reached_at';
+let stockIssueSortDirection = 'descending';
 let activeSystemSection = 'overview';
 let queueVisible = false;
 let queuePayload = null;
@@ -4777,7 +4836,7 @@ function renderTemperatureGauges(payload) {
 }
 
 function showProcessingSection(sectionName) {
-  const normalized = ['run', 'reports', 'tools'].includes(sectionName) ? sectionName : 'run';
+  const normalized = ['run', 'reports', 'tools', 'stock-issues'].includes(sectionName) ? sectionName : 'run';
   activeProcessingSection = normalized;
   document.querySelectorAll('[data-processing-section]').forEach((section) => {
     section.classList.toggle('active', section.dataset.processingSection === normalized);
@@ -4785,6 +4844,103 @@ function showProcessingSection(sectionName) {
   document.querySelectorAll('[data-processing-target]').forEach((button) => {
     button.classList.toggle('active', button.dataset.processingTarget === normalized);
   });
+  if (normalized === 'stock-issues') loadStockIssueData();
+}
+
+async function loadStockIssueData() {
+  const refresh = document.getElementById('stockIssueRefresh');
+  const status = document.getElementById('stockIssueDataStatus');
+  if (refresh.disabled) return;
+  refresh.disabled = true;
+  status.textContent = 'Loading stock issue data…';
+  try {
+    const data = await api('/api/stock-issue-data', {cache: 'no-store'});
+    stockIssueRows = data.rows;
+    renderStockIssueData();
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = error.message || 'Could not load Stock Issue Data. Refresh to try again.';
+  } finally {
+    refresh.disabled = false;
+  }
+}
+
+function sortStockIssueData(column) {
+  if (stockIssueSortColumn === column) {
+    stockIssueSortDirection = stockIssueSortDirection === 'ascending' ? 'descending' : 'ascending';
+  } else {
+    stockIssueSortColumn = column;
+    stockIssueSortDirection = ['reachout_count', 'last_reached_at'].includes(column) ? 'descending' : 'ascending';
+  }
+  renderStockIssueData();
+}
+
+function stockIssueSortRows(rows, column, direction) {
+  const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+  const compare = (left, right) => {
+    if (column === 'reachout_count') return left.reachout_count - right.reachout_count;
+    if (column === 'last_reached_at') return Date.parse(left.last_reached_at) - Date.parse(right.last_reached_at);
+    if (column === 'sizes') return collator.compare(left.sizes.join(', '), right.sizes.join(', '));
+    return collator.compare(left[column], right[column]);
+  };
+  const order = direction === 'ascending' ? 1 : -1;
+  return [...rows].sort((left, right) => order * compare(left, right)
+    || collator.compare(left.style, right.style) || collator.compare(left.color, right.color));
+}
+
+function renderStockIssueData() {
+  const body = document.getElementById('stockIssueDataRows');
+  document.querySelectorAll('[data-stock-issue-sort]').forEach((button) => {
+    const header = button.closest('th');
+    if (button.dataset.stockIssueSort === stockIssueSortColumn) {
+      header.setAttribute('aria-sort', stockIssueSortDirection);
+    } else {
+      header.removeAttribute('aria-sort');
+    }
+  });
+  stockIssueRows = stockIssueSortRows(stockIssueRows, stockIssueSortColumn, stockIssueSortDirection);
+  body.innerHTML = stockIssueRows.map((row, index) => {
+    const reportLabel = esc('Open reachout report for ' + row.style + ' ' + row.color);
+    return '<tr onclick="openStockIssueReport(' + index + ')">'
+      + '<td><button type="button" class="stock-issue-link" aria-label="' + reportLabel + '">' + esc(row.style) + '</button></td>'
+      + '<td>' + esc(row.description) + '</td><td>' + esc(row.color) + '</td><td>' + esc(row.sizes.join(', ')) + '</td>'
+      + '<td>' + esc(row.solution) + '</td><td>' + esc(row.suggestion) + '</td><td>' + esc(row.reachout_count) + '</td>'
+      + '<td>' + esc(fmtDateTime(row.last_reached_at)) + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="muted">No confirmed stock issue reachouts yet.</td></tr>';
+}
+
+function openStockIssueReport(index) {
+  const row = stockIssueRows[index];
+  if (!row) return;
+  const dialog = document.getElementById('stockIssueReport');
+  const count = row.reachout_count + (row.reachout_count === 1 ? ' reachout' : ' reachouts');
+  document.getElementById('stockIssueReportSummary').textContent =
+    [row.style, row.description, row.color, count].join(' · ');
+  document.getElementById('stockIssueReportBody').innerHTML = stockIssueReportHtml(row.reachouts);
+  dialog.showModal();
+}
+
+function stockIssueReportHtml(reachouts) {
+  const groups = new Map();
+  for (const reachout of reachouts) {
+    if (!groups.has(reachout.solution)) groups.set(reachout.solution, []);
+    groups.get(reachout.solution).push(reachout);
+  }
+  return Array.from(groups, ([solution, entries]) => {
+    const rows = entries.map((entry) => {
+      const suggestions = entry.details.map((detail) => {
+        const sizes = entry.details.length > 1 && detail.sizes.length ? detail.sizes.join(', ') + ' · ' : '';
+        return '<div>' + esc(sizes + detail.suggestion) + '</div>';
+      }).join('');
+      return '<tr><td>' + esc(fmtDateTime(entry.confirmed_at)) + '</td><td>' + crmOrderLinkHtml(entry.order_id)
+        + '</td><td>' + esc(entry.sizes.join(', ')) + '</td><td>' + suggestions + '</td></tr>';
+    }).join('');
+    return '<section class="stock-issue-report-group"><h4>' + esc(solution) + ' (' + entries.length + ')</h4>'
+      + '<div class="tbl-wrap"><table class="tbl" aria-label="' + esc(solution) + '">'
+      + '<thead><tr><th scope="col">Reached out</th><th scope="col">CRM order</th>'
+      + '<th scope="col">Affected sizes</th><th scope="col">Suggestion</th></tr></thead><tbody>' + rows
+      + '</tbody></table></div></section>';
+  }).join('');
 }
 
 function showSystemSection(sectionName) {

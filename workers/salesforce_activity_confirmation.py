@@ -1,13 +1,18 @@
 """Confirm a new email timeline row without treating a Send click as delivery."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
-import tempfile
 import time
 
-from runtime_paths import STATE_DIR
+from runtime_paths import STATE_DIR, write_json_atomically as _write_receipt
+from stock_issue_data import EMAIL_CONFIRMATION_DIRECTORY, REACHOUT_RECEIPT_FIELD, record_reachout
+
+
+logger = logging.getLogger(__name__)
 
 
 ACTIVITY_SCRIPT = r"""
@@ -56,7 +61,6 @@ return matches;
 
 FAILURE_MARKER = 'Salesforce email confirmation stopped for order'
 REFRESH_MARKER = 'Salesforce refresh used for order'
-WINDOWS_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 def refresh_warning(order_id):
@@ -71,32 +75,6 @@ class EmailNotSentError(RuntimeError):
     """The receipt could not be reserved before the first Send click."""
 
 
-def _write_receipt(path, receipt):
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, delete=False) as stream:
-            temp_path = Path(stream.name)
-            json.dump(receipt, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        for delay in WINDOWS_REPLACE_RETRY_DELAYS:
-            try:
-                os.replace(temp_path, path)
-                return
-            except OSError as exc:
-                if getattr(exc, 'winerror', None) not in (5, 32, 33):
-                    raise
-                time.sleep(delay)
-        os.replace(temp_path, path)
-    finally:
-        if temp_path is not None:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                # Temporary-file cleanup must not mask the receipt write result.
-                pass
-
-
 def _receipt_path(order_id, subject, recipient, receipt_scope):
     if str(order_id) not in subject:
         raise UnconfirmedEmailError('Email subject does not contain the order number.')
@@ -104,7 +82,7 @@ def _receipt_path(order_id, subject, recipient, receipt_scope):
     if receipt_scope is not None:
         identity.insert(0, receipt_scope)
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    return Path(STATE_DIR) / 'extra_print_email_confirmations' / f'{key}.json'
+    return Path(STATE_DIR) / EMAIL_CONFIRMATION_DIRECTORY / f'{key}.json'
 
 
 def _load_receipt(path, order_id):
@@ -126,7 +104,9 @@ def _check_previous_receipt(previous, order_id):
     if previous is None:
         return None
     if previous.get('activity_verified') is True:
-        return {**previous, 'skipped': True}
+        result = {**previous, 'skipped': True}
+        result.pop(REACHOUT_RECEIPT_FIELD, None)
+        return result
     raise UnconfirmedEmailError(
         f'{FAILURE_MARKER} {order_id}: a previous email send attempt is unconfirmed. '
         'Review Salesforce Activity before retrying; no email was resent.'
@@ -152,7 +132,7 @@ def previous_email_receipt(order_id, subject, recipient, *, receipt_scope):
 
 
 def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeout=30,
-                     prepare_retry=None, body=None, receipt_scope=None, reviewed_request=None):
+                     prepare_retry=None, body=None, receipt_scope=None, reviewed_request=None, stock_issue=None):
     """Confirm Activity, refresh, then allow one validated resend within this run.
 
     Persist every attempt before clicking. A later run must never restart the
@@ -234,10 +214,22 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
                              'click_seconds': round(click_seconds, 4),
                              'after_click_seconds': round(finished - click_finished, 4),
                              'total_seconds': round(finished - check_started, 4), 'polls': polls}}
+        saved_result = result
+        if stock_issue is not None:
+            reachout = {**stock_issue, 'order_id': str(order_id),
+                        'confirmed_at': datetime.now(timezone.utc).isoformat()}
+            # Commit the report fields with the confirmation so recovery can
+            # reconstruct the history even if the worker exits after this write.
+            saved_result = {**result, REACHOUT_RECEIPT_FIELD: reachout}
         try:
-            _write_receipt(path, result)
+            _write_receipt(path, saved_result)
         except OSError as exc:
             stop(f'Matching Salesforce email Activity appeared, but its confirmation receipt could not be saved ({exc}).')
+        if stock_issue is not None:
+            try:
+                record_reachout(STATE_DIR, path.name, reachout)
+            except (OSError, ValueError) as exc:
+                logger.warning('Stock Issue Data will recover the saved email confirmation for order %s: %s', order_id, exc)
         return result
 
     try:

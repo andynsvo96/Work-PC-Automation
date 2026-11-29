@@ -217,6 +217,28 @@ updating; no extension reload is needed. See the
 
 See the [CRM Order Assistant guide](crm-order-dark-mode-extension/README.md) for installation, workflow details, and reload instructions. The extension is loaded locally through Chrome's **Load unpacked** control.
 
+## Stock Issue Data
+
+Open **Processing > Stock Issue Data** to sort confirmed reachouts by style,
+product, affected color or sizes, solution, suggestion, count, or latest outreach.
+Each style and color combination has one row. One confirmed email counts once for
+that row, even when it covers multiple sizes or design tabs. **Varies** marks a
+solution or suggestion that differs in the recorded history. Click a row to open
+its **Reachout Report** for the CRM order links, affected sizes, timestamps, and
+specific suggestions. The report groups emails by solution.
+
+Collection starts with new Salesforce Activity confirmations for **Extension
+Required**, **Suggest Different Color**, **Suggest Different Size**, **Suggest
+Different Item**, and **Stock Swap**. Stock Swap counts the original product and
+color and lists the saved replacement as its suggestion. A confirmed email
+counts even if a later workflow step fails. Dry runs, unconfirmed sends, and
+reused receipts add no count. If a history write is interrupted, opening or
+refreshing the tab recovers the entry from its saved confirmation.
+
+Each computer stores its own history in `runtime/state/stock_issue_data.json`.
+Restart the local app and refresh the dashboard to load the tab. The existing
+CRM Order Assistant version supports collection.
+
 ## Project Layout
 
 - `server.py` - main Flask server, persistent queue, scheduler, worker pool, tray app, and orchestration layer.
