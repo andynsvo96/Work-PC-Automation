@@ -64,6 +64,19 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-
 #orders-stock h2 { margin-top: 0; }
 .duplicate-label { display: block; font-size: 10px; font-weight: normal; color: #9dabb8; }
 h2 { font-size: 14px; margin: 17px 0 7px; color: #eff5fa; }
+.order-dates { display: flex; gap: 8px; flex-wrap: wrap; }
+.order-dates > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.order-calendar { width: min(310px, 100%); margin-top: 8px; padding: 9px; border: 1px solid #555f69; border-radius: 5px; background: #252c33; }
+.calendar-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; font-size: 13px; }
+.calendar-heading button { padding: 2px 9px; font-size: 17px; line-height: 20px; }
+.calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.calendar-days span { color: #b6c9db; font-size: 11px; line-height: 21px; }
+.calendar-days button { padding: 3px 0; min-height: 25px; }
+.calendar-days .outside-month { color: #a8b3bd; }
+.calendar-days .current-date, .calendar-legend .current-date { opacity: 1; border-color: #ba8a43; color: #ffe1ac; background: #503a21; }
+.order-dates .new-date, .calendar-days .new-date, .calendar-legend .new-date { border-color: #4aa7e5; color: #f0f8ff; background: #155b89; }
+.calendar-legend { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+.calendar-legend span { padding: 2px 6px; border: 1px solid; border-radius: 3px; font-size: 11px; }
 #orders-areas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
 .area-card { border: 1px solid #4e5964; border-radius: 5px; overflow: hidden; }
 .area-title { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 5px 8px; font-size: 13px; font-weight: 600; color: white; background: #3c4751; }

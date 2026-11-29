@@ -5,6 +5,13 @@ var CRMAllOrdersPage = (() => {
   if (window.CRMAllOrdersPage) return window.CRMAllOrdersPage;
   const model = CRMAllTabsModel;
   const kinds = ["sales", "production", "art"];
+  const dateFields = { due: "fulfillmentDate", production: "scheduledPrintDate" };
+  const dateLabels = { due: "Due Date", production: "Production Date" };
+  const dateSelectors = {
+    due: 'input[type="date"][ng-model="order.getResource().fulfillmentDate"]',
+    production: 'input[custom-class-datepicker-popup][ng-model="scheduledPrintDate"]'
+  };
+  const dialogSelector = '.modal, [role="dialog"], .modal-dialog, .modal-content, .ngdialog-content';
   const field = kind => "add" + kind[0].toUpperCase() + kind.slice(1) + "Notes";
   const active = values => (values || []).filter(value => value && model.key(value.crudAction) !== "d");
   const serialize = value => JSON.stringify(value, (name, item) => {
@@ -46,6 +53,7 @@ var CRMAllOrdersPage = (() => {
   }
   const busy = ctx => Boolean(ctx.scope.saving || ctx.scope.savingOrder || ctx.scope.fileUploading || helper(ctx.scope, "isGettingShippingMethods")?.());
   const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
+  const hasDialog = () => [...document.querySelectorAll(dialogSelector)].some(visible);
   function nativeButton(name) {
     const found = [...document.querySelectorAll("button, a, input[type=button], input[type=submit]")]
       .filter(node => visible(node) && new RegExp(`^\\s*${name}\\s*\\(\\s*\\)\\s*;?\\s*$`).test(node.getAttribute("ng-click") || ""));
@@ -53,7 +61,7 @@ var CRMAllOrdersPage = (() => {
     return found[0];
   }
   function discardWarning() {
-    const dialogs = [...document.querySelectorAll('.modal, [role="dialog"], .modal-dialog, .modal-content, .ngdialog-content')].filter(visible);
+    const dialogs = [...document.querySelectorAll(dialogSelector)].filter(visible);
     const roots = dialogs.filter(dialog => !dialogs.some(other => other !== dialog && other.contains(dialog)));
     if (!roots.length) return null;
     if (roots.length !== 1) throw Error("Multiple CRM dialogs are open. Review them before discarding this order's edits.");
@@ -104,6 +112,100 @@ var CRMAllOrdersPage = (() => {
     if (failure) throw failure;
     return result;
   }
+  function calendarDate(value) {
+    if (value instanceof Date && Number.isFinite(+value)) {
+      return [String(value.getFullYear()).padStart(4, "0"), String(value.getMonth() + 1).padStart(2, "0"),
+        String(value.getDate()).padStart(2, "0")].join("-");
+    }
+    if (value === "" || value === null) return "";
+    const date = typeof value === "string" && value.match(/^(\d{4}-\d{2}-\d{2})(?:$|T\d{2}:\d{2})/)?.[1];
+    const parsed = date && new Date(date + "T00:00:00Z");
+    return parsed && Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : null;
+  }
+  function readDates(ctx) {
+    return Object.fromEntries(Object.entries(dateFields).map(([kind, name]) => [kind, calendarDate(ctx.resource[name])]));
+  }
+  function dateInput(kind) {
+    const inputs = [...document.querySelectorAll(dateSelectors[kind])].filter(visible);
+    return inputs.length === 1 && !inputs[0].disabled && !inputs[0].readOnly ? inputs[0] : null;
+  }
+  function dateLimit(input, kind, bound) {
+    if (!input) return null;
+    return calendarDate(kind === "due" ? input.getAttribute(bound) :
+      window.angular.element(input).scope()?.$eval(input.getAttribute(bound + "-date")));
+  }
+  function productionPicker(input) {
+    const popup = input?.nextElementSibling;
+    return popup?.hasAttribute("datepicker-popup-wrap") ? window.angular.element(popup).scope() : null;
+  }
+  function dateEditorPlan(ctx, requested = {}) {
+    const original = readDates(ctx);
+    const changes = Object.keys(dateFields).filter(kind => requested[kind]);
+    if (!changes.length) return { target: original, changes };
+    if (Object.values(original).some(date => date === null)) throw Error("CRM's current order dates could not be read. Review this order.");
+    if (hasDialog()) throw Error("Review the open CRM dialog before applying dates.");
+    const target = { ...original };
+    for (const kind of changes) {
+      const date = requested[kind];
+      if (calendarDate(date) !== date) throw Error(`Choose a valid ${dateLabels[kind]}.`);
+      if (date === original[kind]) throw Error(`The new ${dateLabels[kind]} matches this order's current date. Pick a different day.`);
+      target[kind] = date;
+    }
+    // CRM clears its production date when the due date changes. If there is
+    // a production date to retain, select it again through the native picker.
+    const selectProduction = Boolean(target.production && (requested.due || requested.production));
+    if (selectProduction && !target.due) throw Error("Choose a Due Date before selecting a Production Date.");
+    for (const kind of Object.keys(dateFields)) {
+      if (kind === "due" ? !requested.due : !selectProduction) continue;
+      const input = dateInput(kind);
+      if (!input || (kind === "production" && typeof productionPicker(input)?.dateSelection !== "function")) {
+        throw Error(`CRM's native ${dateLabels[kind]} control is unavailable.`);
+      }
+      const min = dateLimit(input, kind, "min");
+      const max = kind === "production" && requested.due ? target.due : dateLimit(input, kind, "max");
+      if ((min && target[kind] < min) || (max && target[kind] > max)) {
+        if (kind === "production" && !requested.production) {
+          throw Error("CRM clears Production Date when Due Date changes. Choose a valid new Production Date to apply both.");
+        }
+        throw Error(`${dateLabels[kind]} is outside this order's CRM calendar range.`);
+      }
+    }
+    return { target, changes, selectProduction };
+  }
+  function verifyDates(ctx, target) {
+    const actual = readDates(ctx);
+    for (const kind of Object.keys(dateFields)) {
+      if (typeof target?.[kind] === "string" && target[kind] !== actual[kind]) {
+        throw Error(`${dateLabels[kind]} should be ${target[kind] || "blank"} but CRM shows ${actual[kind] === null ? "an unreadable date" : actual[kind] || "a blank date"}. Review this order.`);
+      }
+    }
+  }
+  async function applyDates(ctx, plan) {
+    if (plan.changes.includes("due")) {
+      const input = dateInput("due");
+      if (!input) throw Error("CRM's native Due Date control became unavailable.");
+      input.value = plan.target.due;
+      if (input.value !== plan.target.due || !input.validity.valid) throw Error("CRM's native Due Date control rejected the date.");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      verifyDates(ctx, { due: plan.target.due });
+    }
+    if (plan.selectProduction && readDates(ctx).production !== plan.target.production) {
+      const picker = productionPicker(dateInput("production"));
+      if (typeof picker?.dateSelection !== "function") throw Error("CRM's native Production Date calendar became unavailable.");
+      const [year, month, day] = plan.target.production.split("-").map(Number);
+      const date = new Date(0);
+      date.setFullYear(year, month - 1, day);
+      date.setHours(0, 0, 0, 0);
+      // This is the same callback as selecting a day in CRM's calendar.
+      angularRun(ctx, () => picker.dateSelection(date));
+    }
+    if (plan.changes.length) {
+      const settled = await stable(ctx.orderId, value => value.scope.editMode && !busy(value));
+      if (settled.resource !== ctx.resource) throw Error("CRM replaced the native order editor while applying the dates.");
+    }
+    verifyDates(ctx, plan.target);
+  }
   function describe(ctx, area) {
     return model.clean(area.description || area.printAreaDescription || area.printArea?.description || area.printAreaTemplate?.description || helper(ctx.scope, "setPrintAreaTemplateDescription")?.(area));
   }
@@ -116,12 +218,13 @@ var CRMAllOrdersPage = (() => {
     return { tabCount: value.designs.length, groups: value.groups.map(group => ({ sourceKey: group.sourceKey, label: group.label,
       tabs: [...new Set(group.members.map(member => member.record.tab))], methods: [...new Set(group.members.map(member => member.method))] })),
       locations: model.choices(ctx.statics.printAreaTemplates, true).map(value => value.description),
-      methods: model.choices(ctx.statics.printMethods).map(value => value.description) };
+      methods: model.choices(ctx.statics.printMethods).map(value => value.description),
+      dates: readDates(ctx), dateMinimums: Object.fromEntries(Object.keys(dateFields).map(kind => [kind, dateLimit(dateInput(kind), kind, "min")])) };
   }
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 2, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 3, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.()), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
@@ -156,9 +259,10 @@ var CRMAllOrdersPage = (() => {
     }
     return plan;
   }
-  function summary(plan, draft) {
+  function summary(plan, draft, dates) {
     return { changed: plan.edits.length, removed: plan.removes.length, added: plan.creates.length, tabs: plan.affectedTabs,
-      notes: kinds.filter(kind => draft.notes[kind].trim()), additions: Object.fromEntries(plan.additionTargets) };
+      notes: kinds.filter(kind => draft.notes[kind].trim()), additions: Object.fromEntries(plan.additionTargets),
+      dates: dates.changes.map(kind => dateLabels[kind]) };
   }
   function checkpoint(root) {
     const saved = new Map();
@@ -178,8 +282,8 @@ var CRMAllOrdersPage = (() => {
   function protectedArea(area) {
     return Object.fromEntries(Object.entries(area).filter(([name]) => /note|file|upload|artwork|width|height/i.test(name)));
   }
-  function expected(ctx, notes, before) {
-    return { orderId: ctx.orderId, notes, before, designs: active(ctx.resource.designs).map(design => ({ id: String(design.id),
+  function expected(ctx, notes, before, dates = readDates(ctx)) {
+    return { orderId: ctx.orderId, notes, before, dates, designs: active(ctx.resource.designs).map(design => ({ id: String(design.id),
       items: serialize(design.designItems), areas: active(design.printAreas).map(area => ({ location: describe(ctx, area), method: method(ctx, area),
         protected: serialize(protectedArea(area)) })) })) };
   }
@@ -187,6 +291,7 @@ var CRMAllOrdersPage = (() => {
     if (ctx.scope.editMode || busy(ctx)) throw Error("The order still has an open editor or save in progress. Its page has not been refreshed.");
     const actual = expected(ctx, target.notes, target.before);
     if (serialize(actual.designs) !== serialize(target.designs)) throw Error("Saved print areas, artwork, products, or quantities do not match the applied changes. Review this order.");
+    verifyDates(ctx, target.dates);
     const saved = histories(ctx.resource);
     for (const kind of kinds) {
       const before = target.before[kind], after = saved[kind], note = text(target.notes[kind]);
@@ -215,8 +320,11 @@ var CRMAllOrdersPage = (() => {
       if (command.op === "preview" || command.op === "apply") {
         const ctx = owned(command, "prepared");
         const plan = planned(ctx, command.draft);
-        if (command.op === "preview") return { success: true, summary: summary(plan, command.draft) };
+        const dates = dateEditorPlan(ctx, command.draft.dates);
+        if (command.op === "preview") return { success: true, summary: summary(plan, command.draft, dates) };
         const restore = checkpoint(ctx.resource);
+        const productionScope = dates.selectProduction ? window.angular.element(dateInput("production")).scope() : null;
+        const productionBefore = productionScope?.scheduledPrintDate;
         try {
           angularRun(ctx, () => model.apply(plan, { updateAreaTemplate: helper(ctx.scope, "updateAreaTemplate"),
             updateAreaMethod: helper(ctx.scope, "updateAreaMethod"), addPrintArea: helper(ctx.scope, "addPrintArea"),
@@ -230,29 +338,46 @@ var CRMAllOrdersPage = (() => {
             input.dispatchEvent(new Event("change", { bubbles: true }));
             if (ctx.resource[field(kind)] !== note) throw Error(`CRM did not accept the new ${kind} note.`);
           }
+          await applyDates(ctx, dates);
           if (serialize(savedNoteFields(ctx.resource)) !== session.savedNotes) throw Error("CRM changed existing notes while adding a draft.");
+          session.expected = expected(ctx, command.draft.notes, session.before, dates.target);
+          session.changedDates = dates.changes.length > 0;
           session.phase = "applied";
           session.version = serialize(ctx.resource);
-          session.expected = expected(ctx, command.draft.notes, session.before);
-          return { success: true, expected: session.expected, summary: summary(plan, command.draft) };
+          return { success: true, expected: session.expected, summary: summary(plan, command.draft, dates),
+            dateWarning: session.changedDates && hasDialog() };
         } catch (error) {
-          angularRun(ctx, restore);
+          if (context(command.orderId)?.resource !== ctx.resource || busy(ctx)) throw error;
+          angularRun(ctx, () => {
+            restore();
+            if (productionScope) productionScope.scheduledPrintDate = productionBefore;
+          });
+          if (dates.changes.length) {
+            for (const kind of Object.keys(dateFields)) {
+              const input = dateInput(kind);
+              if (input) window.angular.element(input).controller("ngModel")?.$render();
+            }
+          }
           for (const kind of kinds) { try { noteInput(kind).value = ctx.resource[field(kind)] || ""; } catch (_) {} }
           throw Error(`${error.message} This order's unsaved batch changes were rolled back.`);
         }
       }
       if (command.op === "save") {
         owned(command, "applied");
+        if (session.changedDates && hasDialog()) {
+          throw Error("Review the open CRM date or shipping dialog before saving this order.");
+        }
         // Mark before clicking: a lost response can never trigger a second save.
         session.phase = "saving";
         nativeButton("saveOrder").click();
-        await stable(command.orderId, value => !value.scope.editMode && !busy(value), 25000);
+        const saved = await stable(command.orderId, value => !value.scope.editMode && !busy(value), 25000);
+        if (session.changedDates) verify(saved, session.expected);
         session.phase = "saved";
         return { success: true };
       }
       if (command.op === "check") {
         owned(command, "applied");
-        return { success: true };
+        return { success: true, dateWarning: session.changedDates && hasDialog() };
       }
       if (command.op === "verify") {
         const ctx = context(command.orderId);

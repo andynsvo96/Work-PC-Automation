@@ -1,4 +1,4 @@
-"""Native Angular add-note controls and popup replay; all URLs stay on loopback."""
+"""Native Angular editing and popup replay; all URLs stay on loopback."""
 
 import http.server
 import os
@@ -157,6 +157,47 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.assertFalse(response["success"])
         self.assertIn("notes could not be verified", response["message"])
 
+    def test_due_change_reselects_the_original_production_date_through_crm(self):
+        self.assertTrue(self.execute("begin")["success"])
+        draft = self.draft() | {"dates": {"due": "2026-12-03"}}
+        applied = self.execute("apply", draft=draft)
+        self.assertTrue(applied["success"], applied)
+        self.assertEqual(applied["expected"]["dates"], {"due": "2026-12-03", "production": "2026-11-29"})
+        self.assertEqual(self.driver.execute_script("return fixtureDateChanges;"), ["due", "production"])
+        self.assertTrue(self.execute("save")["success"])
+        self.driver.refresh()
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureScope;"))
+        self.assertTrue(self.execute("verify", expected=applied["expected"])["success"])
+
+    def test_current_and_out_of_range_dates_fail_before_native_changes(self):
+        self.assertTrue(self.execute("begin")["success"])
+        for dates in ({"due": "2026-11-30"}, {"production": "2026-12-01"}, {"due": "2026-11-28"}):
+            with self.subTest(dates=dates):
+                response = self.execute("apply", draft=self.draft() | {"dates": dates})
+                self.assertFalse(response["success"], response)
+                self.assertEqual(self.driver.execute_script("return [fixtureChangeCount, fixtureDateChanges];"), [0, []])
+
+    def test_save_flags_a_date_that_crm_reverts(self):
+        self.assertTrue(self.execute("begin")["success"])
+        applied = self.execute("apply", draft=self.draft() | {"dates": {"production": "2026-11-30"}})
+        self.assertTrue(applied["success"], applied)
+        self.driver.execute_script("window.fixtureDropDate=true;")
+        result = self.execute("save")
+        self.assertFalse(result["success"], result)
+        self.assertIn("Production Date should be 2026-11-30", result["message"])
+        self.driver.refresh()
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureScope;"))
+        self.assertFalse(self.execute("verify", expected=applied["expected"])["success"])
+
+    def test_rejected_production_date_restores_the_native_input_and_other_drafts(self):
+        self.assertTrue(self.execute("begin")["success"])
+        self.driver.execute_script("window.fixtureRejectDate=true;")
+        result = self.execute("apply", draft=self.draft() | {"dates": {"production": "2026-11-30"}})
+        self.assertFalse(result["success"], result)
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, "[custom-class-datepicker-popup]").get_attribute("value"), "2026-11-29")
+        self.assertEqual(self.driver.execute_script("return [fixtureResource.scheduledPrintDate, fixtureResource.addSalesNotes, fixtureResource.designs[0].printAreas[0].description];"),
+                         ["2026-11-29", "", "Front"])
+
     def test_cancel_chooses_no_on_the_exact_native_warning_and_preserves_saved_notes(self):
         prepared = self.execute("begin")
         self.assertTrue(self.execute("apply", draft=self.draft())["success"])
@@ -197,6 +238,59 @@ class AllOrdersBrowserTests(unittest.TestCase):
     def click_wait(self, button_id, text):
         self.driver.find_element(By.ID, button_id).click()
         self.wait.until(lambda d: text in d.find_element(By.ID, "orders-status").text)
+
+    def test_popup_highlights_mixed_dates_and_saves_new_dates_only_in_its_window(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.popup()
+        self.click_wait("orders-edit", "Choose your shared edits")
+
+        def day(date):
+            return self.driver.find_element(By.CSS_SELECTOR, f'[data-calendar-key="{date}"]')
+
+        self.driver.find_element(By.ID, "orders-date-due").click()
+        for date, order in (("2026-11-30", "#1000001"), ("2026-12-02", "#1000002")):
+            self.assertIn("current-date", day(date).get_attribute("class"))
+            self.assertIn(order, day(date).get_attribute("aria-label"))
+            self.assertFalse(day(date).is_enabled())
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Next month"]').click()
+        day("2026-12-04").click()
+        self.driver.find_element(By.ID, "orders-date-due").click()
+        self.assertIn("new-date", day("2026-12-04").get_attribute("class"))
+        self.assertEqual(day("2026-12-04").get_attribute("aria-pressed"), "true")
+        self.driver.save_screenshot(str(self.artifacts / "popup-calendar-dates.png"))
+        self.driver.find_element(By.ID, "orders-date-production").click()
+        for date in ("2026-11-29", "2026-12-01"):
+            self.assertIn("current-date", day(date).get_attribute("class"))
+        day("2026-12-03").click()
+
+        self.driver.switch_to.default_content()
+        self.wait.until(lambda d: d.execute_script("return fixtureController.states.get(11)?.draft.dates.production === '2026-12-03';"))
+        self.driver.execute_script("""
+          document.getElementById('tab-2').contentWindow.fixtureDateWarning = true;
+          fixtureApi.tabs.reload = async () => { throw Error('Save All must not refresh any order'); };
+          reopenPopup();
+        """)
+        self.popup()
+        for kind in ("due", "production"):
+            self.assertIn("New", self.driver.find_element(By.ID, "orders-date-" + kind).text)
+        self.click_wait("orders-apply", "Changes are applied")
+        self.click_wait("orders-save", "Review the listed CRM dialogs")
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("""
+          return [1, 2].map(id => document.getElementById('tab-'+id).contentWindow.fixtureSaveCount);
+        """), [0, 0])
+        self.driver.execute_script("document.getElementById('tab-2').contentDocument.querySelector('.modal').remove();")
+        self.popup()
+        self.click_wait("orders-save", "completed native Save Order")
+        self.click_wait("orders-verify", "Current order pages checked")
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("""
+          return [1, 2, 3].map(id => {
+            const win = document.getElementById('tab-'+id).contentWindow;
+            return [win.fixtureResource.fulfillmentDate, win.fixtureResource.scheduledPrintDate, win.fixtureSaveCount];
+          });
+        """), [["2026-12-04", "2026-12-03", 1], ["2026-12-04", "2026-12-03", 1], ["2026-12-02", "2026-12-01", 0]])
 
     def test_popup_orders_single_and_multi_tab_orders_in_its_window_and_keeps_results_after_reopening(self):
         self.driver.get(self.url + "/harness")

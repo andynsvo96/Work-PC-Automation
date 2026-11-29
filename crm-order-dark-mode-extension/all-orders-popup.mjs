@@ -1,4 +1,4 @@
-import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, dateLabels, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection } from "./all-orders-model.mjs";
 
 const byId = id => document.getElementById("orders-" + id);
 const colors = { "hd digital": "#ff5686", "screen printing": "#5bbad3", embroidery: "#69bd45", "direct to garment": "#7e51a1" };
@@ -15,6 +15,12 @@ let state;
 let revision = 0;
 let pendingDraft = Promise.resolve();
 let localRequest = false;
+let openDate;
+let calendarMonth;
+const displayDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const displayMonth = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+const weekdays = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
+const dateAt = date => new Date(date + "T00:00:00Z");
 
 function node(tag, text, className) {
   const value = document.createElement(tag);
@@ -137,6 +143,103 @@ function renderAreas() {
     document.getElementById(focusId)?.focus({ preventScroll: true });
   }
 }
+function currentDates(orders, kind) {
+  const dates = new Map();
+  for (const order of orders) {
+    const date = order.snapshot?.dates?.[kind];
+    if (!date) continue;
+    if (!dates.has(date)) dates.set(date, []);
+    dates.get(date).push("#" + order.orderId);
+  }
+  return dates;
+}
+function setDate(kind, date) {
+  state.draft.dates ||= {};
+  if (date) state.draft.dates[kind] = date;
+  else delete state.draft.dates[kind];
+  openDate = undefined;
+  persistDraft();
+  renderDates();
+  renderButtons();
+  byId("date-" + kind).focus();
+}
+function renderDates() {
+  const orders = state.orders.filter(order => order.selected);
+  const editable = orders.length && orders.every(order => order.status === "prepared") &&
+    ["prepared", "previewed"].includes(state.phase) && !state.busy && !localRequest;
+  if (!editable) openDate = undefined;
+  for (const [kind, label] of Object.entries(dateLabels)) {
+    const current = currentDates(orders, kind);
+    const draft = state.draft.dates?.[kind];
+    const trigger = byId("date-" + kind);
+    const [common] = current.keys();
+    const allMatch = common && current.get(common).length === orders.length;
+    const value = draft ? "New " + displayDate.format(dateAt(draft)) : allMatch ? displayDate.format(dateAt(common)) :
+      current.size ? "Mixed dates" : "No current date";
+    trigger.textContent = label + " · " + value;
+    trigger.classList.toggle("new-date", Boolean(draft));
+    trigger.disabled = !editable;
+    trigger.setAttribute("aria-expanded", String(openDate === kind));
+    const keep = byId("keep-" + kind);
+    keep.hidden = !draft || !editable;
+  }
+  const calendar = byId("date-calendar");
+  calendar.hidden = !openDate;
+  if (!openDate) return;
+  const kind = openDate;
+  const focused = calendar.contains(document.activeElement) ? document.activeElement.dataset.calendarKey : null;
+  calendar.replaceChildren();
+  calendar.setAttribute("aria-label", dateLabels[kind] + " calendar");
+  const heading = node("div", undefined, "calendar-heading");
+  const month = node("strong", displayMonth.format(calendarMonth));
+  month.setAttribute("aria-live", "polite");
+  function navigation(offset, label, glyph) {
+    const button = node("button", glyph);
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.dataset.calendarKey = label;
+    button.addEventListener("click", () => {
+      calendarMonth.setUTCMonth(calendarMonth.getUTCMonth() + offset);
+      renderDates();
+    });
+    return button;
+  }
+  heading.append(navigation(-1, "Previous month", "‹"), month, navigation(1, "Next month", "›"));
+  const days = node("div", undefined, "calendar-days");
+  const start = new Date(calendarMonth);
+  start.setUTCDate(1 - start.getUTCDay());
+  for (let i = 0; i < 7; i++) {
+    const day = new Date(start);
+    day.setUTCDate(start.getUTCDate() + i);
+    days.append(node("span", weekdays.format(day)));
+  }
+  const current = currentDates(orders, kind);
+  const draft = state.draft.dates?.[kind];
+  const minimum = orders.map(order => order.snapshot?.dateMinimums?.[kind]).filter(Boolean).sort().at(-1);
+  const maximum = kind === "production" ? state.draft.dates?.due ||
+    orders.map(order => order.snapshot?.dates?.due).filter(Boolean).sort()[0] : null;
+  for (let day = new Date(start), i = 0; i < 42; i++, day.setUTCDate(day.getUTCDate() + 1)) {
+    const date = day.toISOString().slice(0, 10);
+    const button = node("button", day.getUTCDate());
+    button.type = "button";
+    button.dataset.calendarKey = date;
+    button.classList.toggle("outside-month", day.getUTCMonth() !== calendarMonth.getUTCMonth());
+    button.classList.toggle("current-date", current.has(date));
+    button.classList.toggle("new-date", date === draft);
+    button.disabled = current.has(date) || Boolean((minimum && date < minimum) || (maximum && date > maximum));
+    const label = displayDate.format(day) + (current.has(date) ? " · Current on " + current.get(date).join(", ") :
+      date === draft ? " · New date" : button.disabled ? " · Outside the CRM date range" : "");
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", String(date === draft));
+    button.addEventListener("click", () => setDate(kind, date));
+    days.append(button);
+  }
+  const legend = node("div", undefined, "calendar-legend");
+  legend.append(node("span", "Current dates", "current-date"), node("span", "New date", "new-date"));
+  calendar.append(heading, days, legend);
+  if (focused) [...calendar.querySelectorAll("button")].find(button => button.dataset.calendarKey === focused)?.focus({ preventScroll: true });
+}
 function renderButtons() {
   if (!state) return;
   const busy = state.busy || localRequest;
@@ -204,6 +307,7 @@ function render() {
   }
   renderStock();
   byId("editor").hidden = !["prepared", "previewed", "applied", "review"].includes(state.phase) || !state.orders.some(order => order.snapshot && order.selected);
+  renderDates();
   renderAreas();
   for (const kind of noteKinds) {
     const input = byId("note-" + kind);
@@ -220,6 +324,28 @@ byId("add").addEventListener("click", () => {
   state.draft.additions.push({ location: "", method: "" }); persistDraft(); renderAreas(); renderButtons();
 });
 byId("discard").addEventListener("click", () => { state.draft = emptyDraft(); persistDraft(); render(); });
+for (const kind of Object.keys(dateLabels)) {
+  byId("date-" + kind).addEventListener("click", () => {
+    openDate = openDate === kind ? undefined : kind;
+    if (openDate) {
+      const current = currentDates(state.orders.filter(order => order.selected), kind);
+      const initial = state.draft.dates?.[kind] || [...current.keys()].sort()[0];
+      const today = new Date();
+      calendarMonth = initial ? dateAt(initial.slice(0, 7) + "-01") : new Date(Date.UTC(today.getFullYear(), today.getMonth(), 1));
+    }
+    renderDates();
+    if (openDate) byId("date-calendar").scrollIntoView({ block: "nearest" });
+  });
+  byId("keep-" + kind).addEventListener("click", () => setDate(kind, ""));
+}
+byId("date-calendar").addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !openDate) return;
+  event.preventDefault();
+  const trigger = byId("date-" + openDate);
+  openDate = undefined;
+  renderDates();
+  trigger.focus();
+});
 for (const kind of noteKinds) byId("note-" + kind).addEventListener("input", event => {
   state.draft.notes[kind] = event.target.value; persistDraft(); renderButtons();
 });

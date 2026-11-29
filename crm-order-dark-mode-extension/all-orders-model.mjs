@@ -2,6 +2,7 @@
 export const CRM_ORIGIN = "https://crm2.legacy.printfly.com";
 export const SESSION_PREFIX = "crm-all-orders:";
 export const noteKinds = ["sales", "production", "art"];
+export const dateLabels = { due: "Due Date", production: "Production Date" };
 export const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
 export const key = value => clean(value).toLowerCase();
 
@@ -15,7 +16,7 @@ export function orderIdFromUrl(value) {
 }
 
 export function emptyDraft() {
-  return { changes: {}, additions: [], notes: { sales: "", production: "", art: "" } };
+  return { changes: {}, additions: [], notes: { sales: "", production: "", art: "" }, dates: {} };
 }
 
 export function normalizeDraft(value = {}) {
@@ -33,12 +34,21 @@ export function normalizeDraft(value = {}) {
     if (value.notes?.[kind] !== undefined && typeof value.notes[kind] !== "string") throw Error("Notes must be text.");
     draft.notes[kind] = value.notes?.[kind] || "";
   }
+  for (const [kind, label] of Object.entries(dateLabels)) {
+    const date = value.dates?.[kind];
+    if (date === undefined || date === "") continue;
+    const parsed = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) && !date.startsWith("0000")
+      ? new Date(date + "T00:00:00Z") : null;
+    if (!parsed || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) throw Error(`Choose a valid ${label}.`);
+    draft.dates[kind] = date;
+  }
   return draft;
 }
 
 export function hasChanges(draft) {
   return Object.values(draft.changes).some(change => change.location || change.method || change.remove) ||
-    draft.additions.length > 0 || noteKinds.some(kind => draft.notes[kind].trim());
+    draft.additions.length > 0 || noteKinds.some(kind => draft.notes[kind].trim()) ||
+    Object.keys(dateLabels).some(kind => draft.dates?.[kind]);
 }
 
 export function canChangeOrderSelection(state, order, selected) {

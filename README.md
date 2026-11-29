@@ -44,6 +44,14 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Bulk order dates:** CRM Order Assistant **1.8.15** adds Due Date and
+  Production Date to **All Orders editor**. Existing dates are highlighted in
+  amber and the proposed date in blue. Choose a new date, then use **Apply
+  changes** and **Save All** to update the included orders through CRM's native
+  controls. Reload the extension at `chrome://extensions` and refresh your CRM
+  order tabs after saving open edits. An app restart is unnecessary. See the
+  [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1815).
+
 - **Hide Associations:** CRM Order Assistant **1.8.14** adds the red **×** to
   **Associations**, with the existing lock and **Unhide** controls. The saved
   preference applies across orders regardless of the association count. Reload

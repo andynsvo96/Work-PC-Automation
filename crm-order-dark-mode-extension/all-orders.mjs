@@ -180,7 +180,7 @@ export class AllOrdersController {
       state.batchId ||= this.id();
     }
     if (["preview", "apply"].includes(action) && !["prepared", "previewed"].includes(state.phase)) throw Error("Enter Edit Order on every included order first.");
-    if (["preview", "apply"].includes(action) && !hasChanges(state.draft)) throw Error("Choose a print-area change or enter a new note.");
+    if (["preview", "apply"].includes(action) && !hasChanges(state.draft)) throw Error("Choose a date or print-area change, or enter a new note.");
     if (action === "save" && state.phase !== "applied") throw Error("Apply and review the changes before Save All.");
     if (!["scan", "order-all"].includes(action) && !state.orders.some(order => order.selected)) throw Error("Select at least one CRM order.");
     state.busy = true;
@@ -251,7 +251,7 @@ export class AllOrdersController {
     if (found.length !== 1) throw Error("The CRM order frame is missing or ambiguous. Reload the extension, refresh the order page, and scan again.");
     const response = found[0].result;
     if (response.success !== true) throw Error(response.message || "CRM rejected the action. Review this order.");
-    if (discover && response.adapterVersion !== 2) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
+    if (discover && response.adapterVersion !== 3) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
     if (discover) { order.frameId = found[0].frameId; order.documentId = found[0].documentId; }
     return response;
   }
@@ -304,6 +304,7 @@ export class AllOrdersController {
         order.preview = result.summary;
         delete order.validationError;
         order.message = `${result.summary.changed} area change${result.summary.changed === 1 ? "" : "s"}, ${result.summary.added} additions, ${result.summary.removed} removals; tabs ${result.summary.tabs.join(", ") || "unchanged"}; ${result.summary.notes.length} new note categories.`;
+        if (result.summary.dates?.length) order.message += " Changing " + result.summary.dates.join(" and ") + ".";
       } catch (error) { valid = false; order.validationError = true; order.message = error.message; delete order.preview; }
     }));
     state.validationError = !valid;
@@ -383,7 +384,8 @@ export class AllOrdersController {
           const result = await this.execute(order, state, { op: "apply", draft: state.draft });
           order.expected = result.expected;
           order.status = "applied";
-          order.message = "Applied to the native editor; not saved yet.";
+          order.message = result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
+            "Applied to the native editor; not saved yet.";
           await this.persist(state);
         } catch (error) {
           order.status = "review";
@@ -399,7 +401,14 @@ export class AllOrdersController {
     }
     if (action === "save") {
       // Check every page again before the first save, including window membership.
-      await Promise.all(orders.map(order => this.execute(order, state, { op: "check" })));
+      const checks = await Promise.all(orders.map(order => this.execute(order, state, { op: "check" })));
+      if (checks.some(check => check.dateWarning)) {
+        checks.forEach((check, i) => {
+          if (check.dateWarning) orders[i].message = "Review this order's CRM date or shipping dialog before Save All.";
+        });
+        state.message = "Review the listed CRM dialogs, then choose Save All again.";
+        return;
+      }
       // Journal the whole batch before any save, then start every native action
       // without waiting for another order's response. Never replay a lost save.
       for (const order of orders) {

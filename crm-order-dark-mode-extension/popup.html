@@ -58,6 +58,18 @@
         </section>
         <section aria-label="Orders in this window"><div id="orders-list"></div></section>
         <section id="orders-editor" hidden>
+          <h2>Order dates</h2>
+          <div class="order-dates">
+            <div>
+              <button id="orders-date-due" type="button" aria-controls="orders-date-calendar" aria-expanded="false">Due Date</button>
+              <button id="orders-keep-due" type="button" hidden>Keep current due dates</button>
+            </div>
+            <div>
+              <button id="orders-date-production" type="button" aria-controls="orders-date-calendar" aria-expanded="false">Production Date</button>
+              <button id="orders-keep-production" type="button" hidden>Keep current production dates</button>
+            </div>
+          </div>
+          <div id="orders-date-calendar" class="order-calendar" role="group" hidden></div>
           <h2>Print areas</h2>
           <p class="hint">Edits affect each location's listed orders and product tabs. Artwork, dimensions, and prices stay with their original tabs.</p>
           <div id="orders-areas"></div>

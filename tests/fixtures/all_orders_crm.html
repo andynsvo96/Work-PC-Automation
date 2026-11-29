@@ -12,6 +12,13 @@ body{font:14px Arial;margin:20px}button{padding:8px}textarea{display:block;width
   <button class="edit-btn" ng-click="editModeOn();" ng-hide="editMode">Edit Order</button>
   <button class="save-btn" ng-click="saveOrder();" ng-show="editMode" ng-disabled="savingOrder">Save Order</button>
   <button class="cancel-btn" ng-click="editModeOff();" ng-show="editMode">Cancel</button>
+  <div ng-show="editMode">
+    <label>Due Date <input type="date" min="2026-11-29" required name="Fulfillment Date"
+      ng-model="order.getResource().fulfillmentDate" ng-change="fulfillmentDateChange();"></label>
+    <label>Production Date <input type="text" custom-class-datepicker-popup="shortDate"
+      ng-model="scheduledPrintDate" ng-change="printDateChange()" min-date="current_date"
+      max-date="order.getResource().fulfillmentDate + 'T23:59:59'"></label>
+  </div>
   <div id="main-header-design-tabs"><div class="btn-group">
     <button ng-repeat="(designIndex, design) in order.getResource().designs" ng-click="onDesignTabSelect(designIndex);">Tab {{designIndex+1}}</button>
   </div></div>
@@ -38,6 +45,8 @@ const storageKey = 'offline-all-orders:' + orderId;
 const kinds = ['sales', 'production', 'art'];
 window.fixtureResource = JSON.parse(localStorage.getItem(storageKey) || 'null') || {
   id: orderId, salesNotes: 'Keep original Sales Note', productionNotes: 'Keep original Production Note', artNotes: 'Keep original Art Note',
+  fulfillmentDate: orderId === '1000001' ? '2026-11-30' : '2026-12-02',
+  scheduledPrintDate: orderId === '1000001' ? '2026-11-29' : '2026-12-01',
   designs: (orderId === '1000001' ? [['Front']] : [['Front'], ['Front', 'Back']]).map((locations, i) => ({
     id: String(100 + i), designId: 'artwork-' + i,
     designItems: [{id: 500+i, color: i ? 'WHITE' : 'BLACK', sizes: [{sizeCode:'L', quantity:i+1, pricePerPiece:'25.00'}]}],
@@ -47,6 +56,7 @@ window.fixtureResource = JSON.parse(localStorage.getItem(storageKey) || 'null') 
 };
 window.fixtureSaveCount = 0;
 window.fixtureChangeCount = 0;
+window.fixtureDateChanges = [];
 window.fixtureDiscardNoCount = 0;
 window.fixtureDiscardYesCount = 0;
 window.fixtureStockCalls = [];
@@ -76,6 +86,17 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
       scope.isOrderingLocked = () => false;
     }
   };
+}).directive('customClassDatepickerPopup', function($compile, dateFilter) {
+  return { require: 'ngModel', link(scope, input, attrs, ngModel) {
+    const picker = scope.$new();
+    const popup = $compile('<ul datepicker-popup-wrap hidden></ul>')(picker);
+    input.after(popup);
+    picker.dateSelection = date => {
+      ngModel.$setViewValue(date);
+      ngModel.$render();
+    };
+    ngModel.$render = () => input.val(dateFilter(ngModel.$viewValue, 'yyyy-MM-dd') || '');
+  }};
 }).controller('OrderFixture', function($scope, $timeout) {
   window.fixtureScope = $scope;
   $scope.STATICS = {
@@ -83,8 +104,33 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
     printMethods: ['HD Digital','Embroidery','Screen Printing','Direct To Garment'].map((description,i) => ({id:i+1,description}))
   };
   $scope.order = {getResource: () => fixtureResource};
+  $scope.current_date = new Date(2026, 10, 29);
   $scope.editMode = false; $scope.savingOrder = false; $scope.activeDesignIndex = 0;
-  $scope.isGettingShippingMethods = () => false;
+  $scope.isGettingShippingMethods = () => Boolean($scope.selectingShipping);
+  $scope.$watch('order.getResource().scheduledPrintDate', date => {
+    $scope.scheduledPrintDate = date ? new Date(date + 'T00:00:00') : null;
+  });
+  $scope.fulfillmentDateChange = () => {
+    fixtureDateChanges.push('due');
+    fixtureResource.scheduledPrintDate = '';
+  };
+  $scope.printDateChange = () => {
+    fixtureDateChanges.push('production');
+    if (window.fixtureRejectDate) return;
+    const date = $scope.scheduledPrintDate;
+    fixtureResource.scheduledPrintDate = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+      .map(value => String(value).padStart(2, '0')).join('-');
+    $scope.selectingShipping = true;
+    $timeout(() => {
+      $scope.selectingShipping = false;
+      if (window.fixtureDateWarning) {
+        const modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.textContent = 'Review this shipping method';
+        document.body.append(modal);
+      }
+    }, 100);
+  };
   let saved = angular.copy(fixtureResource);
   $scope.onDesignTabSelect = index => {$scope.activeDesignIndex = index;};
   $scope.editModeOn = () => {
@@ -113,6 +159,7 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
     if (window.fixtureRejectSave) return;
     $scope.savingOrder = true;
     $timeout(() => {
+      if (window.fixtureDropDate) fixtureResource.scheduledPrintDate = saved.scheduledPrintDate;
       kinds.forEach(kind => {
         const field = 'add'+kind[0].toUpperCase()+kind.slice(1)+'Notes';
         if (fixtureResource[field] && !window.fixtureDropNotes) fixtureResource[kind+'Notes'] += '\n'+fixtureResource[field];
