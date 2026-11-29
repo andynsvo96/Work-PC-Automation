@@ -10625,15 +10625,15 @@ async function reloadSettingsPage(button = null) {
 
 async function callEndpoint(path, button = null, busyLabel = 'Automation underway...') {
   return withButtonBusy(button, busyLabel, async () => {
-  let resultMsg = '';
-  try {
-    const d = await api(path, { method: 'POST' });
-    resultMsg = d.message || (path + ' OK');
-  } catch (e) {
-    resultMsg = path + ' failed: ' + e.message;
-  }
-  const status = await loadStatus(false);
-  setStatus(resultMsg + ' | ' + status.summary);
+    let resultMsg = '';
+    try {
+      const d = await api(path, { method: 'POST' });
+      resultMsg = d.message || (path + ' OK');
+    } catch (e) {
+      resultMsg = path + ' failed: ' + e.message;
+    }
+    const status = await loadStatus(false);
+    setStatus(resultMsg + ' | ' + status.summary);
   });
 }
 
