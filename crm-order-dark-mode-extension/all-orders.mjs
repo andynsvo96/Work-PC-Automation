@@ -1,8 +1,7 @@
-import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection, closedEditorStatuses, ownsUnfinishedEditor } from "./all-orders-model.mjs";
 import { assertStockIdle, runWindowOrderAll } from "./window-order-all.mjs";
 
 export const EDITOR_PREFIX = "crm-all-orders-editor:";
-const ownsUnfinishedEditor = order => Boolean(order.original || order.expected) && !["saved", "verified", "canceled"].includes(order.status);
 
 export function editorBounds(screen = {}, source = {}) {
   const number = (value, fallback) => Number.isFinite(value) ? Math.round(value) : fallback;
@@ -104,7 +103,7 @@ export class AllOrdersController {
         } else {
           state.phase = "review";
           state.message = "The batch was interrupted. Review the order pages or use Check save status. No edits or saves will be repeated automatically.";
-          for (const order of state.orders.filter(order => order.selected && !["saved", "verified", "canceled"].includes(order.status))) {
+          for (const order of state.orders.filter(order => order.selected && !closedEditorStatuses.includes(order.status))) {
             order.status = "review";
             order.message = "Interrupted; review this order before starting another batch.";
           }
@@ -157,7 +156,7 @@ export class AllOrdersController {
           if (included.every(row => ["prepared", "error"].includes(row.status))) state.phase = "prepared";
           else if (included.every(row => row.status === "applied")) state.phase = "applied";
           else if (!state.batchId && included.every(row => ["scanned", "error"].includes(row.status))) state.phase = "scanned";
-          else if (included.every(row => ["saved", "verified", "canceled"].includes(row.status))) state.phase = "complete";
+          else if (included.every(row => closedEditorStatuses.includes(row.status))) state.phase = "complete";
         }
         delete state.preview;
         for (const row of state.orders) delete row.preview;
@@ -251,7 +250,7 @@ export class AllOrdersController {
     if (found.length !== 1) throw Error("The CRM order frame is missing or ambiguous. Reload the extension, refresh the order page, and scan again.");
     const response = found[0].result;
     if (response.success !== true) throw Error(response.message || "CRM rejected the action. Review this order.");
-    if (discover && response.adapterVersion !== 3) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
+    if (discover && response.adapterVersion !== 4) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
     if (discover) { order.frameId = found[0].frameId; order.documentId = found[0].documentId; }
     return response;
   }
@@ -305,6 +304,7 @@ export class AllOrdersController {
         delete order.validationError;
         order.message = `${result.summary.changed} area change${result.summary.changed === 1 ? "" : "s"}, ${result.summary.added} additions, ${result.summary.removed} removals; tabs ${result.summary.tabs.join(", ") || "unchanged"}; ${result.summary.notes.length} new note categories.`;
         if (result.summary.dates?.length) order.message += " Changing " + result.summary.dates.join(" and ") + ".";
+        if (result.skipSave) order.message = "No changes needed for this order.";
       } catch (error) { valid = false; order.validationError = true; order.message = error.message; delete order.preview; }
     }));
     state.validationError = !valid;
@@ -336,6 +336,12 @@ export class AllOrdersController {
       }
     }
     throw lastError || Error("CRM could not confirm discarding the unsaved edits.");
+  }
+
+  async closeNativeEditor(order, state, unchangedOnly = false) {
+    try { await this.execute(order, state, { op: "cancel", unchangedOnly }); }
+    catch (error) { if (!error.transportLost) throw error; }
+    await this.confirmCanceled(order, state);
   }
 
   async run(state, action) {
@@ -383,8 +389,10 @@ export class AllOrdersController {
         try {
           const result = await this.execute(order, state, { op: "apply", draft: state.draft });
           order.expected = result.expected;
+          order.skipSave = result.skipSave === true;
           order.status = "applied";
-          order.message = result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
+          order.message = order.skipSave ? "No changes needed. This order will be skipped." :
+            result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
             "Applied to the native editor; not saved yet.";
           await this.persist(state);
         } catch (error) {
@@ -396,7 +404,8 @@ export class AllOrdersController {
         }
       }
       state.phase = "applied";
-      state.message = "Changes are applied to all included native editors. Save All to keep them.";
+      state.message = orders.every(order => order.skipSave) ? "No orders need changes. Choose Save All to close the batch." :
+        "Changes are applied to the native editors. Save All to keep them.";
       return;
     }
     if (action === "save") {
@@ -412,24 +421,32 @@ export class AllOrdersController {
       // Journal the whole batch before any save, then start every native action
       // without waiting for another order's response. Never replay a lost save.
       for (const order of orders) {
-        order.status = "saving";
-        order.message = "Saving through CRM's native Save Order…";
+        order.status = order.skipSave ? "canceling" : "saving";
+        order.message = order.skipSave ? "Closing the unchanged CRM editor…" : "Saving through CRM's native Save Order…";
       }
       await this.persist(state);
       const outcomes = await Promise.allSettled(orders.map(async order => {
         try {
-          await this.execute(order, state, { op: "save" });
-          order.status = "saved";
-          order.message = "Native Save Order completed. Inspect the order page.";
+          if (order.skipSave) {
+            await this.closeNativeEditor(order, state, true);
+            order.status = "skipped";
+            order.message = "Skipped. No changes needed.";
+          } else {
+            await this.execute(order, state, { op: "save" });
+            order.status = "saved";
+            order.message = "Native Save Order completed. Inspect the order page.";
+          }
         } catch (error) { order.status = "review"; order.message = error.message; }
         await this.persist(state);
       }));
       const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
       if (recordingFailure) throw recordingFailure.reason;
-      const success = orders.every(order => order.status === "saved");
+      const success = orders.every(order => ["saved", "skipped"].includes(order.status));
+      const skipped = orders.filter(order => order.status === "skipped").length;
       state.phase = success ? "complete" : "review";
-      state.message = success ? "All included orders completed native Save Order. No refresh was requested." :
-        "Some native saves need review. Check the affected orders in CRM. No saves were retried and no refreshes were requested.";
+      state.message = success ? skipped ? `${orders.length - skipped} saved, ${skipped} skipped.` :
+        "All included orders completed native Save Order. No refresh was requested." :
+        "Some orders need review. Check the affected pages in CRM. No saves were retried and no refreshes were requested.";
       return;
     }
     if (action === "verify") {
@@ -438,29 +455,27 @@ export class AllOrdersController {
         catch (error) { order.status = "review"; order.message = error.message; }
         await this.persist(state);
       }
-      const success = orders.every(order => ["saved", "verified"].includes(order.status));
+      const success = orders.every(order => ["saved", "verified", "skipped"].includes(order.status));
       state.phase = success ? "complete" : "review";
       state.message = success ? "Current order pages checked. No saves or refreshes were requested." :
         "Some orders need review in CRM. Check save status only reads the current pages; it never saves or refreshes them.";
       return;
     }
     if (action === "cancel") {
-      for (const order of orders.filter(order => !["saved", "verified", "canceled"].includes(order.status))) {
+      for (const order of orders.filter(order => !closedEditorStatuses.includes(order.status))) {
         try {
           const read = await this.inspect(order, state);
           if (read.busy) throw Error("CRM is still saving. Wait and review this order.");
           if (read.editMode) {
             order.status = "canceling";
             await this.persist(state);
-            try { await this.execute(order, state, { op: "cancel" }); }
-            catch (error) { if (!error.transportLost) throw error; }
-            await this.confirmCanceled(order, state);
+            await this.closeNativeEditor(order, state);
           }
           order.status = "canceled";
           order.message = "Native editor closed. Previously saved changes are retained.";
         } catch (error) { order.status = "review"; order.message = error.message; }
       }
-      state.phase = orders.every(order => ["saved", "verified", "canceled"].includes(order.status)) ? "complete" : "review";
+      state.phase = orders.every(order => closedEditorStatuses.includes(order.status)) ? "complete" : "review";
       state.message = "Unsaved batch edits were canceled where CRM could confirm ownership. Review any remaining order errors.";
     }
   }

@@ -174,7 +174,7 @@ function renderDates() {
     const trigger = byId("date-" + kind);
     const [common] = current.keys();
     const allMatch = common && current.get(common).length === orders.length;
-    const value = draft ? "New " + displayDate.format(dateAt(draft)) : allMatch ? displayDate.format(dateAt(common)) :
+    const value = draft ? "Minimum " + displayDate.format(dateAt(draft)) : allMatch ? displayDate.format(dateAt(common)) :
       current.size ? "Mixed dates" : "No current date";
     trigger.textContent = label + " · " + value;
     trigger.classList.toggle("new-date", Boolean(draft));
@@ -215,9 +215,6 @@ function renderDates() {
   }
   const current = currentDates(orders, kind);
   const draft = state.draft.dates?.[kind];
-  const minimum = orders.map(order => order.snapshot?.dateMinimums?.[kind]).filter(Boolean).sort().at(-1);
-  const maximum = kind === "production" ? state.draft.dates?.due ||
-    orders.map(order => order.snapshot?.dates?.due).filter(Boolean).sort()[0] : null;
   for (let day = new Date(start), i = 0; i < 42; i++, day.setUTCDate(day.getUTCDate() + 1)) {
     const date = day.toISOString().slice(0, 10);
     const button = node("button", day.getUTCDate());
@@ -226,9 +223,16 @@ function renderDates() {
     button.classList.toggle("outside-month", day.getUTCMonth() !== calendarMonth.getUTCMonth());
     button.classList.toggle("current-date", current.has(date));
     button.classList.toggle("new-date", date === draft);
-    button.disabled = current.has(date) || Boolean((minimum && date < minimum) || (maximum && date > maximum));
-    const label = displayDate.format(day) + (current.has(date) ? " · Current on " + current.get(date).join(", ") :
-      date === draft ? " · New date" : button.disabled ? " · Outside the CRM date range" : "");
+    button.disabled = orders.some(order => {
+      const existing = order.snapshot?.dates?.[kind];
+      const minimum = order.snapshot?.dateMinimums?.[kind];
+      return existing && existing < date && minimum && date < minimum;
+    });
+    const labels = [displayDate.format(day)];
+    if (date === draft) labels.push("New minimum");
+    if (current.has(date)) labels.push("Current on " + current.get(date).join(", "));
+    if (button.disabled) labels.push("Outside the CRM date range");
+    const label = labels.join(" · ");
     button.title = label;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-pressed", String(date === draft));
@@ -236,7 +240,7 @@ function renderDates() {
     days.append(button);
   }
   const legend = node("div", undefined, "calendar-legend");
-  legend.append(node("span", "Current dates", "current-date"), node("span", "New date", "new-date"));
+  legend.append(node("span", "Current dates", "current-date"), node("span", "New minimum", "new-date"));
   calendar.append(heading, days, legend);
   if (focused) [...calendar.querySelectorAll("button")].find(button => button.dataset.calendarKey === focused)?.focus({ preventScroll: true });
 }

@@ -3,6 +3,8 @@ export const CRM_ORIGIN = "https://crm2.legacy.printfly.com";
 export const SESSION_PREFIX = "crm-all-orders:";
 export const noteKinds = ["sales", "production", "art"];
 export const dateLabels = { due: "Due Date", production: "Production Date" };
+export const closedEditorStatuses = ["saved", "verified", "canceled", "skipped"];
+export const ownsUnfinishedEditor = order => Boolean(order.original || order.expected) && !closedEditorStatuses.includes(order.status);
 export const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
 export const key = value => clean(value).toLowerCase();
 

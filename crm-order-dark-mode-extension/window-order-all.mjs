@@ -1,7 +1,6 @@
-import { SESSION_PREFIX, orderIdFromUrl } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, orderIdFromUrl, ownsUnfinishedEditor } from "./all-orders-model.mjs";
 
 const sameStock = (a, b) => a.id === b.id && a.fingerprint === b.fingerprint;
-const unfinishedEditor = order => Boolean(order.original || order.expected) && !["saved", "verified", "canceled"].includes(order.status);
 function stockVersion(read) {
   if (!Array.isArray(read.designs) || read.designs.some(design => !/^\d+$/.test(design.id) || typeof design.fingerprint !== "string") ||
       new Set(read.designs.map(design => design.id)).size !== read.designs.length) throw Error("The saved stock designs could not be read uniquely. Review this order.");
@@ -80,7 +79,7 @@ export async function runWindowOrderAll(controller, state) {
   await Promise.all(stock.orders.map(async order => {
     try {
       const reserved = previous.some(other => other.windowId !== state.windowId && openWindows.has(other.windowId) && other.orders?.some(row => row.orderId === order.orderId &&
-        (unfinishedEditor(row) || (row.selected && other.busy))));
+        (ownsUnfinishedEditor(row) || (row.selected && other.busy))));
       if (reserved) throw Error("This order has an unfinished All Orders editor in another window. Resolve it first.");
       const read = await inspect(controller, state, order);
       if (read.skipReason) { order.status = read.reviewRequired ? "review" : "skipped"; order.message = read.skipReason; return; }

@@ -140,31 +140,37 @@ var CRMAllOrdersPage = (() => {
   }
   function dateEditorPlan(ctx, requested = {}) {
     const original = readDates(ctx);
-    const changes = Object.keys(dateFields).filter(kind => requested[kind]);
-    if (!changes.length) return { target: original, changes };
-    if (Object.values(original).some(date => date === null)) throw Error("CRM's current order dates could not be read. Review this order.");
-    if (hasDialog()) throw Error("Review the open CRM dialog before applying dates.");
     const target = { ...original };
-    for (const kind of changes) {
+    const changes = [];
+    for (const kind of Object.keys(dateFields).filter(kind => requested[kind])) {
       const date = requested[kind];
       if (calendarDate(date) !== date) throw Error(`Choose a valid ${dateLabels[kind]}.`);
-      if (date === original[kind]) throw Error(`The new ${dateLabels[kind]} matches this order's current date. Pick a different day.`);
+      if (original[kind] === null) throw Error(`CRM's current ${dateLabels[kind]} could not be read. Review this order.`);
+      if (!original[kind] || original[kind] >= date) continue;
       target[kind] = date;
+      changes.push(kind);
     }
+    if (!changes.length) return { target, changes };
+    if (Object.values(original).some(date => date === null)) throw Error("CRM's current order dates could not be read. Review this order.");
+    if (hasDialog()) throw Error("Review the open CRM dialog before applying dates.");
+    const dueChanges = changes.includes("due");
     // CRM clears its production date when the due date changes. If there is
     // a production date to retain, select it again through the native picker.
-    const selectProduction = Boolean(target.production && (requested.due || requested.production));
+    const selectProduction = Boolean(target.production);
     if (selectProduction && !target.due) throw Error("Choose a Due Date before selecting a Production Date.");
+    if (selectProduction && target.production >= target.due) {
+      throw Error(`Order #${ctx.orderId} has Due Date ${target.due}. Move its Due Date after ${target.production} to allow that Production Date.`);
+    }
     for (const kind of Object.keys(dateFields)) {
-      if (kind === "due" ? !requested.due : !selectProduction) continue;
+      if (kind === "due" ? !dueChanges : !selectProduction) continue;
       const input = dateInput(kind);
       if (!input || (kind === "production" && typeof productionPicker(input)?.dateSelection !== "function")) {
         throw Error(`CRM's native ${dateLabels[kind]} control is unavailable.`);
       }
       const min = dateLimit(input, kind, "min");
-      const max = kind === "production" && requested.due ? target.due : dateLimit(input, kind, "max");
+      const max = kind === "production" && dueChanges ? target.due : dateLimit(input, kind, "max");
       if ((min && target[kind] < min) || (max && target[kind] > max)) {
-        if (kind === "production" && !requested.production) {
+        if (kind === "production" && !changes.includes("production")) {
           throw Error("CRM clears Production Date when Due Date changes. Choose a valid new Production Date to apply both.");
         }
         throw Error(`${dateLabels[kind]} is outside this order's CRM calendar range.`);
@@ -224,7 +230,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 3, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 4, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: kinds.some(kind => String(ctx.resource[field(kind)] || "").trim()) || Boolean(window.__crmAllTabsHasPendingChanges?.()), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
@@ -321,7 +327,15 @@ var CRMAllOrdersPage = (() => {
         const ctx = owned(command, "prepared");
         const plan = planned(ctx, command.draft);
         const dates = dateEditorPlan(ctx, command.draft.dates);
-        if (command.op === "preview") return { success: true, summary: summary(plan, command.draft, dates) };
+        const details = summary(plan, command.draft, dates);
+        const skipSave = Object.keys(command.draft.dates || {}).length > 0 &&
+          !details.dates.length && !details.notes.length && !details.changed && !details.added && !details.removed;
+        if (command.op === "preview") return { success: true, summary: details, skipSave };
+        if (skipSave) {
+          session.phase = "applied";
+          session.skipSave = true;
+          return { success: true, skipSave };
+        }
         const restore = checkpoint(ctx.resource);
         const productionScope = dates.selectProduction ? window.angular.element(dateInput("production")).scope() : null;
         const productionBefore = productionScope?.scheduledPrintDate;
@@ -344,7 +358,7 @@ var CRMAllOrdersPage = (() => {
           session.changedDates = dates.changes.length > 0;
           session.phase = "applied";
           session.version = serialize(ctx.resource);
-          return { success: true, expected: session.expected, summary: summary(plan, command.draft, dates),
+          return { success: true, expected: session.expected, summary: details,
             dateWarning: session.changedDates && hasDialog() };
         } catch (error) {
           if (context(command.orderId)?.resource !== ctx.resource || busy(ctx)) throw error;
@@ -364,6 +378,7 @@ var CRMAllOrdersPage = (() => {
       }
       if (command.op === "save") {
         owned(command, "applied");
+        if (session.skipSave) throw Error("This order has no changes to save.");
         if (session.changedDates && hasDialog()) {
           throw Error("Review the open CRM date or shipping dialog before saving this order.");
         }
@@ -385,9 +400,9 @@ var CRMAllOrdersPage = (() => {
         return verify(ctx, command.expected);
       }
       if (command.op === "cancel") {
-        owned(command);
-        // Only the explicit Cancel action may answer this exact warning. Never
-        // choose Yes, dismiss another dialog, or bypass a disabled native control.
+        owned(command, command.unchangedOnly ? "applied" : undefined);
+        if (command.unchangedOnly && !session.skipSave) throw Error("This editor has changes. Review the order before closing it.");
+        // Dismiss only CRM's exact discard warning for a batch-owned editor.
         const existing = discardWarning();
         session.phase = "canceling";
         if (existing) { existing.click(); return { success: true }; }
