@@ -120,7 +120,7 @@ class SeparatorReviewTests(unittest.TestCase):
                 driver = mock.Mock()
                 driver.execute_script.side_effect = execute_script
 
-                def apply_split(*args):
+                def apply_split(*args, **kwargs):
                     resource["designs"] = []
                     return {"saved": True}
 

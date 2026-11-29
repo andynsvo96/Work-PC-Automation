@@ -450,6 +450,25 @@ Then refresh and re-read the changed value for important data:
 - Production note: refresh or re-read the notes if needed.
 - Product changes: re-open or verify the order/product tab state.
 
+### Product Separator
+
+Each moved product group gets its own destination tab. Two tabs can contain
+the same style, color, and quantity as independent customer items. The worker
+saves the destination tabs first, reloads CRM, and verifies their identities,
+products, sizes, quantities, and prices. It trims the original tabs only after
+that check, then reloads again and verifies the final layout and original piece
+count before copying stock records or ordering Local Inventory.
+
+Between the two saves, CRM shows the original products and the verified copies.
+An interrupted run keeps a local checkpoint. Retry the original task to continue
+from the matching saved layout. If the saved tabs differ from the checkpoint,
+review the order in CRM and restore either the original layout or the intended
+final layout before retrying. Keep the checkpoint so the worker can reconcile
+the saved tabs. Main automation report runs stop before later steps if a split
+save still needs review. Restart the local app to load that report behavior.
+
+### Auto Splitter retained originals
+
 Auto Splitter's retained-original flow verifies the saved design IDs, quantities, and shipping after reload. CRM can preserve a moved design tab with no products, particularly when stock changes during the split. A planned moved tab is accepted only when its visible tab quantity and order-totals piece count are both zero and its design total is $0.00. Unexpected IDs, missing retained designs, changed retained quantities, unreadable totals, and moved tabs with products still fail verification. Empty tabs remain visible; their presence alone does not mean products were duplicated.
 
 Stock is re-read before trimming the retained original, after saving, and after retained-order payment allocation. Stock ordered during a run changes the method to `cancel_after_split`. Existing split orders are reused, and the designs originally planned to stay on the original are copied to one replacement split-1 order. Every new order's saved design names and quantities must match the source plan before cancelling the original. Newly detected vendor/PO records follow their designs using the existing idempotent copy and reload-verification helpers. Stock routing retains the standard stocked-order rules, including the supported header-only case and manual review for unknown vendor/PO states. Source quantities and subtotals come from the initial scan because moved source tabs may now be empty.

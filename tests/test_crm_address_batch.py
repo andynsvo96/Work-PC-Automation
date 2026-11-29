@@ -6364,7 +6364,7 @@ class CrmProductSeparatorTests(unittest.TestCase):
         self.assertFalse(scan["tabs"][0]["needs_split"])
         self.assertEqual([group["group"] for group in scan["tabs"][0]["groups"]], ["adult_general"])
 
-    def test_separator_plan_reuses_existing_matching_split_tab_on_rerun(self):
+    def test_separator_plan_keeps_an_independent_matching_youth_tab(self):
         scan = {
             "tabs": [
                 {
@@ -6417,8 +6417,9 @@ class CrmProductSeparatorTests(unittest.TestCase):
         plan = crm_product_separator._build_separator_plan(scan)
 
         assignments = plan["split_tabs"][0]["assignments"]
-        self.assertEqual([assignment["source"] for assignment in assignments], ["original", "existing"])
-        self.assertEqual(assignments[1]["tab_number"], 12)
+        self.assertEqual([assignment["source"] for assignment in assignments], ["original", "clone"])
+        self.assertEqual(assignments[1]["tab_number"], 13)
+        self.assertEqual(assignments[1]["tab_name"], "H-NicholeKus883")
         self.assertEqual(plan["production_notes"], [])
 
     @mock.patch.object(crm_product_separator, "_prepare_worker_profiles")
@@ -7128,13 +7129,6 @@ class CrmProductSeparatorTests(unittest.TestCase):
 
         self.assertEqual([tab["tab_number"] for tab in remaining], [2])
 
-    def test_scan_looks_unchanged_after_split_compares_product_state(self):
-        mixed_scan = self._product_separator_mixed_scan()
-        clean_scan = self._product_separator_clean_scan()
-
-        self.assertTrue(crm_product_separator._scan_looks_unchanged_after_split(mixed_scan, mixed_scan))
-        self.assertFalse(crm_product_separator._scan_looks_unchanged_after_split(mixed_scan, clean_scan))
-
     @mock.patch.object(crm_product_separator, "_recover_not_authenticated_page")
     @mock.patch.object(crm_product_separator, "_wait_for_crm_context")
     @mock.patch.object(crm_product_separator, "_handle_login_if_needed")
@@ -7218,144 +7212,6 @@ class CrmProductSeparatorTests(unittest.TestCase):
         mock_safe_get.assert_called_once()
         mock_scan_order.assert_called_once()
 
-    def test_live_order_retries_split_once_when_first_save_makes_no_change(self):
-        driver = mock.Mock()
-        mixed_scan = self._product_separator_mixed_scan()
-        clean_scan = self._product_separator_clean_scan()
-        retryable_plan = {"needs_split": True, "manual_review_required": False, "split_tabs": []}
-        first_verification = {
-            "scan_after": mixed_scan,
-            "verification_refresh_attempted": True,
-            "scan_after_refresh": mixed_scan,
-        }
-        second_verification = {
-            "scan_after": clean_scan,
-            "verification_refresh_attempted": False,
-        }
-
-        with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(crm_product_separator, "_build_driver", return_value=(driver, None)))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_get_with_partial_load"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_handle_login_if_needed"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_wait_for_crm_context"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_recover_not_authenticated_page"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_scan_order", return_value=mixed_scan))
-            mock_build_plan = stack.enter_context(
-                mock.patch.object(crm_product_separator, "_build_separator_plan", return_value=retryable_plan)
-            )
-            mock_apply = stack.enter_context(
-                mock.patch.object(
-                    crm_product_separator,
-                    "_apply_live_split",
-                    side_effect=[{"attempt": 1}, {"attempt": 2}],
-                )
-            )
-            mock_verify = stack.enter_context(
-                mock.patch.object(
-                    crm_product_separator,
-                    "_verify_split_persisted_after_save",
-                    side_effect=[
-                        (first_verification, mixed_scan["tabs"]),
-                        (second_verification, []),
-                    ],
-                )
-            )
-            mock_write = stack.enter_context(mock.patch.object(crm_product_separator, "_write_result"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_driver_quit"))
-
-            exit_code = crm_product_separator.run_product_separator_order(order_id="4600001", dry_run=False)
-
-        self.assertEqual(exit_code, 0)
-        self.assertEqual(mock_build_plan.call_count, 2)
-        self.assertEqual(mock_apply.call_count, 2)
-        self.assertEqual(mock_verify.call_count, 2)
-        self.assertTrue(mock_write.call_args.args[0])
-        report = mock_write.call_args.kwargs["report"]
-        self.assertEqual(report["live"], {"attempt": 1})
-        self.assertEqual(report["live_retry"]["live"], {"attempt": 2})
-        self.assertTrue(report["live_retry"]["attempted"])
-        self.assertEqual(report["live_retry"]["scan_after"], clean_scan)
-
-    def test_live_order_zeroes_source_quantities_only_after_total_mismatch(self):
-        driver = mock.Mock()
-        initial_scan = self._product_separator_mixed_scan()
-        mismatched_scan = {
-            "tabs": [
-                {
-                    "tab_number": 1,
-                    "tab_name": "H-Test001",
-                    "quantity": 2,
-                    "products": initial_scan["tabs"][0]["products"],
-                    "groups": initial_scan["tabs"][0]["groups"],
-                    "needs_split": True,
-                },
-                {
-                    "tab_number": 2,
-                    "tab_name": "H-Test002",
-                    "quantity": 1,
-                    "products": [
-                        {
-                            "product_name": "Snapback Cap",
-                            "group": "hat_cap",
-                            "group_label": "Hat/cap",
-                            "color": "BLACK",
-                            "sizes": ["ONESIZE"],
-                            "total_quantity": 1,
-                        },
-                    ],
-                    "groups": [{"group": "hat_cap", "group_label": "Hat/cap"}],
-                    "needs_split": False,
-                },
-            ]
-        }
-        clean_scan = self._product_separator_clean_scan()
-        plan = crm_product_separator._build_separator_plan(initial_scan)
-        first_verification = {
-            "scan_after": mismatched_scan,
-            "verification_refresh_attempted": False,
-        }
-        second_verification = {
-            "scan_after": clean_scan,
-            "verification_refresh_attempted": False,
-        }
-
-        with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(crm_product_separator, "_build_driver", return_value=(driver, None)))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_get_with_partial_load"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_handle_login_if_needed"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_wait_for_crm_context"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_recover_not_authenticated_page"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_scan_order", return_value=initial_scan))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_build_separator_plan", return_value=plan))
-            mock_apply = stack.enter_context(mock.patch.object(crm_product_separator, "_apply_live_split", return_value={"attempt": 1}))
-            mock_cleanup = stack.enter_context(
-                mock.patch.object(crm_product_separator, "_apply_source_quantity_cleanup", return_value={"attempted": True})
-            )
-            stack.enter_context(
-                mock.patch.object(
-                    crm_product_separator,
-                    "_verify_split_persisted_after_save",
-                    side_effect=[
-                        (first_verification, mismatched_scan["tabs"][:1]),
-                        (second_verification, []),
-                    ],
-                )
-            )
-            mock_write = stack.enter_context(mock.patch.object(crm_product_separator, "_write_result"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_driver_quit"))
-
-            exit_code = crm_product_separator.run_product_separator_order(order_id="4600001", dry_run=False)
-
-        self.assertEqual(exit_code, 0)
-        mock_apply.assert_called_once()
-        mock_cleanup.assert_called_once()
-        cleanup_targets = mock_cleanup.call_args.args[1]
-        self.assertEqual([target["tab_number"] for target in cleanup_targets], [1])
-        self.assertEqual(cleanup_targets[0]["keep_group"], "adult_general")
-        report = mock_write.call_args.kwargs["report"]
-        self.assertEqual(report["quantity_total_check"]["actual_total"], 2)
-        self.assertTrue(report["final_quantity_total_check"]["matches"])
-
     def test_live_order_skips_stock_apply_when_order_status_needed_before_split(self):
         driver = mock.Mock()
         initial_scan = self._product_separator_mixed_scan()
@@ -7420,54 +7276,6 @@ class CrmProductSeparatorTests(unittest.TestCase):
         report = mock_write.call_args.kwargs["report"]
         self.assertTrue(report["stock_status_apply"]["skipped"])
         self.assertIn("Need To Order", report["stock_status_apply"]["reason"])
-
-    def test_live_order_fails_after_retry_when_second_save_still_makes_no_change(self):
-        driver = mock.Mock()
-        mixed_scan = self._product_separator_mixed_scan()
-        retryable_plan = {"needs_split": True, "manual_review_required": False, "split_tabs": []}
-        unchanged_verification = {
-            "scan_after": mixed_scan,
-            "verification_refresh_attempted": True,
-            "scan_after_refresh": mixed_scan,
-        }
-
-        with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(crm_product_separator, "_build_driver", return_value=(driver, None)))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_get_with_partial_load"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_handle_login_if_needed"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_wait_for_crm_context"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_recover_not_authenticated_page"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_scan_order", return_value=mixed_scan))
-            stack.enter_context(mock.patch.object(crm_product_separator, "_build_separator_plan", return_value=retryable_plan))
-            mock_apply = stack.enter_context(
-                mock.patch.object(
-                    crm_product_separator,
-                    "_apply_live_split",
-                    side_effect=[{"attempt": 1}, {"attempt": 2}],
-                )
-            )
-            mock_verify = stack.enter_context(
-                mock.patch.object(
-                    crm_product_separator,
-                    "_verify_split_persisted_after_save",
-                    side_effect=[
-                        (unchanged_verification, mixed_scan["tabs"]),
-                        (unchanged_verification, mixed_scan["tabs"]),
-                    ],
-                )
-            )
-            mock_write = stack.enter_context(mock.patch.object(crm_product_separator, "_write_result"))
-            stack.enter_context(mock.patch.object(crm_product_separator, "safe_driver_quit"))
-
-            exit_code = crm_product_separator.run_product_separator_order(order_id="4600001", dry_run=False)
-
-        self.assertEqual(exit_code, 4)
-        self.assertEqual(mock_apply.call_count, 2)
-        self.assertEqual(mock_verify.call_count, 2)
-        self.assertFalse(mock_write.call_args.args[0])
-        self.assertIn("after retrying save/split once", mock_write.call_args.args[1])
-        self.assertTrue(mock_write.call_args.kwargs["manual_review_required"])
-        self.assertEqual(mock_write.call_args.kwargs["resolution"], "split_verification_failed")
 
     @mock.patch.object(server, "_execute_crm_product_separator_script")
     def test_live_batch_continues_when_preflight_has_split_orders_and_one_failure(self, mock_run_script):

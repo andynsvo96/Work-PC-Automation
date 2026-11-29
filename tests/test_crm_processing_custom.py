@@ -205,6 +205,24 @@ class CustomCrmProcessingTests(unittest.TestCase):
         self.assertFalse(result["success"])
         worker.assert_not_called()
 
+    def test_report_stops_before_stock_work_when_separator_has_an_unresolved_save(self):
+        with ExitStack() as stack:
+            workers = self._mock_workers(stack)
+            stack.enter_context(mock.patch.object(server, "crm_processing_runtime", {}))
+            stack.enter_context(mock.patch.object(server, "crm_lock"))
+            stack.enter_context(mock.patch.object(server, "_audit_result"))
+            stack.enter_context(mock.patch.object(server, "_persist_crm_processing_run_result", return_value={}))
+            workers["product_separator"].return_value = (False, "Saved split needs review.", {"order_results": [{
+                "order_id": "1234567", "success": False, "resolution": "split_save_pending",
+                "manual_review_required": True, "message": "Review the saved tabs in CRM.",
+            }]})
+
+            server._crm_processing_run_thread(["product_separator", "order_goods"], "rush", processing_state={})
+
+            workers["order_goods"].assert_not_called()
+            step, = server.crm_processing_runtime["completedSteps"]
+            self.assertEqual(step["pending_split_order_ids"], ["1234567"])
+
     def test_custom_retries_keep_single_order_scope(self):
         with ExitStack() as stack:
             workers = self._mock_workers(stack)

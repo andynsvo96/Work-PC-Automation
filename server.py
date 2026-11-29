@@ -8609,7 +8609,7 @@ def _crm_product_separator_payload_retryable(ok, message, payload):
         return False
     if not isinstance(payload, dict):
         payload = {}
-    if payload.get("success"):
+    if payload.get("success") or payload.get("manual_review_required"):
         return False
     text = " ".join(
         str(value or "")
@@ -11896,6 +11896,17 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
         payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
         payload["state"] = state
         _finish_crm_product_separator_runtime(ok, message, payload, release_lock=False)
+        separator_rows = _build_crm_product_separator_order_results(payload)
+        pending_orders = [
+            row["order_id"] for row in separator_rows
+            if row.get("outcome") == "split_save_pending"
+        ]
+        if not ok:
+            for order_id in _product_separator_payload_order_ids(payload):
+                if order_id not in pending_orders and os.path.isfile(os.path.join(
+                    STATE_DIR, "product_separator", f"{order_id}.json"
+                )):
+                    pending_orders.append(order_id)
         return {
             "key": step_key,
             "label": _crm_processing_step_label(step_key),
@@ -11904,8 +11915,9 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             "stage_timings": _normalize_stage_timings(payload.get("stage_timings") if isinstance(payload, dict) else []),
             "message": str(message),
             "errors": _crm_processing_step_error_details(step_key, payload, ok, message),
+            "pending_split_order_ids": pending_orders,
             "screenprinting_orders": _normalize_crm_auto_split_orders({
-                "split_orders": [row for row in _build_crm_product_separator_order_results(payload) if row.get("screenprinting_warning")],
+                "split_orders": [row for row in separator_rows if row.get("screenprinting_warning")],
             }),
         }
 
@@ -12266,6 +12278,7 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
     step_results = []
     overall_success = False
     summary = "Automate Processing did not run."
+    pending_split_orders = []
     normalized_filter = _normalize_crm_shipping_filter(processing_filter)
     normalized_retry_plan = _normalize_crm_processing_retry_plan(retry_plan)
     try:
@@ -12322,7 +12335,12 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
                 crm_processing_runtime["completedSteps"] = list(step_results)
                 crm_processing_runtime["currentOrderProgress"] = None
                 crm_processing_runtime["lastMessage"] = result["message"]
+            if not custom_order_ids and not normalized_retry_plan and result.get("pending_split_order_ids"):
+                pending_split_orders = result["pending_split_order_ids"]
+                break
         overall_success, summary = _build_crm_processing_summary(step_results)
+        if pending_split_orders and len(step_results) < len(selected_steps):
+            summary += f" Later steps were paused for unresolved Product Separator saves on {_format_product_separator_order_ids(pending_split_orders)}."
     except Exception as e:
         logger.exception("Automate Processing run failed unexpectedly")
         overall_success = False

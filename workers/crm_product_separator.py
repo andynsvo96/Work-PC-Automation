@@ -16,6 +16,7 @@ import sys
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from urllib.parse import urlparse
 
 from _bootstrap import ensure_project_root_on_path
@@ -35,7 +36,8 @@ from automation_runtime import (
     safe_take_screenshot,
     write_result_payload,
 )
-from runtime_paths import GENERATED_PROFILES_DIR, RESULTS_DIR
+from runtime_paths import GENERATED_PROFILES_DIR, RESULTS_DIR, STATE_DIR
+from process_locks import exclusive_process_lock
 from config import (
     CRM_SHIPPING_813_URL,
     PROCESSOR_ACTION_TIMEOUT,
@@ -1118,61 +1120,6 @@ def _is_contiguous(values):
     return sorted_values == list(range(sorted_values[0], sorted_values[-1] + 1))
 
 
-def _product_signature_quantity(product):
-    quantity = product.get("total_quantity")
-    if quantity in (None, ""):
-        quantity = product.get("quantity")
-    try:
-        return int(quantity)
-    except (TypeError, ValueError):
-        return None
-
-
-def _product_group_signature(products):
-    signature = []
-    for product in products or []:
-        quantity = _product_signature_quantity(product)
-        signature.append(
-            (
-                _clean_text(product.get("product_name")).lower(),
-                _clean_text(product.get("color")).lower(),
-                "" if quantity is None else quantity,
-            )
-        )
-    return tuple(sorted(signature))
-
-
-def _find_existing_split_tab_for_group(tabs, source_tab, group, group_products, claimed_tab_numbers=None):
-    source_tab_number = int(source_tab.get("tab_number") or 0)
-    wanted_signature = _product_group_signature(group_products)
-    if not wanted_signature:
-        return None
-    claimed_tab_numbers = set(claimed_tab_numbers or [])
-    for candidate in tabs or []:
-        candidate_tab_number = int(candidate.get("tab_number") or 0)
-        if not candidate_tab_number or candidate_tab_number == source_tab_number:
-            continue
-        if candidate_tab_number in claimed_tab_numbers:
-            continue
-        if candidate.get("needs_split"):
-            continue
-        candidate_groups = [
-            _clean_text(item.get("group"))
-            for item in (candidate.get("groups") or [])
-            if _clean_text(item.get("group"))
-        ]
-        if candidate_groups != [group]:
-            continue
-        candidate_products = [
-            product
-            for product in (candidate.get("products") or [])
-            if _clean_text(product.get("group")) == group
-        ]
-        if _product_group_signature(candidate_products) == wanted_signature:
-            return candidate
-    return None
-
-
 def _stock_state_is_ordered(stock_state):
     state = str((stock_state or {}).get("state") or "")
     return state in {"ordered", "ordered_header_only", "ordered_po_only"} or bool((stock_state or {}).get("stock_status_ordered"))
@@ -1206,7 +1153,6 @@ def _build_separator_plan(scan):
     manual_order_records = []
     local_inventory_auto_order_targets = []
     custom_names_and_numbers_tabs = []
-    claimed_existing_tab_numbers = set()
 
     for tab in tabs:
         if not tab.get("needs_split"):
@@ -1265,31 +1211,7 @@ def _build_separator_plan(scan):
         ]
         clone_offset = 1
         created_tab_numbers = []
-        existing_tab_numbers = []
         for group in clone_groups:
-            existing_tab = _find_existing_split_tab_for_group(
-                tabs,
-                tab,
-                group,
-                groups[group],
-                claimed_tab_numbers=claimed_existing_tab_numbers,
-            )
-            if existing_tab:
-                existing_tab_number = int(existing_tab.get("tab_number"))
-                claimed_existing_tab_numbers.add(existing_tab_number)
-                existing_tab_numbers.append(existing_tab_number)
-                assignments.append(
-                    {
-                        "tab_number": existing_tab_number,
-                        "tab_name": existing_tab.get("tab_name") or "",
-                        "source": "existing",
-                        "clone_from_tab_number": tab.get("tab_number"),
-                        "keep_group": group,
-                        "keep_group_label": GROUP_LABELS.get(group, group),
-                        "keep_product_names": [item.get("product_name") for item in groups[group]],
-                    }
-                )
-                continue
             new_name = _next_available_incremented_name(original_name, used_tab_names, clone_offset)
             if not new_name:
                 manual_review.append(
@@ -1359,7 +1281,7 @@ def _build_separator_plan(scan):
                     }
                     split_manual_order_records.append(record)
                     manual_order_records.append(record)
-        all_related_tabs = [int(tab.get("tab_number"))] + existing_tab_numbers + created_tab_numbers
+        all_related_tabs = [int(tab.get("tab_number"))] + created_tab_numbers
         note = f"{_format_tab_list(all_related_tabs)} in 1 box"
         source_local_inventory = _stock_state_should_auto_order_local_inventory(source_stock_state)
         has_copied_manual_order_records = bool(split_manual_order_records)
@@ -1582,7 +1504,7 @@ def _save_order_and_wait(driver):
             visible = {}
         last = {**summary, **visible}
         visible_complete = bool(visible.get("editOrderVisible")) and not bool(visible.get("saveOrderVisible"))
-        scope_complete = not bool(summary.get("saving")) and not bool(summary.get("editMode"))
+        scope_complete = summary.get("saving") is False and summary.get("editMode") is False
         if visible_complete or (scope_complete and not bool(visible.get("saveOrderEnabled"))):
             stable_complete_checks += 1
         else:
@@ -1792,9 +1714,13 @@ def _duplicate_design_from_index(driver, source_index, new_po):
         if (!designs[sourceIndex]) {
           throw new Error('Source design index not found: ' + sourceIndex);
         }
+        const previousCount = designs.length;
         runInAngular(s, () => {
           s.duplicateDesign(sourceIndex);
-          const newIndex = (r.designs || []).length - 1;
+          if ((r.designs || []).length !== previousCount + 1) {
+            throw new Error('CRM did not append a destination tab');
+          }
+          const newIndex = previousCount;
           const design = r.designs[newIndex];
           design.PO = newPo;
           design.crudAction = design.crudAction || 'c';
@@ -1923,40 +1849,44 @@ def _zero_non_keep_group_quantity_inputs(driver, design_index, keep_group):
     )
 
 
+SPLIT_ITEM_CLASSIFIER_JS = r"""
+function clean(value) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+function classify(item) {
+  const sizeText = (item.sizes || []).map((size) => `${size.sizeCode || ''} ${size.sizeType || ''}`).join(' ');
+  const text = clean([
+    item.style,
+    item.ourLabel,
+    item.label,
+    item.note,
+    item.internalNote,
+    sizeText
+  ].join(' ')).toLowerCase();
+  const compact = text.replace(/\s+/g, '');
+  if (/\b1010be\b.*\bladies['\u2019]?\s+micro\s+ribbed\s+baby\s+tee\b/.test(text)) return 'adult_general';
+  if (/\b(pants?|sweat[\s-]*pants?|joggers?|trousers?)\b/.test(text)) return 'pants';
+  if (/\b(towel|rally towel|sport towel)\b/.test(text)) return 'towel';
+  if (/\b(tote|bag|backpack|duffel|drawstring)\b/.test(text)) return 'bag';
+  if (/\b(hat|cap|beanie|snapback|trucker)\b/.test(text)) return 'hat_cap';
+  if (/\b(toddler)\b/.test(text) || /\b(2t|3t|4t|5t|6t|7t)\b/.test(text) || text.includes('5/6')) return 'toddler';
+  if (/\b(infant|baby|onesie|romper)\b/.test(text) || /\bnb\b/.test(text) || /(0-3mos|3-6mos|6-12mos|12-18mos|18-24mos)/.test(compact)) return 'infant';
+  if (/\b(youth|kids|kid's|girls|boys)\b/.test(text) || /\b(yxs|ys|ym|yl|yxl|yxxl)\b/.test(text)) return 'youth';
+  return 'adult_general';
+}
+"""
+
+
 def _keep_only_group_on_design(driver, design_index, keep_group):
     result = _order_scope(
         driver,
-        r"""
+        SPLIT_ITEM_CLASSIFIER_JS + r"""
         const designIndex = Number(arguments[0]);
         const keepGroup = String(arguments[1] || '');
         const designs = r.designs || [];
         const design = designs[designIndex];
         if (!design) throw new Error('Design index not found: ' + designIndex);
 
-        function clean(value) {
-          return String(value || '').replace(/\s+/g, ' ').trim();
-        }
-        function classify(item) {
-          const sizeText = (item.sizes || []).map((size) => `${size.sizeCode || ''} ${size.sizeType || ''}`).join(' ');
-          const text = clean([
-            item.style,
-            item.ourLabel,
-            item.label,
-            item.note,
-            item.internalNote,
-            sizeText
-          ].join(' ')).toLowerCase();
-          const compact = text.replace(/\s+/g, '');
-          if (/\b1010be\b.*\bladies['\u2019]?\s+micro\s+ribbed\s+baby\s+tee\b/.test(text)) return 'adult_general';
-          if (/\b(pants?|sweat[\s-]*pants?|joggers?|trousers?)\b/.test(text)) return 'pants';
-          if (/\b(towel|rally towel|sport towel)\b/.test(text)) return 'towel';
-          if (/\b(tote|bag|backpack|duffel|drawstring)\b/.test(text)) return 'bag';
-          if (/\b(hat|cap|beanie|snapback|trucker)\b/.test(text)) return 'hat_cap';
-          if (/\b(toddler)\b/.test(text) || /\b(2t|3t|4t|5t|6t|7t)\b/.test(text) || text.includes('5/6')) return 'toddler';
-          if (/\b(infant|baby|onesie|romper)\b/.test(text) || /\bnb\b/.test(text) || /(0-3mos|3-6mos|6-12mos|12-18mos|18-24mos)/.test(compact)) return 'infant';
-          if (/\b(youth|kids|kid's|girls|boys)\b/.test(text) || /\b(yxs|ys|ym|yl|yxl|yxxl)\b/.test(text)) return 'youth';
-          return 'adult_general';
-        }
         function itemName(item) {
           return clean([item.style, item.ourLabel || item.label].filter(Boolean).join(' '));
         }
@@ -2183,130 +2113,232 @@ def _quantity_total_check(scan, expected_total):
     }
 
 
-def _source_quantity_cleanup_targets(plan, scan):
-    tabs_by_number = {}
-    for tab in (scan.get("tabs") if isinstance(scan, dict) else []) or []:
-        try:
-            tabs_by_number[int(tab.get("tab_number"))] = tab
-        except (TypeError, ValueError):
-            continue
-
-    targets = []
-    for split in (plan.get("split_tabs") if isinstance(plan, dict) else []) or []:
-        assignments = split.get("assignments") or []
-        source_assignment = next((item for item in assignments if item.get("source") == "original"), None)
-        if not source_assignment:
-            continue
-        try:
-            tab_number = int(source_assignment.get("tab_number") or split.get("source_tab_number"))
-        except (TypeError, ValueError):
-            continue
-        keep_group = _clean_text(source_assignment.get("keep_group"))
-        if not keep_group:
-            continue
-        tab = tabs_by_number.get(tab_number)
-        if not tab:
-            continue
-        stuck_products = [
-            product
-            for product in (tab.get("products") or [])
-            if _clean_text(product.get("group")) != keep_group and _product_has_positive_quantity(product)
-        ]
-        if not stuck_products:
-            continue
-        targets.append(
-            {
-                "tab_number": tab_number,
-                "design_index": tab_number - 1,
-                "keep_group": keep_group,
-                "keep_group_label": source_assignment.get("keep_group_label"),
-                "stuck_product_names": [product.get("product_name") for product in stuck_products],
-            }
-        )
-    return targets
-
-
-def _apply_source_quantity_cleanup(driver, targets):
-    if not targets:
-        return {"attempted": False, "targets": []}
-    _enter_edit_mode(driver)
-    actions = []
-    for target in targets:
-        cleanup = _zero_non_keep_group_quantity_inputs(
-            driver,
-            int(target.get("design_index")),
-            target.get("keep_group"),
-        )
-        actions.append(
-            {
-                "action": "zero_stuck_source_products",
-                **target,
-                "cleanup": cleanup,
-            }
-        )
-    save_state = _save_order_and_wait(driver)
-    return {"attempted": True, "targets": targets, "actions": actions, "save_state": save_state}
+def _split_product_state(driver, order_id, saved_only=False):
+    state = _order_scope(
+        driver,
+        SPLIT_ITEM_CLASSIFIER_JS + r"""
+        if (String(r.id || '') !== arguments[0] || !Array.isArray(r.designs) ||
+            (arguments[1] && (s.editMode || s.saving))) return null;
+        const active = entries => (entries || []).filter(entry => entry && entry.crudAction !== 'd');
+        function quantity(value) {
+          if (value === null || value === undefined || clean(value) === '') return 0;
+          const number = Number(value);
+          if (!Number.isSafeInteger(number) || number < 0) throw new Error('Invalid product quantity');
+          return number;
+        }
+        function price(value) {
+          if (value === null || value === undefined || clean(value) === '') return null;
+          const number = Number(value);
+          if (!Number.isFinite(number)) throw new Error('Invalid product price');
+          return number;
+        }
+        const tabs = {};
+        for (const [index, design] of r.designs.entries()) {
+          if (!design || design.crudAction === 'd') continue;
+          const rows = design.designItems || design.items;
+          if (!Array.isArray(rows)) return null;
+          const products = [];
+          for (const item of active(rows)) {
+            const sizes = active(item.sizes).filter(size => quantity(size.quantity) > 0).map(size => [
+              clean(size.sizeCode || size.size?.name || size.size || size.label || size.sizeType),
+              quantity(size.quantity),
+              price(size.pricePerPiece)
+            ]).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+            const itemQuantity = quantity(item.quantity);
+            const sizeQuantity = sizes.reduce((total, size) => total + size[1], 0);
+            const total = String(item.splitIntoSizes) === '0' ? itemQuantity : sizeQuantity || itemQuantity;
+            if (!total) continue;
+            if (sizes.some(size => !size[0])) return null;
+            products.push({
+              group: classify(item),
+              style: clean(item.style),
+              name: clean(item.ourLabel || item.label),
+              color: clean(item.color || item.colorName),
+              quantity: total,
+              price: price(item.pricePerPiece),
+              sizes,
+            });
+          }
+          products.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+          tabs[String(index + 1)] = {name: clean(design.PO), id: clean(design.id), products};
+        }
+        return tabs;
+        """,
+        order_id,
+        saved_only,
+    )
+    if not state:
+        raise ManualReviewRequired("Product Separator could not read the order's product quantities and prices.")
+    return state
 
 
-def _apply_live_split(driver, plan):
-    _enter_edit_mode(driver)
-    actions = []
-    for split in plan.get("split_tabs") or []:
-        source_tab_number = int(split.get("source_tab_number"))
-        source_design_index = source_tab_number - 1
-        assignments = split.get("assignments") or []
-        clone_assignments = [item for item in assignments if item.get("source") == "clone"]
-        assignment_design_indexes = {source_tab_number: source_design_index}
-        for existing in [item for item in assignments if item.get("source") == "existing"]:
-            existing_tab_number = int(existing.get("tab_number"))
-            assignment_design_indexes[existing_tab_number] = existing_tab_number - 1
-        for clone in clone_assignments:
-            planned_tab_number = int(clone.get("tab_number") or 0)
-            clone_result = _duplicate_design_from_index(driver, source_design_index, clone.get("tab_name"))
-            expected_number = int(clone_result.get("tab_number"))
-            clone["tab_number"] = expected_number
-            if planned_tab_number and planned_tab_number != expected_number:
-                for record in (plan.get("manual_order_records") or []) + (split.get("manual_order_records") or []):
-                    same_planned_tab = int(record.get("target_tab_number") or 0) == planned_tab_number
-                    same_tab_name = _clean_text(record.get("target_tab_name")) == _clean_text(clone.get("tab_name"))
-                    if same_planned_tab and same_tab_name:
-                        record["target_tab_number"] = expected_number
-            assignment_design_indexes[expected_number] = int(clone_result.get("new_index"))
-            actions.append(
-                {
-                    "action": "clone_tab",
-                    "source_tab_number": source_tab_number,
-                    "new_tab_number": expected_number,
-                    "new_tab_name": clone.get("tab_name"),
-                    "result": clone_result,
-                }
-            )
-
+def _expected_split_states(before, plan):
+    staged = dict(before)
+    final = dict(before)
+    for split in plan["split_tabs"]:
+        source_number = str(split["source_tab_number"])
+        source = before.get(source_number)
+        assignments = split["assignments"]
+        if not source or source["name"] != split["source_tab_name"]:
+            raise ManualReviewRequired(f"Product Separator could not identify source tab {source_number}.")
+        if {item["group"] for item in source["products"]} != {item["keep_group"] for item in assignments}:
+            raise ManualReviewRequired(f"Product Separator found different product groups on tab {source_number}.")
         for assignment in assignments:
-            tab_number = int(assignment.get("tab_number"))
-            design_index = assignment_design_indexes.get(tab_number)
-            if design_index is None:
-                raise ProductSeparatorError(f"Internal tab assignment missing for tab {tab_number}.")
-            cleanup = _keep_only_group_on_design(driver, design_index, assignment.get("keep_group"))
-            actions.append(
-                {
-                    "action": "cleanup_tab",
-                    "tab_number": tab_number,
-                    "tab_name": assignment.get("tab_name"),
-                    "keep_group": assignment.get("keep_group"),
-                    "keep_group_label": assignment.get("keep_group_label"),
-                    **cleanup,
-                }
-            )
+            number = str(assignment["tab_number"])
+            products = [item for item in source["products"] if item["group"] == assignment["keep_group"]]
+            if len(products) != len(assignment["keep_product_names"]):
+                raise ManualReviewRequired(f"Product Separator found different product rows on tab {source_number}.")
+            if assignment["source"] == "original":
+                final[number] = {**source, "products": products}
+            else:
+                if number in staged:
+                    raise ManualReviewRequired(f"Product Separator found an existing tab at destination {number}.")
+                staged[number] = {"name": assignment["tab_name"], "products": products}
+                final[number] = staged[number]
+    return staged, final
 
-    notes_result = {}
+
+def _split_state_matches(actual, expected, persisted=True):
+    if actual.keys() != expected.keys():
+        return False
+    if persisted:
+        ids = [tab["id"] for tab in actual.values()]
+        if any(not re.fullmatch(r"[1-9]\d*", value) for value in ids) or len(ids) != len(set(ids)):
+            return False
+    return all(
+        all(actual[number].get(field) == value for field, value in tab.items())
+        for number, tab in expected.items()
+    )
+
+
+def _split_checkpoint_path(order_id):
+    return os.path.join(STATE_DIR, "product_separator", f"{order_id}.json")
+
+
+def _load_split_checkpoint(order_id):
+    try:
+        with open(_split_checkpoint_path(order_id), encoding="utf-8") as handle:
+            checkpoint = json.load(handle)
+        if checkpoint["order_id"] != order_id or not checkpoint["plan"]["split_tabs"] or not checkpoint["before"]:
+            raise ValueError("Invalid split checkpoint")
+        return checkpoint
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ManualReviewRequired(f"Product Separator could not read the saved split state for order {order_id}.") from exc
+
+
+def _create_split_checkpoint(order_id, plan, before):
+    path = _split_checkpoint_path(order_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with open(path, "x", encoding="utf-8") as handle:
+            json.dump({"order_id": order_id, "plan": plan, "before": before}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError as exc:
+        raise ManualReviewRequired(f"Product Separator could not record the split before saving order {order_id}.") from exc
+
+
+def _stage_split_tabs(driver, plan):
+    actions = []
+    for split in plan["split_tabs"]:
+        source = int(split["source_tab_number"])
+        for clone in split["assignments"]:
+            if clone["source"] != "clone":
+                continue
+            result = _duplicate_design_from_index(driver, source - 1, clone["tab_name"])
+            number = int(clone["tab_number"])
+            if result["tab_number"] != number or result["tab_name"] != clone["tab_name"]:
+                raise ManualReviewRequired(f"Product Separator could not create the planned destination tab {number}.")
+            actions.append({
+                "action": "clone_tab", "source_tab_number": source,
+                "new_tab_number": number, "new_tab_name": clone["tab_name"], "result": result,
+            })
+            cleanup = _keep_only_group_on_design(driver, number - 1, clone["keep_group"])
+            actions.append({"action": "cleanup_tab", "tab_number": number, "tab_name": clone["tab_name"], **cleanup})
+    return actions
+
+
+def _trim_split_sources(driver, plan, zero_quantities=False):
+    actions = []
+    for split in plan["split_tabs"]:
+        source = next(item for item in split["assignments"] if item["source"] == "original")
+        number = int(source["tab_number"])
+        trim = _zero_non_keep_group_quantity_inputs if zero_quantities else _keep_only_group_on_design
+        cleanup = trim(driver, number - 1, source["keep_group"])
+        actions.append({"action": "cleanup_tab", "tab_number": number, "tab_name": source["tab_name"], **cleanup})
     if plan.get("production_notes"):
-        notes_result = _append_production_notes(driver, plan.get("production_notes"))
-        actions.append({"action": "production_notes", **notes_result})
+        actions.append({"action": "production_notes", **_append_production_notes(driver, plan["production_notes"])})
+    return actions
 
-    save_state = _save_order_and_wait(driver)
-    status_state = {}
-    return {"actions": actions, "save_state": save_state, "status_state": status_state}
+
+def _split_state_quantity(state):
+    return sum(product["quantity"] for tab in state.values() for product in tab["products"])
+
+
+def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, checkpoint=None, expected_total=None):
+    def read_saved_state(expected):
+        for _ in range(2):
+            _refresh_order_before_final_split_verification(driver, target_url, login_wait_seconds=login_wait_seconds)
+            state = _split_product_state(driver, order_id, saved_only=True)
+            if _split_state_matches(state, expected):
+                break
+        return state
+
+    current = _split_product_state(driver, order_id, saved_only=True)
+    before = checkpoint["before"] if checkpoint else current
+    if expected_total is not None and _split_state_quantity(before) != expected_total:
+        raise ManualReviewRequired("Product Separator could not reconcile the original CRM product and tab quantities.")
+    staged, final = _expected_split_states(before, plan)
+    actions = []
+    if checkpoint and _split_state_matches(current, final):
+        return {"actions": actions, "resumed": True, "source_save_already_verified": True}
+    if _split_state_matches(current, before):
+        _enter_edit_mode(driver)
+        if not _split_state_matches(_split_product_state(driver, order_id), before):
+            raise ManualReviewRequired("Product Separator found the order changed when Edit Order opened.")
+        actions.extend(_stage_split_tabs(driver, plan))
+        if not _split_state_matches(_split_product_state(driver, order_id), staged, persisted=False):
+            raise ManualReviewRequired("Product Separator found mismatched destination products in the draft before saving.")
+        if not checkpoint:
+            _create_split_checkpoint(order_id, plan, before)
+        _save_order_and_wait(driver)
+        current = read_saved_state(staged)
+        if not _split_state_matches(current, staged):
+            if _split_state_matches(current, before):
+                os.remove(_split_checkpoint_path(order_id))
+                raise ManualReviewRequired(
+                    "Product Separator could not confirm the new tabs after save. The original products are still on the order."
+                )
+            raise ManualReviewRequired(
+                "Product Separator could not confirm all new tabs after save. Review the saved tabs before continuing."
+            )
+    elif not checkpoint or not _split_state_matches(current, staged):
+        raise ManualReviewRequired(
+            "Product Separator found an incomplete saved split. Review the original and destination tabs in CRM."
+        )
+
+    # Pin the confirmed CRM IDs so a different tab cannot take a destination's place.
+    for number, tab in final.items():
+        final[number] = {**tab, "id": current[number]["id"]}
+
+    for zero_quantities in (False, True):
+        _enter_edit_mode(driver)
+        if not _split_state_matches(_split_product_state(driver, order_id), current):
+            raise ManualReviewRequired("Product Separator found changes to the saved tabs before source cleanup.")
+        actions.extend(_trim_split_sources(driver, plan, zero_quantities=zero_quantities))
+        if not _split_state_matches(_split_product_state(driver, order_id), final):
+            raise ManualReviewRequired("Product Separator found mismatched products or prices before saving source cleanup.")
+        save_state = _save_order_and_wait(driver)
+        saved = read_saved_state(final)
+        if _split_state_matches(saved, final):
+            return {"actions": actions, "resumed": bool(checkpoint), "save_state": save_state}
+        if not _split_state_matches(saved, current):
+            break
+    raise ManualReviewRequired(
+        "Product Separator could not confirm the final product quantities and prices. Review the saved tabs in CRM."
+    )
 
 
 def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wait_seconds=0):
@@ -2547,47 +2579,6 @@ def _format_remaining_split_tabs(tabs):
     return "; ".join(parts)
 
 
-def _scan_split_signature(scan):
-    def signature_int(value):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return 0
-
-    signature = []
-    for tab in scan.get("tabs") or []:
-        products = []
-        for product in tab.get("products") or []:
-            products.append(
-                (
-                    _clean_text(product.get("product_name")),
-                    _clean_text(product.get("group")),
-                    _clean_text(product.get("color")),
-                    tuple(_clean_text(size) for size in (product.get("sizes") or [])),
-                )
-            )
-        groups = tuple(
-            (_clean_text(group.get("group")), _clean_text(group.get("group_label")))
-            for group in (tab.get("groups") or [])
-        )
-        signature.append(
-            (
-                signature_int(tab.get("tab_number")),
-                _clean_text(tab.get("tab_name")),
-                signature_int(tab.get("quantity")),
-                tuple(products),
-                groups,
-                bool(tab.get("needs_split")),
-                bool(tab.get("custom_names_and_numbers_present")),
-            )
-        )
-    return tuple(signature)
-
-
-def _scan_looks_unchanged_after_split(before_scan, after_scan):
-    return bool(before_scan and after_scan) and _scan_split_signature(before_scan) == _scan_split_signature(after_scan)
-
-
 def _refresh_order_before_final_split_verification(driver, target_url, login_wait_seconds=0):
     try:
         driver.refresh()
@@ -2645,14 +2636,20 @@ def run_product_separator_order(
     started = time.monotonic()
     resolved_order_id = _extract_order_id(order_id=order_id, order_url=order_url)
     target_url = _order_url(order_id=order_id, order_url=order_url)
-    if not target_url:
-        _write_result(False, "Order ID or CRM order URL is required.", result_file=result_file, action="product_separator_order")
+    if not target_url or not re.fullmatch(r"\d{7}", resolved_order_id):
+        _write_result(False, "A 7-digit CRM order ID or CRM order URL is required.", result_file=result_file, action="product_separator_order")
         return 2
 
     driver = None
     profile = None
     report = {}
+    locks = ExitStack()
     try:
+        if not dry_run:
+            locks.enter_context(exclusive_process_lock(
+                _split_checkpoint_path(resolved_order_id) + ".lock", timeout=0,
+                timeout_message=f"Another Product Separator worker is editing order {resolved_order_id}.",
+            ))
         driver, profile = _build_driver(
             visible=visible,
             attach_browser=attach_browser,
@@ -2665,9 +2662,20 @@ def run_product_separator_order(
         _wait_for_crm_context(driver)
         _recover_not_authenticated_page(driver, target_url, login_wait_seconds=login_wait_seconds)
         scan = _scan_order(driver, expected_order_id=resolved_order_id)
-        plan = _build_separator_plan(scan)
+        checkpoint = _load_split_checkpoint(resolved_order_id)
+        plan = checkpoint["plan"] if checkpoint else _build_separator_plan(scan)
         report = {"scan": scan, "plan": plan}
         expected_quantity_total = _scan_tab_quantity_total(scan)
+        if checkpoint:
+            before = checkpoint["before"]
+            staged, final = _expected_split_states(before, plan)
+            current = _split_product_state(driver, resolved_order_id, saved_only=True)
+            if not any(_split_state_matches(current, state) for state in (before, staged, final)):
+                raise ManualReviewRequired(
+                    "Product Separator found an incomplete saved split. Review the original and destination tabs in CRM."
+                )
+            expected_quantity_total = _split_state_quantity(before)
+            report["resuming_split"] = True
 
         if not plan.get("needs_split"):
             custom_names_and_numbers_present = bool(plan.get("custom_names_and_numbers_present"))
@@ -2794,7 +2802,11 @@ def run_product_separator_order(
 
         # Only check source tabs being separated, before the split changes the designs.
         report["screenprinting_warning"] = _split_tabs_have_screenprinting(driver, plan)
-        live = _apply_live_split(driver, plan)
+        live = _apply_live_split(
+            driver, plan, resolved_order_id, target_url,
+            login_wait_seconds=login_wait_seconds, checkpoint=checkpoint,
+            expected_total=expected_quantity_total,
+        )
         report["live"] = live
         verification, remaining_split_tabs = _verify_split_persisted_after_save(
             driver,
@@ -2805,86 +2817,12 @@ def run_product_separator_order(
         report.update(verification)
         quantity_total_check = _quantity_total_check(_last_verification_scan(verification), expected_quantity_total)
         report["quantity_total_check"] = quantity_total_check
-        if not quantity_total_check.get("matches"):
-            cleanup_targets = _source_quantity_cleanup_targets(plan, _last_verification_scan(verification))
-            cleanup_result = {"attempted": False, "targets": cleanup_targets}
-            if cleanup_targets:
-                cleanup_result = _apply_source_quantity_cleanup(driver, cleanup_targets)
-                cleanup_verification, remaining_split_tabs = _verify_split_persisted_after_save(
-                    driver,
-                    target_url,
-                    resolved_order_id,
-                    login_wait_seconds=login_wait_seconds,
-                )
-                cleanup_result["verification"] = cleanup_verification
-                cleanup_result["quantity_total_check_after"] = _quantity_total_check(
-                    _last_verification_scan(cleanup_verification),
-                    expected_quantity_total,
-                )
-                report["source_quantity_cleanup"] = cleanup_result
-                report["quantity_total_check"] = cleanup_result["quantity_total_check_after"]
-                verification = cleanup_verification
-                report.update(cleanup_verification)
-            else:
-                report["source_quantity_cleanup"] = cleanup_result
-        if remaining_split_tabs and _scan_looks_unchanged_after_split(scan, _last_verification_scan(verification)):
-            retry_scan = _last_verification_scan(verification)
-            retry_plan = _build_separator_plan(retry_scan)
-            retry = {
-                "attempted": True,
-                "reason": "first live save verification still matched the original mixed order after refresh",
-                "scan_before_retry": retry_scan,
-                "plan": retry_plan,
-            }
-            report["live_retry"] = retry
-            if retry_plan.get("needs_split") and not retry_plan.get("manual_review_required"):
-                retry["live"] = _apply_live_split(driver, retry_plan)
-                retry_verification, remaining_split_tabs = _verify_split_persisted_after_save(
-                    driver,
-                    target_url,
-                    resolved_order_id,
-                    login_wait_seconds=login_wait_seconds,
-                )
-                retry.update(retry_verification)
-                retry_quantity_check = _quantity_total_check(
-                    _last_verification_scan(retry_verification),
-                    expected_quantity_total,
-                )
-                retry["quantity_total_check"] = retry_quantity_check
-                if not retry_quantity_check.get("matches"):
-                    retry_cleanup_targets = _source_quantity_cleanup_targets(
-                        retry_plan,
-                        _last_verification_scan(retry_verification),
-                    )
-                    retry_cleanup_result = {"attempted": False, "targets": retry_cleanup_targets}
-                    if retry_cleanup_targets:
-                        retry_cleanup_result = _apply_source_quantity_cleanup(driver, retry_cleanup_targets)
-                        retry_cleanup_verification, remaining_split_tabs = _verify_split_persisted_after_save(
-                            driver,
-                            target_url,
-                            resolved_order_id,
-                            login_wait_seconds=login_wait_seconds,
-                        )
-                        retry_cleanup_result["verification"] = retry_cleanup_verification
-                        retry_cleanup_result["quantity_total_check_after"] = _quantity_total_check(
-                            _last_verification_scan(retry_cleanup_verification),
-                            expected_quantity_total,
-                        )
-                        retry["source_quantity_cleanup"] = retry_cleanup_result
-                        retry["quantity_total_check"] = retry_cleanup_result["quantity_total_check_after"]
-                        retry.update(retry_cleanup_verification)
-                    else:
-                        retry["source_quantity_cleanup"] = retry_cleanup_result
-            else:
-                retry["skipped"] = True
-                retry["skip_reason"] = "refreshed order no longer had a retryable split plan"
         if remaining_split_tabs:
-            retry_suffix = " after retrying save/split once" if report.get("live_retry", {}).get("attempted") else ""
             _write_result(
                 False,
                 (
                     f"Product Separator verification failed for order {resolved_order_id}: "
-                    f"mixed product tabs still remain after save{retry_suffix}: "
+                    "mixed product tabs still remain after save: "
                     f"{_format_remaining_split_tabs(remaining_split_tabs)}"
                 ),
                 result_file=result_file,
@@ -2898,8 +2836,8 @@ def run_product_separator_order(
                 duration_seconds=round(time.monotonic() - started, 2),
             )
             return 4
-        final_verification = report.get("live_retry") if report.get("live_retry", {}).get("scan_after") else report
-        final_quantity_check = _quantity_total_check(_last_verification_scan(final_verification), expected_quantity_total)
+        final_verification = verification
+        final_quantity_check = quantity_total_check
         report["final_quantity_total_check"] = final_quantity_check
         if not final_quantity_check.get("matches"):
             _write_result(
@@ -2920,6 +2858,10 @@ def run_product_separator_order(
                 duration_seconds=round(time.monotonic() - started, 2),
             )
             return 4
+        try:
+            os.remove(_split_checkpoint_path(resolved_order_id))
+        except FileNotFoundError:
+            pass
         if plan.get("manual_order_records"):
             try:
                 report["manual_order_recording"] = _record_separator_manual_orders(
@@ -3156,6 +3098,7 @@ def run_product_separator_order(
     except ManualReviewRequired as err:
         if driver is not None:
             safe_take_screenshot(driver, "product_separator_manual_review")
+        split_pending = os.path.isfile(_split_checkpoint_path(resolved_order_id))
         _write_result(
             False,
             str(err),
@@ -3164,15 +3107,17 @@ def run_product_separator_order(
             dry_run=bool(dry_run),
             target_order_id=resolved_order_id,
             order_url=target_url,
+            report=report,
             error_type=type(err).__name__,
             manual_review_required=True,
-            resolution="manual_review",
+            resolution="split_save_pending" if split_pending else "manual_review",
             duration_seconds=round(time.monotonic() - started, 2),
         )
         return 4
     except Exception as err:
         if driver is not None:
             safe_take_screenshot(driver, "product_separator_error")
+        split_pending = os.path.isfile(_split_checkpoint_path(resolved_order_id))
         _write_result(
             False,
             f"Product Separator failed for order {resolved_order_id or target_url}: {err}",
@@ -3183,12 +3128,17 @@ def run_product_separator_order(
             order_url=target_url,
             report=report,
             error_type=type(err).__name__,
+            manual_review_required=split_pending,
+            resolution="split_save_pending" if split_pending else None,
             duration_seconds=round(time.monotonic() - started, 2),
         )
-        return 1
+        return 4 if split_pending else 1
     finally:
-        if not attach_browser:
-            safe_driver_quit(driver, profile_path=profile)
+        try:
+            if not attach_browser:
+                safe_driver_quit(driver, profile_path=profile)
+        finally:
+            locks.close()
 
 
 def _read_worker_result(path):
@@ -3200,7 +3150,7 @@ def _read_worker_result(path):
 
 
 def _is_retryable_product_separator_payload(payload):
-    if not isinstance(payload, dict) or payload.get("success"):
+    if not isinstance(payload, dict) or payload.get("success") or payload.get("manual_review_required"):
         return False
     text = " ".join(
         str(payload.get(key) or "")

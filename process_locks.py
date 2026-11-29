@@ -6,7 +6,9 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def exclusive_process_lock(path, timeout=1800):
+def exclusive_process_lock(
+    path, timeout=1800, timeout_message="Another worker still owns the shared vendor cart; no purchase was started."
+):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "a+b") as handle:
         if os.fstat(handle.fileno()).st_size == 0:
@@ -25,7 +27,7 @@ def exclusive_process_lock(path, timeout=1800):
                 break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Another worker still owns the shared vendor cart; no purchase was started.")
+                    raise TimeoutError(timeout_message)
                 time.sleep(0.1)
         try:
             yield

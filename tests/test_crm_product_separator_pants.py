@@ -54,22 +54,22 @@ class ProductSeparatorPantsTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node is required to execute browser classifiers")
     def test_live_browser_classifiers_agree_with_scan(self):
-        for function, start, end, expression in (
-            (separator._zero_non_keep_group_quantity_inputs, "function classifyText(text)",
-             "function nearestProductBlock", "classifyText(name)"),
-            (separator._keep_only_group_on_design, "function classify(item)",
-             "function itemName", "classify({ourLabel: name})"),
+        tree = ast.parse(inspect.getsource(separator._zero_non_keep_group_quantity_inputs))
+        script = next(n.value for n in ast.walk(tree)
+                      if isinstance(n, ast.Constant) and isinstance(n.value, str) and "function classifyText" in n.value)
+        dom_classifier = (
+            "function clean(v) { return String(v || '').replace(/\\s+/g, ' ').trim(); }\n"
+            + script[script.index("function classifyText"):script.index("function nearestProductBlock")]
+        )
+        for classifier, expression in (
+            (dom_classifier, "classifyText(name)"),
+            (separator.SPLIT_ITEM_CLASSIFIER_JS, "classify({ourLabel: name})"),
         ):
-            tree = ast.parse(inspect.getsource(function))
-            script = next(n.value for n in ast.walk(tree)
-                          if isinstance(n, ast.Constant) and isinstance(n.value, str) and start in n.value)
-            classifier = script[script.index(start):script.index(end)]
             program = (
-                "function clean(v) { return String(v || '').replace(/\\s+/g, ' ').trim(); }\n"
-                + classifier + "\nconst cases = " + json.dumps(CASES) + ";\n"
+                classifier + "\nconst cases = " + json.dumps(CASES) + ";\n"
                 + "console.log(JSON.stringify(cases.map(([name]) => " + expression + ")));"
             )
-            with self.subTest(function=function.__name__):
+            with self.subTest(classifier=expression):
                 result = subprocess.run(["node", "-e", program], check=True, capture_output=True, text=True)
                 self.assertEqual(json.loads(result.stdout), [expected for _, expected in CASES])
 
