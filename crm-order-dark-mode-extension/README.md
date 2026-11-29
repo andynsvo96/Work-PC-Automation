@@ -15,15 +15,15 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
-## Bulk order dates - 1.8.16
+## Bulk order dates - 1.8.17
 
 In **All Orders editor**, select the orders, click **Edit All Orders**, and
 open **Due Date** or **Production Date** under **Order dates**. The calendar
 marks current dates in amber and shows their order numbers in the day's tooltip.
-The selected day appears in blue and sets the minimum for that field. An order
-dated before it moves forward to it. An order already on that day or later keeps
-its date. **Keep current due dates** or **Keep current production dates** clears
-the proposed change for that field.
+The selected day appears in blue and sets the minimum for that field. Orders
+with a blank date get the selected day. Earlier dates move forward to it, and
+orders already on that day or later keep their dates. **Keep current due dates**
+or **Keep current production dates** clears the proposed change for that field.
 
 Production Date must fall before the order's Due Date. If a production change
 would land on or after its Due Date, **Apply changes** identifies the order and
@@ -40,7 +40,7 @@ orders with pending changes. Shared print-area and note edits still apply to
 included orders whose dates already meet the selected minimum. The editor
 checks the dates on each saved page.
 
-Reload **CRM Order Assistant 1.8.16** at `chrome://extensions` and refresh the
+Reload **CRM Order Assistant 1.8.17** at `chrome://extensions` and refresh the
 open CRM order pages after saving existing edits. An app restart is unnecessary.
 
 ## Hide Associations - 1.8.14

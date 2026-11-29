@@ -108,7 +108,7 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
   $scope.editMode = false; $scope.savingOrder = false; $scope.activeDesignIndex = 0;
   $scope.isGettingShippingMethods = () => Boolean($scope.selectingShipping);
   $scope.$watch('order.getResource().scheduledPrintDate', date => {
-    $scope.scheduledPrintDate = date ? new Date(date + 'T00:00:00') : null;
+    $scope.scheduledPrintDate = date && date !== '0000-00-00' ? new Date(date + 'T00:00:00') : null;
   });
   $scope.fulfillmentDateChange = () => {
     fixtureDateChanges.push('due');
