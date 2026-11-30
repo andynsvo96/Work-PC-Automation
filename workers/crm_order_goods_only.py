@@ -9,18 +9,24 @@ import time
 import uuid
 from contextlib import ExitStack
 
+from selenium.common.exceptions import NoSuchFrameException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
 import crm_order_goods_native as native
 
 
 TAB_LIMIT = 25
+ORDER_READY_TIMEOUT_SECONDS = 45
 POLL_SECONDS = 0.15
 
 
 def _result(order_id, outcome, message, success=True, **details):
     return {"order_id": order_id, "success": success, "outcome": outcome, "message": message,
             "submission_only": True, **details}
+
+
+def _read_error(response, default):
+    return (response.get("error") or default) if isinstance(response, dict) else default
 
 
 def _read(driver, order_id, action="inspect", frame=None, **options):
@@ -32,7 +38,7 @@ def _read(driver, order_id, action="inspect", frame=None, **options):
     result = driver.execute_script(native._script(), action, order_id, options)
     if action != "inspect":
         return result  # Never replay a write while discovering another frame.
-    if isinstance(result, dict) and result.get("ready"):
+    if isinstance(result, dict) and (result.get("ready") or result.get("blocked")):
         result["_frame"] = None
         return result
     matches = []
@@ -41,9 +47,16 @@ def _read(driver, order_id, action="inspect", frame=None, **options):
             driver.switch_to.default_content()
             driver.switch_to.frame(frame)
             read = driver.execute_script(native._script(), action, order_id, options)
-            if isinstance(read, dict) and read.get("ready"):
+            if not isinstance(read, dict):
+                continue
+            if read.get("ready") or read.get("blocked"):
                 read["_frame"] = frame
                 matches.append(read)
+            elif read.get("orderMatched") and not (isinstance(result, dict) and result.get("orderMatched")):
+                result = read
+        except (NoSuchFrameException, StaleElementReferenceException):
+            # The loading page may replace its iframe before the next inspection.
+            continue
         finally:
             driver.switch_to.default_content()
     if len(matches) > 1:
@@ -57,10 +70,11 @@ def _save_status(job, response):
     if not native._valid(record, job["id"]) or record.get("automationId") != expected["automationId"] or [
         (entry["id"], entry["fingerprint"]) for entry in record["entries"]
     ] != [(entry["id"], entry["fingerprint"]) for entry in expected["entries"]]:
-        raise RuntimeError("The submission receipt could not be retained. Check CRM before another attempt.")
+        raise RuntimeError(_read_error(response, "The submission receipt could not be retained. Check CRM before another attempt."))
     record["submissionOnly"] = True
-    native._save(record)
-    job["record"] = record
+    if record != expected:
+        native._save(record)
+        job["record"] = record
 
 
 def _finish(job, uncertain=False):
@@ -73,7 +87,8 @@ def _finish(job, uncertain=False):
         unknown = entry["state"] != "not_sent" and not submitted
         results.append(_result(job["id"], "order_goods_submitted" if submitted else ("native_stock_uncertain" if unknown else "native_stock_not_sent"),
             "Stock request submitted; purchase outcome was not checked." if submitted else
-            ("Submission outcome unknown; its receipt prevents another attempt." if unknown else "Stock request was not submitted."),
+            ("Submission outcome unknown; its receipt prevents another attempt." if unknown else
+             entry.get("message") or "Stock request was not submitted."),
             success=submitted, stock_tab_index=entry["tab"], stock_tab_count=job["count"],
             request_submitted=submitted, manual_review_required=bool(uncertain), stock_order_receipt=str(native._path(job["id"]))))
     if uncertain:
@@ -100,7 +115,8 @@ def _start(driver, job, snapshot, dry_run):
         job["results"].extend(_result(job["id"], "order_goods_ready", "Automatic stock request available; dry run submitted nothing.",
             stock_tab_index=design["tab"], stock_tab_count=len(designs)) for design in selected)
         if not designs:
-            job["results"].append(_result(job["id"], "order_goods_skipped", "Order is editing or has no automatic stock controls; skipped."))
+            job["results"].append(_result(job["id"], "order_goods_skipped", snapshot.get("skipReason") or
+                "Order has no automatic stock controls; skipped."))
         job["done"] = True
         return
     record = {"version": 1, "orderId": job["id"], "phase": "submitting", "submissionOnly": True,
@@ -108,18 +124,18 @@ def _start(driver, job, snapshot, dry_run):
             {"id": design["id"], "tab": design["tab"], "fingerprint": design["fingerprint"], "state": "submitted"} for design in selected]}
     native._save(record)  # Reserve all requests on disk before any native call.
     job["record"] = record
-    job["until"] = time.monotonic() + native.REQUEST_TIMEOUT_SECONDS + 5
     response = _read(driver, job["id"], "start", frame=job["frame"], entries=record["entries"], designs=designs, previous=record,
         automationId=record["automationId"], timeoutMs=int(native.REQUEST_TIMEOUT_SECONDS * 1000))
     if not isinstance(response, dict) or not response.get("ready"):
         if isinstance(response, dict) and response.get("notSubmitted"):
             for entry in record["entries"]:
-                entry["state"] = "not_sent"
+                entry.update(state="not_sent", message=_read_error(response, "Stock request was not submitted."))
             _finish(job)
             return
         raise RuntimeError("Could not confirm submission. Its saved reservation prevents a duplicate attempt.")
     job["accepted"] = True
     _save_status(job, response)
+    job["receipt_until"] = time.monotonic() + native.REQUEST_TIMEOUT_SECONDS + 5
 
 
 def _open_tab(driver, url):
@@ -139,7 +155,7 @@ def order_window(core, driver, order_ids, *, dry_run=False, order_url=None, exis
     jobs = []
     with ExitStack() as locks:
         for order_id in dict.fromkeys(order_ids):
-            job = {"id": order_id, "results": [], "done": False, "until": 0}
+            job = {"id": order_id, "results": [], "done": False}
             jobs.append(job)
             try:
                 blocked = native.recovery_block(order_id, submission_only=True)
@@ -151,10 +167,12 @@ def order_window(core, driver, order_ids, *, dry_run=False, order_url=None, exis
                     if blocked:
                         raise RuntimeError(blocked)
                 job["handle"] = existing_handle or _open_tab(driver, (order_url or (lambda value: f"https://crm2.legacy.printfly.com/order/{value}"))(order_id))
-                job["until"] = time.monotonic() + max(core.CRM_ACTION_TIMEOUT, 18)
             except Exception as exc:
                 job["done"] = True
                 job["results"].append(_result(order_id, "native_stock_review_required", str(exc), False, manual_review_required=True))
+        # Give every tab the full readiness budget after opening the wave.
+        ready_timeout = max(core.CRM_ACTION_TIMEOUT, ORDER_READY_TIMEOUT_SECONDS)
+        ready_until = time.monotonic() + ready_timeout
         try:
             while any(not job["done"] for job in jobs):
                 for job in jobs:
@@ -166,13 +184,20 @@ def order_window(core, driver, order_ids, *, dry_run=False, order_url=None, exis
                             snapshot = _read(driver, job["id"])
                             if isinstance(snapshot, dict) and snapshot.get("ready") and isinstance(snapshot.get("designs"), list):
                                 _start(driver, job, snapshot, dry_run)
+                            elif isinstance(snapshot, dict) and snapshot.get("blocked"):
+                                raise RuntimeError(_read_error(snapshot, "CRM blocked stock submission."))
+                            elif time.monotonic() >= ready_until:
+                                reason = _read_error(snapshot, "CRM stock inventory could not be read.")
+                                raise TimeoutError(
+                                    f"CRM stock preflight timed out after {ready_timeout:g} seconds. {reason} No stock request was sent."
+                                )
                         else:
                             response = _read(driver, job["id"], "status", frame=job.get("frame"), automationId=job["record"]["automationId"])
                             _save_status(job, response)
                             if job["record"].get("phase") in {"confirmed", "review"}:
                                 _finish(job)
-                        if not job["done"] and time.monotonic() >= job["until"]:
-                            raise TimeoutError("The order or submission receipt did not become ready. No retry was made.")
+                            elif time.monotonic() >= job["receipt_until"]:
+                                raise TimeoutError("CRM did not finish recording the stock submission receipt. Check CRM before another attempt.")
                     except Exception as exc:
                         if "record" in job:
                             # The pre-submission disk reservation remains even if

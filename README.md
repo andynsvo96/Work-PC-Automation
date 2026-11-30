@@ -115,6 +115,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
   Restart the app and refresh the dashboard for the updated report labels; the
   next queued worker uses the replacement. No extension reload is needed.
 
+- **Order Goods readiness:** slow CRM order and inventory tabs have at least 45
+  seconds to initialize after the browser opens the batch. Loaded orders with no
+  active designs and stock tabs with no active items are skipped. If a page still
+  cannot be read, the report identifies the failed preflight and shows the CRM
+  readiness detail. New worker runs load the fix without an app restart or
+  extension reload.
+
 - **Order All in Window:** CRM Order Assistant **1.8.8** adds a toolbar-popup button
   that orders eligible stock for all unique CRM orders open in the current Chrome
   window, including single-product orders and unchecked editing-list entries.

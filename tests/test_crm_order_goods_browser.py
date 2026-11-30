@@ -113,6 +113,35 @@ class StockOrderingBrowserTests(unittest.TestCase):
         self.assertEqual(repeated[0]["outcome"], "order_goods_skipped")
         self.assertEqual(self.driver.execute_script("return submittedDesigns"), ["104"])
 
+    def test_ordering_only_skips_a_design_with_no_active_items_and_no_inventory_widget(self):
+        self.driver.execute_script("document.getElementById('design-3').remove();")
+        handle = self.driver.current_window_handle
+        with mock.patch.object(only, "ORDER_READY_TIMEOUT_SECONDS", 0), mock.patch.object(worker, "CRM_ACTION_TIMEOUT", 0):
+            results = only.order_window(worker, self.driver, ["5000001"], existing_handle=handle)
+        self.assertFalse(results[0]["success"])
+        self.assertIn("inventory is not ready on stock tab(s) 3", results[0]["message"])
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [])
+
+        self.driver.execute_script("resource.designs[2].designItems[0].crudAction='d';")
+        results = only.order_window(worker, self.driver, ["5000001"], existing_handle=handle)
+        self.assertTrue(all(row["success"] for row in results))
+        self.assertEqual([row["stock_tab_index"] for row in results if row["outcome"] == "order_goods_skipped"], [1, 3])
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [2, 4])
+
+    def test_ordering_only_reads_the_receipt_while_crm_is_saving(self):
+        self.driver.execute_script("""
+          const submit = inventoryService.orderGoodsSupplynet;
+          inventoryService.orderGoodsSupplynet = id => {
+            orderScope.savingOrder = true;
+            return submit(id);
+          };
+        """)
+        results = only.order_window(worker, self.driver, ["5000001"], existing_handle=self.driver.current_window_handle)
+        self.assertTrue(all(row["success"] for row in results))
+        self.assertEqual(sum(row["outcome"] == "order_goods_submitted" for row in results), 3)
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [2, 3, 4])
+        self.assertEqual(native._load("5000001")["phase"], "confirmed")
+
     def test_ordering_only_loads_two_background_orders_in_one_browser_before_submission(self):
         url = self.fixture_url
         events = []

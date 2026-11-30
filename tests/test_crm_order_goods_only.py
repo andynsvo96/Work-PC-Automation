@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
+
+from selenium.common.exceptions import StaleElementReferenceException
 
 ROOT = Path(__file__).resolve().parents[1]
 for path in (ROOT, ROOT / "workers"):
@@ -137,6 +140,45 @@ class OrderingOnlyTests(unittest.TestCase):
         self.assertTrue(result["notSubmitted"])
         self.driver.execute_script.assert_called_once()
         self.driver.find_elements.assert_not_called()
+
+    def test_loading_tab_gets_more_than_the_old_eighteen_second_deadline(self):
+        clock = SimpleNamespace(now=0)
+
+        def advance(_):
+            clock.now += 5
+
+        def slow_inventory(driver, order_id, action="inspect", **options):
+            if order_id == "5000001" and action == "inspect" and clock.now < 25:
+                return {"ready": False, "error": "CRM design inventory is not ready."}
+            return self.response(driver, order_id, action, **options)
+
+        self.read.side_effect = slow_inventory
+        with mock.patch.object(core, "CRM_ACTION_TIMEOUT", 15), \
+             mock.patch.object(only, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=advance)):
+            results = only.order_window(core, self.driver, ["5000001", "5000002"])
+        self.assertEqual([row["outcome"] for row in results], ["order_goods_submitted"] * 2)
+        self.assertEqual([event for event in self.events if event[0] == "start"],
+                         [("start", "5000002"), ("start", "5000001")])
+
+    def test_preflight_that_stays_unavailable_preserves_the_reason_and_never_submits(self):
+        self.read.side_effect = None
+        self.read.return_value = {"ready": False, "error": "CRM design inventory is not ready on stock tab(s) 2."}
+        with mock.patch.object(core, "CRM_ACTION_TIMEOUT", 15), \
+             mock.patch.object(only.time, "monotonic", side_effect=[100, 100, 146]):
+            results = only.order_window(core, self.driver, ["5000001"])
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["success"])
+        self.assertIn("CRM design inventory is not ready on stock tab(s) 2.", results[0]["message"])
+        self.assertIn("No stock request was sent.", results[0]["message"])
+        self.assertTrue(all(call.args[1:] == ("5000001",) for call in self.read.call_args_list))
+        self.assertEqual(list(native.RECEIPT_DIR.iterdir()), [])
+
+    def test_preflight_preserves_the_matching_orders_reason_after_an_iframe_disappears(self):
+        self.driver.find_elements.return_value = ["old-frame", "order-frame"]
+        self.driver.switch_to.frame.side_effect = [StaleElementReferenceException(), None]
+        reason = {"ready": False, "orderMatched": True, "error": "CRM design inventory is not ready."}
+        self.driver.execute_script.side_effect = [{"ready": False, "error": "The expected CRM order is not loaded."}, reason]
+        self.assertEqual(self.transport(self.driver, "5000001"), reason)
 
     def test_batch_reuses_one_browser_and_deduplicates_each_list_pass(self):
         excluded = []

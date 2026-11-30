@@ -5,36 +5,49 @@ return (() => {
   const batch = CRMOrderAllBatch;
   const key = `crm-order-all-native:${expectedOrderId}`;
   const text = value => String(value || '').replace(/\s+/g, ' ').trim();
-  const removed = design => String(design?.crudAction || '').toLowerCase() === 'd';
-  const fail = message => ({ ready: false, error: message });
+  const removed = entry => String(entry?.crudAction || '').toLowerCase() === 'd';
+  const fail = (message, details) => ({ ready: false, error: message, ...details });
+  const orderFailure = (message, blocked = false) => fail(message, { orderMatched: true, blocked });
+  function readReceipt() {
+    try {
+      const saved = sessionStorage.getItem(key);
+      const record = saved ? JSON.parse(saved) : null;
+      if (record && !batch.valid(record, expectedOrderId)) return orderFailure('The existing Order All receipt needs manual stock review.', true);
+      return { ready: true, record };
+    } catch (_) { return orderFailure('The existing Order All receipt cannot be read. Check CRM stock before retrying.', true); }
+  }
+  function readStatus(receipt) {
+    if (!receipt.ready) return receipt;
+    return receipt.record && receipt.record.automationId === options.automationId ? receipt
+      : fail('The native stock result receipt was lost. Check CRM stock before retrying.');
+  }
+  // A matching receipt in this tab survives an inventory re-render. Poll it
+  // independently of order UI readiness after the requests have started.
+  if (options.submissionOnly && action === 'status') return readStatus(readReceipt());
+
   const root = document.getElementById('view-orders-index');
-  if (!root || !window.angular?.element) return fail('CRM order inventory is not ready.');
+  if (!root || !window.angular?.element) return fail('The CRM order page is not ready.');
   let scope = angular.element(root).scope();
   for (let hops = 0; scope && hops < 12; scope = scope.$parent, hops++) {
     if (String(scope.order?.getResource?.()?.id) === String(expectedOrderId) && typeof scope.saveOrder === 'function') break;
   }
   if (!scope || String(scope.order?.getResource?.()?.id) !== String(expectedOrderId) || typeof scope.saveOrder !== 'function') return fail('The expected CRM order is not loaded.');
   if (scope.editMode || scope.transfersOnly || scope.savingOrder) return options.submissionOnly && action === 'inspect'
-    ? { ready: true, designs: [], skipped: true } : fail('CRM must finish editing or saving before ordering stock.');
+    ? { ready: true, designs: [], skipReason: scope.transfersOnly ? 'Transfers-only order; stock was skipped.' : 'Order is editing or saving; stock was skipped.' }
+    : orderFailure('CRM must finish editing or saving before ordering stock.');
   const resource = scope.order.getResource();
   const details = document.getElementById('order-design-details');
-  if (!details || !Array.isArray(resource.designs)) return fail('CRM design inventory is not ready.');
+  if (!details || !Array.isArray(resource.designs)) return orderFailure('CRM design inventory is not ready.');
 
-  let prior;
-  try {
-    const saved = sessionStorage.getItem(key);
-    prior = saved ? JSON.parse(saved) : null;
-    if (prior && !batch.valid(prior, expectedOrderId)) return fail('The existing Order All receipt needs manual stock review.');
-  } catch (_) { return fail('The existing Order All receipt cannot be read. Check CRM stock before retrying.'); }
-  if (action === 'status') {
-    return prior?.automationId === options.automationId ? { ready: true, record: prior }
-      : fail('The native stock result receipt was lost. Check CRM stock before retrying.');
-  }
+  const receipt = readReceipt();
+  if (action === 'status') return readStatus(receipt);
+  if (!receipt.ready) return receipt;
+  const prior = receipt.record;
   if (action !== 'verify' && (sessionStorage.getItem(`crm-order-process-active:${expectedOrderId}`) ||
       sessionStorage.getItem(`crm-order-all-request:${expectedOrderId}`) ||
       prior?.entries.some(entry => ['prepared', 'submitted'].includes(entry.state) ||
         (entry.state === 'review' && !entry.failureConfirmed)))) {
-    return fail('An earlier stock request is pending or uncertain. Check its results before ordering again.');
+    return orderFailure('An earlier stock request is pending or uncertain. Check its results before ordering again.', true);
   }
 
   // Inactive tab panes are intentionally included. Hidden native controls and
@@ -57,23 +70,31 @@ return (() => {
     });
   }
   const designs = resource.designs.filter(design => design && !removed(design));
+  if (options.submissionOnly && action === 'inspect' && resource.designs.every(removed)) {
+    return { ready: true, designs: [], skipReason: 'Order has no active designs; stock was skipped.' };
+  }
   if (!designs.length || designs.some(design => !/^\d+$/.test(String(design.id))) ||
-      new Set(designs.map(design => String(design.id))).size !== designs.length) return fail('CRM stock tab IDs are missing or ambiguous.');
+      new Set(designs.map(design => String(design.id))).size !== designs.length) return orderFailure('CRM stock tab IDs are missing or ambiguous.');
+  const inventoryOwners = [...details.querySelectorAll('[order-inventory]')].map(node => {
+    try {
+      let owner = angular.element(node).isolateScope?.();
+      if (!owner) {
+        let candidate = angular.element(node.querySelector('button[ng-click="orderGoods(provider);"]') || node).scope();
+        for (let hops = 0; candidate && hops < 12; candidate = candidate.$parent, hops++) {
+          if (Object.hasOwn(candidate, 'orderGoods') && typeof candidate.orderGoods === 'function') { owner = candidate; break; }
+        }
+      }
+      return { node, owner };
+    } catch (_) { return {}; }
+  });
   const targets = new Map();
   const states = designs.map((design, index) => {
-    const owners = [...details.querySelectorAll('[order-inventory]')].map(node => {
-      try {
-        let owner = angular.element(node).isolateScope?.();
-        if (!owner) {
-          let candidate = angular.element(node.querySelector('button[ng-click="orderGoods(provider);"]') || node).scope();
-          for (let hops = 0; candidate && hops < 12; candidate = candidate.$parent, hops++) {
-            if (Object.hasOwn(candidate, 'orderGoods') && typeof candidate.orderGoods === 'function') { owner = candidate; break; }
-          }
-        }
-        return { node, owner };
-      } catch (_) { return {}; }
-    }).filter(({ owner }) => owner?.design?.() === design && owner.order?.()?.getResource?.() === resource);
     const state = { id: String(design.id), tab: index + 1, fingerprint: batch.fingerprint(design), eligible: false, stockRecorded: false, kind: 'unavailable' };
+    if (options.submissionOnly && Array.isArray(design.designItems) && design.designItems.every(removed)) {
+      state.kind = 'empty';
+      return state;
+    }
+    const owners = inventoryOwners.filter(({ owner }) => owner?.design?.() === design && owner.order?.()?.getResource?.() === resource);
     if (owners.length !== 1) { state.kind = 'initializing'; return state; }
     const { node, owner } = owners[0];
     if (!Array.isArray(owner.providers) || (!owner.providers.length && Number(owner.itemCount) > 0) ||
@@ -102,7 +123,8 @@ return (() => {
     }
     return state;
   });
-  if (states.some(state => state.kind === 'initializing')) return fail('CRM design inventory is not ready.');
+  const initializingTabs = states.filter(state => state.kind === 'initializing').map(state => state.tab);
+  if (initializingTabs.length) return orderFailure(`CRM design inventory is not ready on stock tab(s) ${initializingTabs.join(', ')}.`);
   const history = [...(prior?.history || []), ...(prior?.entries || []).filter(entry => entry.state === 'confirmed')]
     .map(({ id, fingerprint }) => ({ id, fingerprint }));
   if (action === 'inspect' || action === 'verify') return { ready: true, designs: states, history };

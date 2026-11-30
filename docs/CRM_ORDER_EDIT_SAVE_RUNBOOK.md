@@ -63,24 +63,30 @@ Normal Order Goods, including single-order runs, now uses
 `workers/crm_order_goods_only.py`. The worker collects IDs using the configured
 report's existing eligibility rules, opens up to 25 background tabs in one
 browser, and starts every ready order's native stock requests before waiting for
-another order's response. Each order is attempted once per run. The saved
-`parallel_workers` parameter remains accepted for compatibility; the replacement
-uses one browser. Tasks still run locally under the existing queue and profile
+another order's response. The readiness window starts after the batch opens and
+gives each tab at least 45 seconds to load its order and inventory. A preflight
+timeout includes the readiness detail and states that no stock request was sent.
+Each order is attempted once per run. The worker accepts the saved
+`parallel_workers` setting for compatibility and uses one browser.
+Tasks still run locally under the existing queue and profile
 ownership, subprocess, and result-file contracts.
 
 `crm_order_goods_native.js` reads native inventory scopes and uses the shared
 `order-all-batch.js` submission engine. Single-product orders follow the same
 path. Disabled/locked controls, removed designs, Manual Order, Add Box, transfers,
-and native editors are skipped. This path does not unlock stock, scan supplier
-or CRM error messages, classify automated notes, recover pages, or refresh to
-verify purchases. The standalone Stock Unlocker and Push Back workflows retain
-their own actions; Push Back explicitly uses `_run_order_with_feedback`.
+native editors, and designs with no active stock items are skipped. This path
+does not unlock stock, scan supplier or CRM error messages, classify automated
+notes, recover pages, or refresh to verify purchases. The standalone Stock
+Unlocker and Push Back workflows retain their own actions; Push Back explicitly
+uses `_run_order_with_feedback`.
 
 All intended requests are saved under
 `runtime/state/order_goods_native/<order-id>.json` before submission, with the
 existing per-order `.lock`. Browser receipts are retained while requests settle,
-so owned tabs are not closed during pending requests. Response success/failure
-flags are used only for duplicate protection; supplier error text is not read.
+so owned tabs are not closed during pending requests. Receipt polling uses the
+tab's matching submission ID and continues while CRM re-renders the inventory.
+Response success/failure flags are used only for duplicate protection; supplier
+error text is not read.
 An ordering-only receipt has `submissionOnly: true`. Confirmed fingerprints skip
 unchanged requests on later runs without claiming saved-value verification.
 New quantities may be submitted when the native control is enabled. Lost or
