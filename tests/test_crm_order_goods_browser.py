@@ -113,20 +113,35 @@ class StockOrderingBrowserTests(unittest.TestCase):
         self.assertEqual(repeated[0]["outcome"], "order_goods_skipped")
         self.assertEqual(self.driver.execute_script("return submittedDesigns"), ["104"])
 
-    def test_ordering_only_skips_a_design_with_no_active_items_and_no_inventory_widget(self):
+    def test_ordering_only_skips_missing_inventory_and_submits_other_tabs(self):
         self.driver.execute_script("document.getElementById('design-3').remove();")
         handle = self.driver.current_window_handle
         with mock.patch.object(only, "ORDER_READY_TIMEOUT_SECONDS", 0), mock.patch.object(worker, "CRM_ACTION_TIMEOUT", 0):
             results = only.order_window(worker, self.driver, ["5000001"], existing_handle=handle)
-        self.assertFalse(results[0]["success"])
-        self.assertIn("inventory is not ready on stock tab(s) 3", results[0]["message"])
-        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [])
+        self.assertTrue(all(row["success"] for row in results))
+        self.assertEqual([row["stock_tab_index"] for row in results if row["outcome"] == "order_goods_skipped"], [1, 3])
+        self.assertIn("inventory did not load", results[1]["message"])
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [2, 4])
 
         self.driver.execute_script("resource.designs[2].designItems[0].crudAction='d';")
         results = only.order_window(worker, self.driver, ["5000001"], existing_handle=handle)
         self.assertTrue(all(row["success"] for row in results))
-        self.assertEqual([row["stock_tab_index"] for row in results if row["outcome"] == "order_goods_skipped"], [1, 3])
+        self.assertTrue(all(row["outcome"] == "order_goods_skipped" for row in results))
         self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [2, 4])
+
+    def test_ordering_only_reports_a_broken_native_submission(self):
+        self.driver.execute_script("""
+          const submit = inventoryService.orderGoodsSupplynet;
+          inventoryService.orderGoodsSupplynet = id => {
+            if (String(id) === '103') throw new Error('Native action could not be invoked');
+            return submit(id);
+          };
+        """)
+        results = only.order_window(worker, self.driver, ["5000001"], existing_handle=self.driver.current_window_handle)
+        self.assertEqual([(row["stock_tab_index"], row["outcome"]) for row in results if not row["success"]],
+                         [(3, "native_stock_uncertain")])
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [2, 4])
+        self.assertIsNotNone(native.recovery_block("5000001", submission_only=True))
 
     def test_ordering_only_reads_the_receipt_while_crm_is_saving(self):
         self.driver.execute_script("""

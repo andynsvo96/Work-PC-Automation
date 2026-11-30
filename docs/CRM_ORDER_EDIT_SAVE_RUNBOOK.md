@@ -64,8 +64,9 @@ Normal Order Goods, including single-order runs, now uses
 report's existing eligibility rules, opens up to 25 background tabs in one
 browser, and starts every ready order's native stock requests before waiting for
 another order's response. The readiness window starts after the batch opens and
-gives each tab at least 45 seconds to load its order and inventory. A preflight
-timeout includes the readiness detail and states that no stock request was sent.
+gives each tab at least 45 seconds to load its order and inventory. An unreadable
+page is skipped. If only some inventories remain unavailable, the worker skips
+those tabs and submits the eligible requests from the same order.
 Each order is attempted once per run. The worker accepts the saved
 `parallel_workers` setting for compatibility and uses one browser.
 Tasks still run locally under the existing queue and profile
@@ -83,8 +84,9 @@ uses `_run_order_with_feedback`.
 All intended requests are saved under
 `runtime/state/order_goods_native/<order-id>.json` before submission, with the
 existing per-order `.lock`. Browser receipts are retained while requests settle,
-so owned tabs are not closed during pending requests. Receipt polling uses the
-tab's matching submission ID and continues while CRM re-renders the inventory.
+so owned tabs can close as soon as their individual submissions settle. Receipt
+polling uses the tab's matching submission ID and continues while CRM
+re-renders the inventory.
 Response success/failure flags are used only for duplicate protection; supplier
 error text is not read.
 An ordering-only receipt has `submissionOnly: true`. Confirmed fingerprints skip

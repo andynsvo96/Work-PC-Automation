@@ -6,7 +6,11 @@ return (() => {
   const key = `crm-order-all-native:${expectedOrderId}`;
   const text = value => String(value || '').replace(/\s+/g, ' ').trim();
   const removed = entry => String(entry?.crudAction || '').toLowerCase() === 'd';
-  const fail = (message, details) => ({ ready: false, error: message, ...details });
+  const fail = (message, details) => ({
+    ready: false, error: message,
+    ...(options.submissionOnly && action === 'start' && !details?.blocked ? { notSubmitted: true, skipped: true } : {}),
+    ...details
+  });
   const orderFailure = (message, blocked = false) => fail(message, { orderMatched: true, blocked });
   function readReceipt() {
     try {
@@ -124,7 +128,9 @@ return (() => {
     return state;
   });
   const initializingTabs = states.filter(state => state.kind === 'initializing').map(state => state.tab);
-  if (initializingTabs.length) return orderFailure(`CRM design inventory is not ready on stock tab(s) ${initializingTabs.join(', ')}.`);
+  if (initializingTabs.length && !(options.submissionOnly && options.allowIncomplete)) {
+    return orderFailure(`CRM design inventory is not ready on stock tab(s) ${initializingTabs.join(', ')}.`);
+  }
   const history = [...(prior?.history || []), ...(prior?.entries || []).filter(entry => entry.state === 'confirmed')]
     .map(({ id, fingerprint }) => ({ id, fingerprint }));
   if (action === 'inspect' || action === 'verify') return { ready: true, designs: states, history };
@@ -140,7 +146,7 @@ return (() => {
   try {
     service = (angular.element(root).injector?.() || angular.element(document.body).injector?.())?.get('orders/inventory/InventorySrv');
     if (typeof service?.orderGoodsSupplynet !== 'function') throw new Error();
-  } catch (_) { return { ...fail('CRM native Order Goods service is not ready.'), notSubmitted: true }; }
+  } catch (_) { return fail('CRM native Order Goods service is not ready.', { notSubmitted: true, skipped: false }); }
   const record = batch.create(String(expectedOrderId), selected, options.previous);
   record.automationId = options.automationId;
   if (options.submissionOnly) record.submissionOnly = true;
@@ -156,12 +162,18 @@ return (() => {
     save: value => sessionStorage.setItem(key, JSON.stringify(value)),
     changed() {},
     submit(target) {
-      const request = inAngular(target.owner, () => {
-        target.owner.placingOrder = true;
-        return service.orderGoodsSupplynet(target.design.id);
-      });
+      const entry = record.entries.find(entry => entry.id === target.id);
+      let request;
+      try {
+        request = inAngular(target.owner, () => {
+          target.owner.placingOrder = true;
+          return service.orderGoodsSupplynet(target.design.id);
+        });
+      } catch (error) {
+        if (options.submissionOnly) entry.dispatchFailed = true;
+        throw error;
+      }
       return Promise.resolve(request).then(response => {
-        const entry = record.entries.find(entry => entry.id === target.id);
         entry.failureConfirmed = response?.succeeded === false && !response.supplier;
         // Ordering-only runs retain submission receipts without reading supplier
         // error messages, CRM dialogs, notes, or post-purchase stock records.

@@ -119,7 +119,8 @@ class OrderingOnlyTests(unittest.TestCase):
         self.assertTrue(all(not row.get("request_submitted") for row in results))
         self.assertIsNotNone(native.recovery_block("5000001"))
         self.events.clear()
-        only.order_window(core, self.driver, ["5000001"])
+        repeated = only.order_window(core, self.driver, ["5000001"])
+        self.assertEqual(repeated[0]["outcome"], "order_goods_skipped")
         self.assertEqual(self.events, [])
 
     def test_dry_run_never_writes_receipts_or_submits(self):
@@ -160,16 +161,17 @@ class OrderingOnlyTests(unittest.TestCase):
         self.assertEqual([event for event in self.events if event[0] == "start"],
                          [("start", "5000002"), ("start", "5000001")])
 
-    def test_preflight_that_stays_unavailable_preserves_the_reason_and_never_submits(self):
+    def test_preflight_that_stays_unavailable_is_skipped_with_the_reason(self):
         self.read.side_effect = None
         self.read.return_value = {"ready": False, "error": "CRM design inventory is not ready on stock tab(s) 2."}
         with mock.patch.object(core, "CRM_ACTION_TIMEOUT", 15), \
              mock.patch.object(only.time, "monotonic", side_effect=[100, 100, 146]):
             results = only.order_window(core, self.driver, ["5000001"])
         self.assertEqual(len(results), 1)
-        self.assertFalse(results[0]["success"])
+        self.assertTrue(results[0]["success"])
+        self.assertEqual(results[0]["outcome"], "order_goods_skipped")
         self.assertIn("CRM design inventory is not ready on stock tab(s) 2.", results[0]["message"])
-        self.assertIn("No stock request was sent.", results[0]["message"])
+        self.assertIn("Skipped after 45 seconds.", results[0]["message"])
         self.assertTrue(all(call.args[1:] == ("5000001",) for call in self.read.call_args_list))
         self.assertEqual(list(native.RECEIPT_DIR.iterdir()), [])
 
