@@ -517,8 +517,9 @@ An interrupted run keeps a local checkpoint. Retry the original task to continue
 from the matching saved layout. If the saved tabs differ from the checkpoint,
 review the order in CRM and restore either the original layout or the intended
 final layout before retrying. Keep the checkpoint so the worker can reconcile
-the saved tabs. Main automation report runs stop before later steps if a split
-save still needs review. Restart the local app to load that report behavior.
+the saved tabs. Main automation report runs keep running the selected tools and
+hold orders with unresolved split checkpoints out of later steps. The run
+report lists the held order IDs. Restart the local app to load this behavior.
 
 ### Auto Splitter retained originals
 

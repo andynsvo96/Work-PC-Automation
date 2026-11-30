@@ -28,6 +28,7 @@ from process_locks import exclusive_process_lock
 from runtime_paths import state_file
 
 from automation_runtime import (
+    held_crm_order_ids,
     SCRIPT_DIR,
     configure_console_utf8,
     safe_driver_quit,
@@ -1319,7 +1320,7 @@ def _run_parallel_batch_with_mode(headless_mode, processing_filter="rush", dry_r
 
     report_items = []
     attempted_order_ids = []
-    attempted_order_id_set = set()
+    attempted_order_id_set = held_crm_order_ids()
     refresh_passes = 0
     completed_count = 0
     total_scanned_count = 0
@@ -1538,7 +1539,7 @@ def _run_batch_with_mode(headless_mode, processing_filter="rush", dry_run=False,
     )
     report_items = []
     attempted_order_ids = []
-    attempted_order_id_set = set()
+    attempted_order_id_set = held_crm_order_ids()
     refresh_passes = 0
     completed_count = 0
     total_scanned_count = 0

@@ -25,6 +25,7 @@ from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 
 from automation_runtime import (
+    held_crm_order_ids,
     SCRIPT_DIR,
     build_chrome_driver,
     configure_console_utf8,
@@ -7624,9 +7625,9 @@ def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_
     sanmar_driver = None
     report_items = []
     attempted_order_ids = []
-    # Refresh passes share exclusions only within this invocation. Re-read every
-    # detected order on the next run; per-tab purchase receipts protect effects.
-    attempted_order_id_set = set()
+    # Each invocation starts with its Main Automation holds and tracks attempts
+    # independently of earlier runs. Per-tab purchase receipts protect effects.
+    attempted_order_id_set = held_crm_order_ids()
     refresh_passes = 0
     completed_order_count = 0
     total_scanned_count = 0

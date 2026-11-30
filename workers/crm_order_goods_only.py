@@ -14,6 +14,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from automation_runtime import held_crm_order_ids
 import crm_order_goods_native as native
 
 
@@ -282,7 +283,7 @@ def run_with_mode(core, headless_mode, *, dry_run=False, batch_size=None, parall
                 else:
                     report.extend(order_window(core, driver, [normalized], dry_run=dry_run, existing_handle=driver.current_window_handle))
         else:
-            seen = set()
+            seen = held_crm_order_ids()
             while not core._batch_limit_reached(len(order_ids), limit):
                 driver.switch_to.window(source)
                 remaining = min(TAB_LIMIT, max(0, limit - len(order_ids))) if limit else TAB_LIMIT

@@ -36,6 +36,7 @@ RESULT_FILE = os.environ.get("AUTOMATION_RESULT_FILE") or result_file("last_resu
 STATUS_FILE = state_file("automation_status.json")
 PLATFORM_PROFILE_ROOT = os.path.join(SCRIPT_DIR, "runtime", "browser_profiles")
 LEGACY_PROFILE_FALLBACK_ENV = "AUTOMATION_USE_LEGACY_PROFILES"
+HELD_CRM_ORDER_IDS_ENV = "AUTOMATION_HELD_CRM_ORDER_IDS"
 MACOS_PAYCOM_KEYCHAIN_PROFILE = "chrome_profile_keychain_v2"
 MAILTO_CLICK_GUARD_SCRIPT = r"""
 (function () {
@@ -109,6 +110,11 @@ SUCCESS_SCREENSHOT_MARKERS = (
     "dry_run_detected",
     "loaded",
 )
+
+
+def held_crm_order_ids():
+    return {value for value in os.getenv(HELD_CRM_ORDER_IDS_ENV, "").split(",")
+            if re.fullmatch(r"[0-9]{7}", value)}
 
 
 def configure_console_utf8():

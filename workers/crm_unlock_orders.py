@@ -31,6 +31,7 @@ from automation_runtime import (
     SCRIPT_DIR,
     build_chrome_driver,
     configure_console_utf8,
+    held_crm_order_ids,
     kill_stale_chrome,
     safe_driver_quit,
     safe_get_with_partial_load,
@@ -760,6 +761,7 @@ def unlock_single_order_with_driver(driver, order_id, list_url=None, dry_run=Fal
         driver,
         rows=rows,
         list_url=report_url,
+        expected_order_id=normalized_order_id,
     )
     if selected_count != 1:
         return {
@@ -797,7 +799,7 @@ def wait_for_order_preview_panel(driver, timeout=None):
     return _find_best_preview_panel(driver, timeout=timeout)
 
 
-def select_all_orders_with_preview(driver, rows=None, list_url=None):
+def select_all_orders_with_preview(driver, rows=None, list_url=None, expected_order_id=None):
     """Select the report range and recover when CRM misses the preview update.
 
     CRM sometimes acknowledges the range selection without rendering its Angular
@@ -824,6 +826,8 @@ def select_all_orders_with_preview(driver, rows=None, list_url=None):
             "The CRM did not render Order Preview after selection or a safe report refresh, "
             "and the refreshed report contained no order rows."
         )
+    if expected_order_id and (len(refreshed_rows) != 1 or _collect_order_ids(refreshed_rows) != [expected_order_id]):
+        raise RuntimeError("The refreshed locked-orders report did not identify exactly the requested order.")
 
     selected_count = select_all_orders(driver, rows=refreshed_rows)
     return selected_count, wait_for_order_preview_panel(driver)
@@ -956,6 +960,39 @@ def verify_update_complete(driver, previous_order_count=None):
     raise TimeoutException("The CRM did not show the unlock success message before the timeout expired.")
 
 
+def _unlock_batch_with_holds(driver, list_url, dry_run, held_order_ids):
+    # Shift+Click in the original report selects every visible row. Use the
+    # verified single-order report for each eligible order when any are held.
+    excluded = set(held_order_ids)
+    results = []
+    refresh_passes = 0
+    while True:
+        refresh_passes += 1
+        rows = _open_locked_report_rows(driver, list_url=list_url)
+        order_ids = [order_id for order_id in _collect_order_ids(rows) if order_id not in excluded]
+        if not order_ids:
+            break
+        for order_id in order_ids:
+            excluded.add(order_id)
+            try:
+                result = unlock_single_order_with_driver(driver, order_id, list_url=list_url, dry_run=dry_run)
+            except Exception as exc:
+                result = {"order_id": order_id, "success": False, "manual_review_required": True, "message": str(exc)}
+            results.append(result)
+
+    succeeded = sum(bool(row["success"]) for row in results)
+    action_text = "Prepared" if dry_run else "Unlocked"
+    return {
+        "success": succeeded == len(results),
+        "message": f"{action_text} {succeeded}/{len(results)} eligible locked orders."
+                   if results else "No eligible locked orders found in the CRM report.",
+        "order_count": len(results),
+        "order_ids": [row["order_id"] for row in results],
+        "order_results": results,
+        "refresh_passes": refresh_passes,
+    }
+
+
 def _run_once(action, dry_run=False, headless_mode=True, list_url=None, order_id=None):
     driver = None
     mode_name = "headless" if headless_mode else "visible"
@@ -975,6 +1012,13 @@ def _run_once(action, dry_run=False, headless_mode=True, list_url=None, order_id
             return {
                 **result, "action": action, "order_count": 1, "order_ids": [order_id],
                 "dry_run": dry_run, "headless": headless_mode, "order_results": [dict(result)],
+            }
+
+        held_order_ids = held_crm_order_ids()
+        if held_order_ids:
+            return {
+                **_unlock_batch_with_holds(driver, list_url, dry_run, held_order_ids),
+                "action": action, "dry_run": dry_run, "headless": headless_mode,
             }
 
         all_order_ids = []
@@ -1098,7 +1142,7 @@ def run(action, dry_run=False, visible=False, list_url=None, order_id=None):
                 if order_id is not None:
                     run_options["order_id"] = order_id
                 result = _run_once(action, **run_options)
-                if order_id is not None:
+                if result.get("message"):
                     message = result["message"]
                 elif dry_run:
                     message = (

@@ -39,6 +39,7 @@ from PIL import Image, ImageDraw
 
 from automation_audit import AUDIT_LOG_FILE, log_automation_event, log_automation_result
 from automation_runtime import (
+    HELD_CRM_ORDER_IDS_ENV,
     build_chrome_driver,
     is_chrome_profile_in_use,
     resolve_automation_profile_path,
@@ -6254,6 +6255,9 @@ CRM_PROCESSING_MODE_PREF_KEYS = (
     "push_back_enabled",
 )
 CRM_PROCESSING_PREF_KEYS = CRM_PROCESSING_GLOBAL_PREF_KEYS + CRM_PROCESSING_MODE_PREF_KEYS
+CRM_PROCESSING_STEPS_AFTER_SEPARATOR = frozenset({
+    "auto_splitter", "stock_unlocker", "order_goods", "shipping_bypasser", "push_back",
+})
 
 
 def _normalize_crm_shipping_filter(value):
@@ -6709,7 +6713,7 @@ def _crm_processing_step_metrics(step_key, payload, success, message=""):
         result_rows = payload.get("order_results") if isinstance(payload.get("order_results"), list) else []
     elif step_key == "stock_unlocker":
         result_rows = _normalize_crm_stock_order_results(
-            [],
+            payload.get("order_results"),
             order_ids,
             bool(success),
             str(message or payload.get("message") or ""),
@@ -7612,7 +7616,11 @@ def _is_crm_transient_failure(message, payload):
     return any(signal in text for signal in signals)
 
 
-def _execute_crm_worker(dry_run=False, list_url=None, order_id=None):
+def _crm_processing_hold_environment(held_order_ids):
+    return {HELD_CRM_ORDER_IDS_ENV: ",".join(sorted(held_order_ids))}
+
+
+def _execute_crm_worker(dry_run=False, list_url=None, order_id=None, held_order_ids=()):
     args = ["--action", "unlock_all"]
     if order_id is not None:
         if not re.fullmatch(r"[0-9]{7}", str(order_id)):
@@ -7623,8 +7631,9 @@ def _execute_crm_worker(dry_run=False, list_url=None, order_id=None):
     if dry_run:
         args.append("--dry-run")
         args.append("--visible")
-    timeout = max(180, CRM_ACTION_TIMEOUT * 12)
-    return _run_script(CRM_SCRIPT, args, "CRMUnlock", timeout=timeout, show_terminal=bool(dry_run))
+    timeout = max(600, CRM_ACTION_TIMEOUT * 40) if held_order_ids else max(180, CRM_ACTION_TIMEOUT * 12)
+    return _run_script(CRM_SCRIPT, args, "CRMUnlock", timeout=timeout, show_terminal=bool(dry_run),
+                       env_overrides=_crm_processing_hold_environment(held_order_ids))
 
 
 def _persist_crm_run_result(ok, message, payload, dry_run=False):
@@ -7722,7 +7731,7 @@ def _persist_crm_order_goods_run_result(ok, message, payload, dry_run=False):
     return state
 
 
-def _run_crm_unlock_with_retry(dry_run=False, list_url=None, order_id=None):
+def _run_crm_unlock_with_retry(dry_run=False, list_url=None, order_id=None, held_order_ids=()):
     total_attempts = max(1, CRM_MAX_RETRIES + 1)
     delay_seconds = max(0, CRM_RETRY_DELAY_SECONDS)
     last_result = (False, "CRM unlock did not run.", {"success": False, "message": "CRM unlock did not run."})
@@ -7745,6 +7754,8 @@ def _run_crm_unlock_with_retry(dry_run=False, list_url=None, order_id=None):
         worker_options = {"dry_run": dry_run, "list_url": list_url}
         if order_id is not None:
             worker_options["order_id"] = order_id
+        if held_order_ids:
+            worker_options["held_order_ids"] = held_order_ids
         ok, message, payload = _execute_crm_worker(**worker_options)
         last_result = (ok, message, payload)
 
@@ -9216,7 +9227,7 @@ def _crm_order_goods_worker_timeout(batch_size=None, parallel_workers=1):
     return base_timeout + max(0, waves - 1) * max(45, CRM_ACTION_TIMEOUT * 3)
 
 
-def _execute_crm_order_goods_worker(dry_run=False, batch_size=None, parallel_workers=1, list_url=None, visible=None, show_terminal=None, order_id=None):
+def _execute_crm_order_goods_worker(dry_run=False, batch_size=None, parallel_workers=1, list_url=None, visible=None, show_terminal=None, order_id=None, held_order_ids=()):
     normalized_order_id = _normalize_crm_single_order_id(order_id)
     if _crm_address_value_supplied(order_id) and not normalized_order_id:
         return False, "Order ID must be a 7-digit value or CRM order URL.", {
@@ -9262,6 +9273,7 @@ def _execute_crm_order_goods_worker(dry_run=False, batch_size=None, parallel_wor
         "CRMOrderGoods",
         timeout=_crm_order_goods_worker_timeout(normalized_batch_size, normalized_parallel_workers),
         show_terminal=show_terminal,
+        env_overrides=_crm_processing_hold_environment(held_order_ids),
     )
     if not isinstance(payload, dict):
         payload = {"success": bool(ok), "message": str(message)}
@@ -9465,6 +9477,7 @@ def _execute_crm_shipping_bypasser_worker(
     order_id=None,
     allow_low_stock_buffer=False,
     allow_nj_only_pickup=False,
+    held_order_ids=(),
 ):
     normalized_order_id = _normalize_crm_single_order_id(order_id)
     if _crm_address_value_supplied(order_id) and not normalized_order_id:
@@ -9505,6 +9518,7 @@ def _execute_crm_shipping_bypasser_worker(
         "CRMShippingBypasser",
         timeout=_shipping_bypasser_worker_timeout(normalized_batch_size),
         show_terminal=show_terminal,
+        env_overrides=_crm_processing_hold_environment(held_order_ids),
     )
     if not isinstance(payload, dict):
         payload = {"success": bool(ok), "message": str(message)}
@@ -9851,7 +9865,7 @@ def _build_crm_push_back_order_results(payload):
     )
 
 
-def _execute_crm_push_back_worker(dry_run=False, batch_size=None, processing_filter="rush", list_url=None, visible=None, show_terminal=None, order_id=None, parallel_workers=1):
+def _execute_crm_push_back_worker(dry_run=False, batch_size=None, processing_filter="rush", list_url=None, visible=None, show_terminal=None, order_id=None, parallel_workers=1, held_order_ids=()):
     normalized_filter = _normalize_crm_shipping_filter(processing_filter)
     if normalized_filter not in {"rush", "high_value", "813", "free", "all"}:
         message = "Push Back is available for Rush, High Value, Free, ALL, and 813 modes."
@@ -9910,6 +9924,7 @@ def _execute_crm_push_back_worker(dry_run=False, batch_size=None, processing_fil
         "CRMPushBack",
         timeout=_push_back_worker_timeout(normalized_batch_size, normalized_parallel_workers),
         show_terminal=show_terminal,
+        env_overrides=_crm_processing_hold_environment(held_order_ids),
     )
     if not isinstance(payload, dict):
         payload = {"success": bool(ok), "message": str(message)}
@@ -10559,7 +10574,7 @@ def _crm_auto_splitter_payload_has_partial_mutation(payload):
     return bool(report.get("partial") and int(_safe_float(report.get("completed_split_count"), 0)) > 0)
 
 
-def _execute_crm_auto_splitter_batch(list_url, minimum_tabs=10, parallel_workers=1):
+def _execute_crm_auto_splitter_batch(list_url, minimum_tabs=10, parallel_workers=1, held_order_ids=()):
     started = time.monotonic()
     normalized_list_url = _normalize_crm_list_url(list_url)
     normalized_workers = _normalize_crm_positive_int(
@@ -10590,7 +10605,7 @@ def _execute_crm_auto_splitter_batch(list_url, minimum_tabs=10, parallel_workers
         }
         return False, payload["message"], payload
 
-    order_ids = _extract_crm_order_ids(scan_payload)
+    order_ids = [order_id for order_id in _extract_crm_order_ids(scan_payload) if order_id not in held_order_ids]
     with crm_auto_splitter_runtime_lock:
         crm_auto_splitter_runtime["orderCount"] = len(order_ids)
         crm_auto_splitter_runtime["totalOrderCount"] = len(order_ids)
@@ -11893,8 +11908,18 @@ def _run_crm_processing_auto_splitter_order(order_id):
     }
 
 
-def _run_crm_processing_step(step_key, processing_filter, processing_state=None, target_order_id=None):
+def _run_crm_processing_step(step_key, processing_filter, processing_state=None, target_order_id=None, held_order_ids=()):
     target_order_id = _normalize_crm_single_order_id(target_order_id)
+    if target_order_id and step_key in CRM_PROCESSING_STEPS_AFTER_SEPARATOR and (
+        Path(STATE_DIR, "product_separator", f"{target_order_id}.json").is_file()
+    ):
+        return {
+            "key": step_key,
+            "label": _crm_processing_step_label(step_key),
+            "success": False,
+            "message": f"Order {target_order_id} is on hold for Product Separator review.",
+        }
+    hold_options = {"held_order_ids": held_order_ids} if held_order_ids else {}
     contracted_list_url = None
     if (
         _normalize_crm_shipping_filter(processing_filter) == "rush"
@@ -12038,6 +12063,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                 list_url,
                 minimum_tabs=10,
                 parallel_workers=parallel_workers,
+                **hold_options,
             )
         except Exception as e:
             logger.exception("Automate Processing Auto Splitter step failed unexpectedly")
@@ -12090,6 +12116,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                 visible=False,
                 show_terminal=False,
                 **order_goods_kwargs,
+                **hold_options,
             )
         except Exception as e:
             logger.exception("Automate Processing Rush Order Goods step failed unexpectedly")
@@ -12143,6 +12170,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                     visible=False,
                     show_terminal=False,
                     order_id=target_order_id,
+                    **hold_options,
                 )
             except Exception as e:
                 logger.exception("Automate Processing Shipping Bypasser step failed unexpectedly")
@@ -12213,6 +12241,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                     show_terminal=False,
                     parallel_workers=parallel_workers,
                     order_id=target_order_id,
+                    **hold_options,
                 )
             except Exception as e:
                 logger.exception("Automate Processing Push Back step failed unexpectedly")
@@ -12262,7 +12291,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             unlock_options = {"dry_run": False, "list_url": targeted_list_url}
             if target_order_id:
                 unlock_options["order_id"] = target_order_id
-            ok, message, payload = _run_crm_unlock_with_retry(**unlock_options)
+            ok, message, payload = _run_crm_unlock_with_retry(**unlock_options, **hold_options)
         except Exception as e:
             logger.exception("Automate Processing stock unlocker step failed unexpectedly")
             ok = False
@@ -12351,11 +12380,21 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
     }
 
 
+def _pending_product_separator_checkpoint_ids():
+    try:
+        with os.scandir(Path(STATE_DIR, "product_separator")) as entries:
+            return {entry.name[:-5] for entry in entries
+                    if re.fullmatch(r"[0-9]{7}\.json", entry.name) and entry.is_file()}
+    except FileNotFoundError:
+        return set()
+
+
 def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=None, processing_state=None):
     step_results = []
     overall_success = False
     summary = "Automate Processing did not run."
-    pending_split_orders = []
+    pending_split_orders = set()
+    report_hold_ids = None
     normalized_filter = _normalize_crm_shipping_filter(processing_filter)
     normalized_retry_plan = _normalize_crm_processing_retry_plan(retry_plan)
     try:
@@ -12405,19 +12444,23 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
                     processing_state=processing_state,
                 )
             else:
-                result = _run_crm_processing_step(step_key, normalized_filter, processing_state=processing_state)
+                hold_options = {}
+                if step_key in CRM_PROCESSING_STEPS_AFTER_SEPARATOR:
+                    if report_hold_ids is None:
+                        report_hold_ids = pending_split_orders | _pending_product_separator_checkpoint_ids()
+                    if report_hold_ids:
+                        hold_options["held_order_ids"] = report_hold_ids
+                result = _run_crm_processing_step(step_key, normalized_filter, processing_state=processing_state, **hold_options)
+                pending_split_orders.update(result.get("pending_split_order_ids") or ())
             result["duration_seconds"] = _normalize_duration_seconds(time.monotonic() - step_started_at)
             step_results.append(result)
             with crm_processing_runtime_lock:
                 crm_processing_runtime["completedSteps"] = list(step_results)
                 crm_processing_runtime["currentOrderProgress"] = None
                 crm_processing_runtime["lastMessage"] = result["message"]
-            if not custom_order_ids and not normalized_retry_plan and result.get("pending_split_order_ids"):
-                pending_split_orders = result["pending_split_order_ids"]
-                break
         overall_success, summary = _build_crm_processing_summary(step_results)
-        if pending_split_orders and len(step_results) < len(selected_steps):
-            summary += f" Later steps were paused for unresolved Product Separator saves on {_format_product_separator_order_ids(pending_split_orders)}."
+        if report_hold_ids:
+            summary += f" Held orders {_format_product_separator_order_ids(sorted(report_hold_ids))} for Product Separator review during later steps."
     except Exception as e:
         logger.exception("Automate Processing run failed unexpectedly")
         overall_success = False
