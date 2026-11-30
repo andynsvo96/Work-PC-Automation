@@ -2641,13 +2641,15 @@ class CrmUnlockOrdersTests(unittest.TestCase):
             "verify_update_complete",
             return_value={"success_message_seen": True},
         ):
-            result = crm_unlock_orders.unlock_single_order_with_driver(driver, "4965222")
+            result = crm_unlock_orders.unlock_single_order_with_driver(
+                driver, "4965222", list_url="https://crm.example/report/967?stockOrderingLocked=true",
+            )
 
         self.assertTrue(result["success"])
         self.assertIn("locked-orders Order Preview", result["message"])
         targeted_url = open_report.call_args.kwargs["list_url"]
         self.assertIn("_orderIds=4965222", targeted_url)
-        select_preview.assert_called_once_with(driver, rows=[row], list_url=targeted_url)
+        select_preview.assert_called_once_with(driver, rows=[row], list_url=targeted_url, expected_order_id="4965222")
         choose_status.assert_called_once_with(driver, preview_panel)
         click_apply.assert_called_once_with(driver, preview_panel)
         click_ok.assert_called_once_with(driver)
