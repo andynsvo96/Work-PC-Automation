@@ -125,16 +125,26 @@ Push Back reads the saved order page before evaluating the deadline, including
 for the 813 report. It skips orders with a populated or unreadable **Absolute
 Latest Date** and reports the order ID and reason in **Queue > View Report**.
 
-For a production-date-only save that reports an error, Push Back refreshes CRM
-and waits for the saved Due Date, Production Date, and Absolute Latest Date to
-load. It proceeds if the proposed production date already persisted. It tries
-one more save if the original production date still matches. Both paths require
+For a production-date-only save that reports an error, Push Back reopens the
+order through the regular CRM navigation flow, including when the order is
+inside a frame. It verifies the order ID and waits for the saved Due Date,
+Production Date, and Absolute Latest Date. It proceeds if the proposed
+production date already persisted. It tries one more save if the original
+production date still matches. Both paths require
 the same saved Due Date and a confirmed blank Absolute Latest Date, along with
 the saved Latest Ship Date checks for subcontractors. If CRM still cannot
 verify a date or shows an unexpected change, the report names the field and
 includes the initial save error. An unresolved native stock request stops the
 order before Push Back edits dates. Review the saved CRM stock and the existing
 receipt before retrying.
+
+Push Back checks Sales **Automated Notes** for current inventory shortages in
+all modes, including Rush. A shortage must match the design PO and an unfilled
+style, color, and size. When a newer shortage note follows an earlier delivery
+note for that same item, **View Report** records that change. Push Back looks
+for shortages before editing dates, during production-date save recovery, and
+when handling a failed stock attempt before another date change or Bypasser
+fallback. The next worker run loads these checks.
 
 For free-shipping orders on report 813, Push Back opens the Sales **Automated
 Notes** and matches the latest applicable Auto Ordering attempt to the design
@@ -511,6 +521,14 @@ saves the destination tabs first, reloads CRM, and verifies their identities,
 products, sizes, quantities, and prices. It trims the original tabs only after
 that check, then reloads again and verifies the final layout and original piece
 count before copying stock records or ordering Local Inventory.
+
+For sized items, verification uses the quantity and unit price for each size.
+CRM can fill the item-level price when it saves a duplicate design. The worker
+can resume from an existing checkpoint when the saved tab has the expected
+PO, sizes, quantities, and size prices. It removes the moved rows from the
+original design using CRM's item removal action. If verification still fails,
+the report identifies the affected tab or the design ID check. The next worker
+run loads this change.
 
 Between the two saves, CRM shows the original products and the verified copies.
 An interrupted run keeps a local checkpoint. Retry the original task to continue

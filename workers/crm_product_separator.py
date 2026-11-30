@@ -14,7 +14,7 @@ import re
 import shutil
 import sys
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from urllib.parse import urlparse
@@ -1734,7 +1734,7 @@ def _duplicate_design_from_index(driver, source_index, new_po):
           new_index: newIndex,
           tab_number: newIndex + 1,
           tab_name: design.PO || '',
-          item_count: (design.items || []).length
+          item_count: (design.designItems || design.items || []).length
         };
         """,
         int(source_index),
@@ -2004,7 +2004,8 @@ def _keep_only_group_on_design(driver, design_index, keep_group):
           return true;
         }
 
-        const before = (design.items || []).map((item, index) => ({
+        const items = design.designItems || design.items || [];
+        const before = items.map((item, index) => ({
           index,
           id: item.id || null,
           name: itemName(item),
@@ -2015,43 +2016,16 @@ def _keep_only_group_on_design(driver, design_index, keep_group):
         const removedItems = [];
 
         runInAngular(s, () => {
-          const removeMatchesFrom = (items, removedItem) => {
-            (items || []).forEach((candidate, candidateIndex) => {
-              const sameId = removedItem.id && candidate.id && String(candidate.id) === String(removedItem.id);
-              const sameStyle = !removedItem.id && clean(candidate.style) === clean(removedItem.style) && clean(candidate.ourLabel || candidate.label) === clean(removedItem.ourLabel || removedItem.label);
-              if (candidate === removedItem || sameId || sameStyle) {
-                markRemoved(candidate, 'design.designItems', candidateIndex);
-              }
-            });
-          };
-          (design.items || []).slice().forEach((item, index) => {
-            if (classify(item) !== keepGroup) {
-              if (typeof s.removeDesignItem === 'function') {
-                s.removeDesignItem(item, designIndex, index);
-                removedItems.push({
-                  source: 'removeDesignItem',
-                  itemIndex: index,
-                  product_name: itemName(item),
-                  id: item.id || null,
-                  quantity: itemQuantity(item)
-                });
-              } else {
-                markRemoved(item, 'design.items', index);
-              }
-              removeMatchesFrom(design.designItems, item);
-            } else if (item.crudAction === 'd') {
-              item.crudAction = item.id ? 'u' : 'c';
-            }
-          });
-          (design.designItems || []).forEach((item, index) => {
-            if (classify(item) !== keepGroup) {
-              markRemoved(item, 'design.designItems', index);
-            }
-          });
+          for (let index = items.length - 1; index >= 0; index--) {
+            const item = items[index];
+            if (!effectivelyActive(item) || classify(item) === keepGroup) continue;
+            if (typeof s.removeDesignItem === 'function') s.removeDesignItem(item, designIndex, index);
+            markRemoved(item, 'designItems', index);
+          }
           if (typeof s.watchDesignChanges === 'function') s.watchDesignChanges(design, designIndex);
         });
 
-        const after = (design.items || []).map((item, index) => ({
+        const after = items.map((item, index) => ({
           index,
           id: item.id || null,
           name: itemName(item),
@@ -2118,7 +2092,7 @@ def _split_product_state(driver, order_id, saved_only=False):
         driver,
         SPLIT_ITEM_CLASSIFIER_JS + r"""
         if (String(r.id || '') !== arguments[0] || !Array.isArray(r.designs) ||
-            (arguments[1] && (s.editMode || s.saving))) return null;
+            (arguments[1] && (s.editMode || s.savingOrder))) return null;
         const active = entries => (entries || []).filter(entry => entry && entry.crudAction !== 'd');
         function quantity(value) {
           if (value === null || value === undefined || clean(value) === '') return 0;
@@ -2146,7 +2120,9 @@ def _split_product_state(driver, order_id, saved_only=False):
             ]).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
             const itemQuantity = quantity(item.quantity);
             const sizeQuantity = sizes.reduce((total, size) => total + size[1], 0);
-            const total = String(item.splitIntoSizes) === '0' ? itemQuantity : sizeQuantity || itemQuantity;
+            const splitIntoSizes = item.splitIntoSizes == null ? Boolean(sizeQuantity) : Number(item.splitIntoSizes) === 1;
+            const total = splitIntoSizes ? sizeQuantity : itemQuantity;
+            if (splitIntoSizes && !sizeQuantity && itemQuantity) return null;
             if (!total) continue;
             if (sizes.some(size => !size[0])) return null;
             products.push({
@@ -2155,6 +2131,7 @@ def _split_product_state(driver, order_id, saved_only=False):
               name: clean(item.ourLabel || item.label),
               color: clean(item.color || item.colorName),
               quantity: total,
+              split_into_sizes: splitIntoSizes,
               price: price(item.pricePerPiece),
               sizes,
             });
@@ -2198,17 +2175,37 @@ def _expected_split_states(before, plan):
     return staged, final
 
 
-def _split_state_matches(actual, expected, persisted=True):
-    if actual.keys() != expected.keys():
-        return False
+def _split_product_key(product):
+    sizes = tuple(sorted(
+        ((label.upper(), quantity, price) for label, quantity, price in product["sizes"]),
+        key=lambda size: (size[0], size[1], size[2] is None, size[2] or 0),
+    ))
+    # Older checkpoints stored the positive sizes but omitted the pricing mode.
+    sized = product.get("split_into_sizes", bool(sizes) and sum(size[1] for size in sizes) == product["quantity"])
+    return (product["group"], product["style"], product["name"], product["color"], product["quantity"],
+            sized, None if sized else product["price"], sizes)
+
+
+def _split_state_difference(actual, expected, persisted=True):
+    missing = expected.keys() - actual.keys()
+    unexpected = actual.keys() - expected.keys()
+    if missing or unexpected:
+        return f"Expected tabs {', '.join(expected)}. CRM showed tabs {', '.join(actual)}."
     if persisted:
         ids = [tab["id"] for tab in actual.values()]
         if any(not re.fullmatch(r"[1-9]\d*", value) for value in ids) or len(ids) != len(set(ids)):
-            return False
-    return all(
-        all(actual[number].get(field) == value for field, value in tab.items())
-        for number, tab in expected.items()
-    )
+            return "CRM did not show a distinct saved design ID for every tab."
+    for number, tab in expected.items():
+        saved = actual[number]
+        if saved["name"] != tab["name"] or ("id" in tab and saved["id"] != tab["id"]):
+            return f"Tab {number} has a different PO or design ID."
+        if Counter(map(_split_product_key, saved["products"])) != Counter(map(_split_product_key, tab["products"])):
+            return f"Tab {number} has different products, sizes, quantities, or prices."
+    return ""
+
+
+def _split_state_matches(actual, expected, persisted=True):
+    return not _split_state_difference(actual, expected, persisted)
 
 
 def _split_checkpoint_path(order_id):
@@ -2312,11 +2309,13 @@ def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, 
                     "Product Separator could not confirm the new tabs after save. The original products are still on the order."
                 )
             raise ManualReviewRequired(
-                "Product Separator could not confirm all new tabs after save. Review the saved tabs before continuing."
+                "Product Separator could not confirm all new tabs after save. "
+                f"{_split_state_difference(current, staged)} Review the saved tabs before continuing."
             )
     elif not checkpoint or not _split_state_matches(current, staged):
         raise ManualReviewRequired(
-            "Product Separator found an incomplete saved split. Review the original and destination tabs in CRM."
+            "Product Separator found an incomplete saved split. "
+            f"{_split_state_difference(current, staged)} Review the original and destination tabs in CRM."
         )
 
     # Pin the confirmed CRM IDs so a different tab cannot take a destination's place.
@@ -2337,7 +2336,8 @@ def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, 
         if not _split_state_matches(saved, current):
             break
     raise ManualReviewRequired(
-        "Product Separator could not confirm the final product quantities and prices. Review the saved tabs in CRM."
+        "Product Separator could not confirm the final product quantities and prices. "
+        f"{_split_state_difference(saved, final)} Review the saved tabs in CRM."
     )
 
 
@@ -2672,7 +2672,8 @@ def run_product_separator_order(
             current = _split_product_state(driver, resolved_order_id, saved_only=True)
             if not any(_split_state_matches(current, state) for state in (before, staged, final)):
                 raise ManualReviewRequired(
-                    "Product Separator found an incomplete saved split. Review the original and destination tabs in CRM."
+                    "Product Separator found an incomplete saved split. "
+                    f"{_split_state_difference(current, staged)} Review the original and destination tabs in CRM."
                 )
             expected_quantity_total = _split_state_quantity(before)
             report["resuming_split"] = True

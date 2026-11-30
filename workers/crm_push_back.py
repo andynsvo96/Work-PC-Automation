@@ -52,6 +52,7 @@ from crm_order_goods import (
     _run_order_with_feedback as _order_goods_for_order_with_driver,
     _wait_for_order_goods_page_ready,
 )
+from crm_product_separator import _order_scope
 from crm_shipping_bypasser import (
     _change_crm_production_date,
     _crm_order_has_free_shipping,
@@ -105,6 +106,13 @@ FULFILLMENT_DATE_PATTERN = re.compile(
 
 class PushBackSaveRetryStopped(RuntimeError):
     """The saved order could not be verified for a second edit."""
+
+
+class PushBackStockIssue(RuntimeError):
+    def __init__(self, issues, production_date):
+        super().__init__("CRM reported an inventory shortage after refreshing the order.")
+        self.issues = issues
+        self.production_date = production_date
 
 
 def _publish_status(message, *, stage=None, current=None, total=None, order_id=None):
@@ -680,31 +688,32 @@ def _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, 
     )
     try:
         driver.switch_to.default_content()
-    except Exception:
-        pass
-    safe_get_with_partial_load(
-        driver,
-        f"https://crm2.legacy.printfly.com/order/{order_id}",
-        f"CRM order {order_id} refresh before Push Back retry",
-    )
-    if login_if_needed(driver):
-        safe_get_with_partial_load(
-            driver,
-            f"https://crm2.legacy.printfly.com/order/{order_id}",
-            f"CRM order {order_id} refresh after login before Push Back retry",
+        _open_target_order(
+            driver, order_id, shipping_filter=_normalize_processing_filter(processing_filter),
+            list_url_override=list_url,
         )
-    if not _wait_for_order_goods_page_ready(driver, order_id):
-        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.")
+    except WebDriverException as error:
+        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.") from error
 
-    # Stock controls can render before the dates and Sales Notes are ready.
+    # The order can be open before its saved dates and Sales Notes render.
     deadline = time.monotonic() + max(8, min(CRM_ACTION_TIMEOUT, 12))
     while True:
-        refreshed = _extract_order_data(driver, order_id)
-        if all(refreshed.get(field) is not None for field in ("due_date", "production_date", "absolute_latest_date")):
-            break
+        refreshed = None
+        try:
+            saved_order = _order_scope(driver, """
+                return String(r.id) === arguments[0] && !s.editMode && !s.savingOrder;
+            """, order_id)
+            if saved_order is True:
+                refreshed = _extract_order_data(driver, order_id)
+                if all(refreshed.get(field) is not None for field in ("due_date", "production_date", "absolute_latest_date")):
+                    return refreshed
+        except WebDriverException:
+            pass
         if time.monotonic() >= deadline:
             break
         time.sleep(0.3)
+    if refreshed is None:
+        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.")
     return refreshed
 
 
@@ -746,7 +755,7 @@ def _verify_subcontractor_push_back_state(current, expected, target_date):
 
 def _change_crm_production_date_with_retry(
     driver, order_id, target_date, processing_filter, list_url, *,
-    expected_due_date, expected_production_date, expected_order=None,
+    expected_due_date, expected_production_date, expected_order=None, delivery_targets=None,
 ):
     if expected_order is not None:
         _verify_subcontractor_push_back_state(_extract_order_data(driver, order_id), expected_order, target_date)
@@ -766,6 +775,9 @@ def _change_crm_production_date_with_retry(
         if expected_order is not None:
             _verify_subcontractor_push_back_state(refreshed, expected_order, target_date)
         refreshed_date = refreshed.get("production_date")
+        issues = _verified_stock_issues(driver, order_id, delivery_targets)
+        if issues:
+            raise PushBackStockIssue(issues, refreshed_date) from first_error
         if refreshed_date == target_date:
             print(f"CRM order {order_id} already shows the target production date after refresh.")
             return target_date, 1, str(first_error)
@@ -786,7 +798,7 @@ def _use_813_notes(driver, processing_filter, list_url):
     )
 
 
-def _813_plan(driver, order_id):
+def _read_stock_plan(driver, order_id):
     try:
         return report_813.read_plan(driver, order_id)
     except (ValueError, WebDriverException) as error:
@@ -795,7 +807,7 @@ def _813_plan(driver, order_id):
                 "review": ["CRM stock and Sales Automated Notes could not be verified."]}
 
 
-def _813_result(order_id, issues, review, *, ordered_count=0, **details):
+def _stock_notes_result(order_id, issues, review, *, ordered_count=0, **details):
     messages = []
     if ordered_count:
         messages.append(f"CRM confirmed stock ordered on {ordered_count} delivery-delay tab(s).")
@@ -817,6 +829,13 @@ def _813_result(order_id, issues, review, *, ordered_count=0, **details):
 
 def _same_813_stock(target, current):
     return target and current and (current["po"], current["fingerprint"]) == (target["po"], target["fingerprint"])
+
+
+def _verified_stock_issues(driver, order_id, delivery_targets=None):
+    plan = _read_stock_plan(driver, order_id)
+    if delivery_targets is not None:
+        plan["issues"] = [tab for tab in plan["issues"] if _same_813_stock(delivery_targets.get(tab["id"]), tab)]
+    return report_813.issue_messages(plan)
 
 
 def _verify_813_attempt(targets, results, refreshed):
@@ -918,16 +937,23 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
         extended_due_date = _next_business_day_after(target_date)
         deadline = extended_due_date
     plan = None
+    issues = []
     if _use_813_notes(driver, processing_filter, list_url):
         _publish_status(f"Checking CRM Sales Automated Notes for order {order_id}.", stage="checking_stock_notes", order_id=order_id)
-        plan = _813_plan(driver, order_id)
+        plan = _read_stock_plan(driver, order_id)
         issues = report_813.issue_messages(plan)
         review = plan["review"]
         if not plan["delivery"]:
-            return _813_result(order_id, issues, review, production_date=production_date, due_date=due_date)
+            return _stock_notes_result(order_id, issues, review, production_date=production_date, due_date=due_date)
         blocked = report_813.recovery_block(driver, order_id)
         if blocked:
-            return _813_result(order_id, issues, [*review, blocked], production_date=production_date, due_date=due_date)
+            return _stock_notes_result(order_id, issues, [*review, blocked], production_date=production_date, due_date=due_date)
+    else:
+        issues = _verified_stock_issues(driver, order_id)
+        if issues:
+            blocked = crm_order_goods_worker.native_stock.recovery_block(order_id)
+            return _stock_notes_result(order_id, issues, [blocked] if blocked else [],
+                                       production_date=production_date, due_date=due_date)
     if target_date >= deadline:
         return _result(
             order_id,
@@ -1066,6 +1092,19 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                     driver, order_id, target_date, processing_filter, list_url,
                     expected_order=data if subcontractor_deadline else None,
                     expected_due_date=due_date, expected_production_date=current_production_date,
+                    delivery_targets=plan["delivery"] if plan else None,
+                )
+            except PushBackStockIssue as error:
+                if error.production_date == target_date:
+                    saved_production_dates.append(target_date)
+                return _stock_notes_result(
+                    order_id, list(dict.fromkeys([*issues, *error.issues])), review if plan else [],
+                    ordered_count=len(ordered_tabs), production_date=original_production_date,
+                    saved_production_date=saved_production_dates[-1] if saved_production_dates else None,
+                    saved_production_dates=saved_production_dates,
+                    due_date=due_date, stock_order_attempted=bool(stock_order_attempts),
+                    stock_order_attempts=stock_order_attempts, save_retry_errors=[*save_retry_errors, str(error.__cause__)],
+                    **due_date_details,
                 )
             except PushBackSaveRetryStopped as error:
                 safe_take_screenshot(driver, "crm_push_back_error")
@@ -1079,7 +1118,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                     saved_production_dates=saved_production_dates, due_date=due_date,
                     stock_order_attempted=bool(stock_order_attempts), stock_order_attempts=stock_order_attempts,
                     save_retry_errors=[*save_retry_errors, first_error],
-                    **({"stock_issues": issues} if plan else {}), **due_date_details,
+                    **({"stock_issues": issues} if issues else {}), **due_date_details,
                 )
         saved_production_dates.append(saved_date)
         total_save_retry_count += int(save_retry_count or 0)
@@ -1114,7 +1153,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             try:
                 current = _open_and_read_order(driver, order_id, processing_filter, list_url)
             except (WebDriverException, RuntimeError):
-                return _813_result(
+                return _stock_notes_result(
                     order_id, issues, [*review, "CRM could not verify saved stock after submission. Review before retrying."],
                     saved_production_dates=saved_production_dates, stock_order_attempts=stock_order_attempts,
                     stock_order_attempted=True,
@@ -1122,12 +1161,12 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             if (current.get("due_date") != due_date or current.get("absolute_latest_date") != ""
                     or current.get("production_date") != saved_date or not _crm_order_has_free_shipping(driver)
                     or (subcontractor_deadline and current.get("latest_ship_date") != deadline)):
-                return _813_result(
+                return _stock_notes_result(
                     order_id, issues, [*review, "CRM dates, deadline, or shipping changed after ordering stock. Review before retrying."],
                     saved_production_dates=saved_production_dates, stock_order_attempts=stock_order_attempts,
                     stock_order_attempted=True,
                 )
-            refreshed = _813_plan(driver, order_id)
+            refreshed = _read_stock_plan(driver, order_id)
             issues = list(dict.fromkeys([*issues, *report_813.issue_messages(refreshed)]))
             # The existing Bypasser scans the whole order. Its scope must fit
             # entirely inside the verified delivery-delay tabs.
@@ -1148,7 +1187,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                     current_production_date = saved_date
                     plan["delivery"] = next_targets
                     continue
-                return _813_result(
+                return _stock_notes_result(
                     order_id, issues, review, ordered_count=len(ordered_tabs),
                     production_date=original_production_date, saved_production_date=saved_date,
                     saved_production_dates=saved_production_dates, due_date=due_date,
@@ -1156,7 +1195,22 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                     stock_order_attempts=stock_order_attempts, **due_date_details,
                 )
 
-        if _stock_order_has_outcome(stock_results, "auto_order_shipment_cost_exceeded"):
+        no_plan = _stock_order_has_outcome(stock_results, "auto_order_no_purchase_plan")
+        shipment_cost_failure = _stock_order_has_outcome(stock_results, "auto_order_shipment_cost_exceeded")
+        if not plan and (no_plan or shipment_cost_failure):
+            issues = _verified_stock_issues(driver, order_id)
+            if issues:
+                review = [result["message"] for result in normalized_stock_results if not result.get("success")
+                          and result.get("outcome") not in {"auto_order_no_purchase_plan", "auto_order_shipment_cost_exceeded"}
+                          and result.get("message")]
+                return _stock_notes_result(
+                    order_id, issues, review, production_date=original_production_date,
+                    saved_production_date=saved_date, saved_production_dates=saved_production_dates,
+                    due_date=due_date, stock_order_attempted=True, stock_order_results=normalized_stock_results,
+                    stock_order_attempts=stock_order_attempts, **due_date_details,
+                )
+
+        if shipment_cost_failure:
             shipping_bypass = _run_shipping_bypasser_with_current_crm_driver(driver, order_id, dry_run=False)
             bypass_success = bool(shipping_bypass.get("success"))
             bypass_failure_detail = "" if bypass_success else _shipping_bypass_failure_detail(shipping_bypass)
@@ -1186,7 +1240,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
                 **due_date_details,
             )
 
-        if _stock_order_has_outcome(stock_results, "auto_order_no_purchase_plan"):
+        if no_plan:
             current_production_date = saved_date
             next_target = _next_business_day_after(current_production_date)
             if next_target < deadline:

@@ -51,6 +51,7 @@ from crm_validate_address import (
     _normalize_target_order_id,
     _open_target_order,
     _record_stage_timing,
+    _switch_to_order_app_frame,
 )
 from crm_unlock_orders import (
     unlock_single_order_with_driver as _unlock_single_order_through_locked_report,
@@ -1735,6 +1736,7 @@ def _read_automated_notes_after_no_purchase_plan(driver, order_id):
     try:
         driver.refresh()
         time.sleep(1.0)
+        _switch_to_order_app_frame(driver)
         _require_order_goods_page_ready(driver, order_id)
         notes_tab = None
         deadline = time.time() + 8

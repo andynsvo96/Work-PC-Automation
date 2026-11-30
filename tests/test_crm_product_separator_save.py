@@ -48,6 +48,7 @@ class ProductSeparatorSaveTests(unittest.TestCase):
         self.draft = None
         self.submissions = []
         self.save_outcomes = []
+        self.expose_items_alias = True
         self.driver = mock.Mock()
         self.driver.execute_script.side_effect = self.execute_script
         scan = {"tabs": [
@@ -81,7 +82,7 @@ class ProductSeparatorSaveTests(unittest.TestCase):
             "const resource = " + json.dumps(resource) + ";\n"
             "const editing = " + json.dumps(self.draft is not None) + ";\n"
         ) + r"""
-        for (const tab of resource.designs) tab.items = tab.designItems;
+        if (EXPOSE_ALIAS) for (const tab of resource.designs) tab.items = tab.designItems;
         const scope = {
           order: {getResource: () => resource},
           editMode: editing,
@@ -90,14 +91,14 @@ class ProductSeparatorSaveTests(unittest.TestCase):
             const clone = structuredClone(resource.designs[index]);
             clone.id = null;
             clone.crudAction = 'c';
-            for (const item of clone.items) item.id = null;
+            for (const item of clone.designItems) item.id = null;
             resource.designs.push(clone);
           },
           removeDesignItem(item) { item.crudAction = 'd'; }
         };
         const document = {querySelectorAll: () => [{}]};
         const angular = {element: () => ({scope: () => scope})};
-        """ + (
+        """.replace("EXPOSE_ALIAS", json.dumps(self.expose_items_alias)) + (
             "const script = new Function('document', 'angular', 'args', "
             + json.dumps("return (function () {\n" + script + "\n}).apply(null, args);") + ");\n"
             "const result = script(document, angular, " + json.dumps(args) + ");\n"
@@ -207,6 +208,27 @@ class ProductSeparatorSaveTests(unittest.TestCase):
         self.assertEqual(separator._split_state_quantity(
             separator._split_product_state(self.driver, ORDER_ID, saved_only=True)
         ), 6)
+
+    def test_resume_trims_original_after_crm_backfills_sized_item_price(self):
+        self.expose_items_alias = False
+        self.saved["designs"][3]["designItems"][1]["pricePerPiece"] = None
+        before = separator._split_product_state(self.driver, ORDER_ID, saved_only=True)
+        for tab in before.values():
+            for item in tab["products"]:
+                del item["split_into_sizes"]
+        separator._create_split_checkpoint(ORDER_ID, self.plan, before)
+        saved_youth = deepcopy(self.saved["designs"][3]["designItems"][1])
+        saved_youth.update(id=51, pricePerPiece=40.45)
+        self.saved["designs"].append(design(5, [saved_youth]))
+
+        self.apply(checkpoint=separator._load_split_checkpoint(ORDER_ID))
+
+        self.assertEqual(len(self.submissions), 1)
+        self.assertEqual(len(self.saved["designs"]), 5)
+        self.assertEqual([item["style"] for item in self.saved["designs"][3]["designItems"]], ["N3142", "NW3201"])
+        youth, = self.saved["designs"][4]["designItems"]
+        self.assertEqual(youth["sizes"], [{"sizeCode": "YS", "quantity": 1, "pricePerPiece": 40.45}])
+        self.zero_cleanup.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -184,10 +184,51 @@ class Report813Tests(unittest.TestCase):
         self.assertEqual(list(self.scoped.call_args.args[2]), [OTHER["id"]])
 
     def test_other_reports_use_the_existing_stock_workflow(self):
+        self.inventory.return_value = self.states()
+        self.read.return_value = [card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS")]
         result = self.run_order("rush")
         self.assertTrue(result["success"], result)
         self.legacy.assert_called_once()
-        self.read.assert_not_called()
+        self.scoped.assert_not_called()
+
+    def test_rush_reports_new_stock_issue_for_same_po_and_size(self):
+        polo = stock("719", 1, "H-Fixture747", ("ST640LS", "Silver", "L"))
+        with mock.patch.object(notes, "read_designs", return_value=[polo]):
+            self.inventory.return_value = {polo["id"]: inventory(polo, "eligible")}
+            self.read.return_value = [
+                {**card(polo, DELAY, "ST640LS - Silver - L"), "date": "Nov 30, 2026 @ 02:07 PM"},
+                {**card(polo, SHORTAGE, "ST640LS - Silver - L"), "date": "Nov 30, 2026 @ 03:42 PM"},
+            ]
+            result = self.run_order("rush")
+
+        self.assertEqual(result["outcome"], "push_back_stock_issue_skipped")
+        self.assertIn("ST640LS - Silver - L · CRM reports no available inventory after an earlier delivery delay", result["stock_issues"][0])
+        self.save.assert_not_called()
+        self.legacy.assert_not_called()
+
+    def test_rush_does_not_classify_a_shortage_for_another_size_or_po(self):
+        self.inventory.return_value = self.states()
+        self.read.return_value = [
+            card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS", minute="46"),
+            card(HOLLIE, SHORTAGE, "PC90YH - Olive Drab Green - YL"),
+            card(OTHER, SHORTAGE, "PC90YH - Olive Drab Green - YS"),
+        ]
+        result = self.run_order("rush")
+        self.assertTrue(result["success"], result)
+        self.save.assert_called_once()
+        self.legacy.assert_called_once()
+
+    def test_rush_stops_date_changes_after_no_plan_and_new_shortage(self):
+        self.inventory.return_value = self.states()
+        delay = card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS", minute="46")
+        self.read.side_effect = [[delay], [delay, card(HOLLIE, SHORTAGE, "PC90YH - Olive Drab Grn - YS")]]
+        self.legacy.return_value = [{"success": False, "outcome": "auto_order_no_purchase_plan"}]
+        result = self.run_order("rush")
+        self.assertEqual(result["outcome"], "push_back_stock_issue_skipped")
+        self.assertEqual(result["saved_production_dates"], ["2026-12-03"])
+        self.assertIn("after an earlier delivery delay", result["message"])
+        self.save.assert_called_once()
+        self.legacy.assert_called_once()
 
     def test_stale_item_or_missing_notes_stop_before_a_save(self):
         self.inventory.return_value = self.states()

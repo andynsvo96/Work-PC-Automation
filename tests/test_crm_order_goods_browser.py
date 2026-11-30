@@ -20,6 +20,7 @@ for path in (ROOT, ROOT / "workers"):
 import crm_order_goods as worker  # noqa: E402
 import crm_order_goods_native as native  # noqa: E402
 import crm_order_goods_only as only  # noqa: E402
+import crm_push_back as push_back  # noqa: E402
 import crm_push_back_813 as report_813  # noqa: E402
 
 
@@ -135,6 +136,9 @@ class StockOrderingBrowserTests(unittest.TestCase):
         plan = report_813.read_plan(self.driver, "5000001")
         self.assertEqual(list(plan["delivery"]), ["103"])
         self.assertEqual([row["id"] for row in plan["issues"]], ["102"])
+        self.assertEqual(push_back._verified_stock_issues(self.driver, "5000001"), [
+            "Tab 2 · PC54 - Olive Drab Grn - YS · CRM reports no available inventory after an earlier delivery delay",
+        ])
         self.assertEqual(self.driver.execute_script("return document.querySelector('#order-notes-sales-notes a').textContent"),
                          "Automated Notes (3)")
         with mock.patch.object(worker, "_dismiss_visible_auto_order_feedback"), \

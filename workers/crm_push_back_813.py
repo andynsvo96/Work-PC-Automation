@@ -1,4 +1,4 @@
-"""Read CRM's Sales Automated Notes for currently unfilled report 813 designs."""
+"""Read CRM's Sales Automated Notes for stock checks and report 813 ordering."""
 
 import re
 from collections import defaultdict
@@ -31,11 +31,14 @@ const active = entry => entry && clean(entry.crudAction).toLowerCase() !== 'd';
 return r.designs.flatMap((design, index) => active(design) ? [{
   id: clean(design.id), po: clean(design.PO), number: index + 1,
   selected: Number(s.activeDesignIndex) === index,
-  variants: (design.designItems || []).filter(active).flatMap(item =>
-    (item.sizes || []).filter(size => active(size) && Number(size.quantity) > 0).map(size => [
-      clean(item.style), clean(item.colorName || item.color),
+  variants: (design.designItems || []).filter(active).flatMap(item => {
+    const substitutions = (item.styleSubs || []).filter(active);
+    const product = Number(item.isStyleSub) === 1 ? (substitutions.length === 1 ? substitutions[0] : {}) : item;
+    return (item.sizes || []).filter(size => active(size) && Number(size.quantity) > 0).map(size => [
+      clean(product.style), clean(product.colorName || product.color),
       clean(size.sizeCode || size.size?.name || size.size || size.label || size.sizeType)
-    ]))
+    ]);
+  })
 }] : []);
 """
 NOTE_HEADER = re.compile(r"^unable to order stock for (.+?)\s+-\s+", re.I)
@@ -80,6 +83,7 @@ def classify_notes(cards, designs):
     by_po = {design["po"].casefold(): design for design in designs}
     newest = {}
     details = defaultdict(dict)
+    first_delays = {}
     for card in cards:
         if card["author"].casefold() != "auto ordering":
             continue
@@ -106,6 +110,9 @@ def classify_notes(cards, designs):
             stamp = datetime.strptime(NOTE_DATE.sub("", card["date"]), "%b %d, %Y @ %I:%M %p")
         except ValueError:
             continue
+        for label in matches.get("delay", ()):
+            variant = (key, _item_key(*re.split(r"\s+-\s+", label)))
+            first_delays[variant] = min(stamp, first_delays.get(variant, stamp))
         if key not in newest or stamp > newest[key]:
             newest[key] = stamp
             details[key] = {"shortage": set(), "delay": set(), "unmatched": False, "card_count": 0}
@@ -116,6 +123,8 @@ def classify_notes(cards, designs):
             details[key]["card_count"] += 1
     return {
         key: {"shortage": sorted(match["shortage"]), "delay": sorted(match["delay"]),
+              "became_shortage": sorted(label for label in match["shortage"] if first_delays.get(
+                  (key, _item_key(*re.split(r"\s+-\s+", label))), newest[key]) < newest[key]),
               "unmatched": match["unmatched"], "timestamp": newest[key].isoformat(timespec="minutes"),
               "card_count": match["card_count"]}
         for key, match in details.items()
@@ -133,10 +142,10 @@ def _inventory_states(driver, order_id):
 def read_plan(driver, order_id):
     """Read the same native design controls that Order All uses, without submitting."""
     designs = read_designs(driver, order_id)
-    if not designs or any(not row["po"] for row in designs) or len({row["po"].casefold() for row in designs}) != len(designs):
+    if not isinstance(designs, list) or not designs or any(not row["po"] for row in designs) or len({row["po"].casefold() for row in designs}) != len(designs):
         raise ValueError("CRM stock design identities could not be verified.")
     states = _inventory_states(driver, order_id)
-    if states.keys() != {row["id"] for row in designs}:
+    if not isinstance(states, dict) or states.keys() != {row["id"] for row in designs}:
         raise ValueError("CRM stock tabs could not be verified.")
     candidates = [row for row in designs if states[row["id"]]["kind"] in {"eligible", "locked"}]
     notes = classify_notes(read_notes(driver), candidates) if candidates else {}
@@ -162,8 +171,15 @@ def read_plan(driver, order_id):
 
 
 def issue_messages(plan):
-    return [f"Tab {tab['number']} · {', '.join(tab['shortage'])} · CRM reports no available inventory"
-            for tab in plan["issues"]]
+    messages = []
+    for tab in plan["issues"]:
+        changed = tab["became_shortage"]
+        other = [label for label in tab["shortage"] if label not in changed]
+        if changed:
+            messages.append(f"Tab {tab['number']} · {', '.join(changed)} · CRM reports no available inventory after an earlier delivery delay")
+        if other:
+            messages.append(f"Tab {tab['number']} · {', '.join(other)} · CRM reports no available inventory")
+    return messages
 
 
 def recovery_block(driver, order_id):

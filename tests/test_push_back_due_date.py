@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+from selenium.common.exceptions import TimeoutException
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workers"))
 import crm_push_back as worker
 import crm_shipping_bypasser as bypass
@@ -131,15 +133,17 @@ class PushBackDueDateTests(unittest.TestCase):
                 self.save.reset_mock()
                 self.stock.reset_mock()
                 self.save.side_effect = [RuntimeError("CRM timed out during Save Order"), PROPOSED_PRODUCTION]
-                stack.enter_context(mock.patch.object(worker, "safe_get_with_partial_load"))
-                stack.enter_context(mock.patch.object(worker, "login_if_needed", return_value=False))
-                stack.enter_context(mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=True))
+                reopen = stack.enter_context(mock.patch.object(worker, "_open_target_order"))
+                stack.enter_context(mock.patch.object(worker, "_order_scope", return_value=True))
+                stock_ready = stack.enter_context(mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=False))
                 stack.enter_context(mock.patch.object(worker.time, "sleep"))
                 partial = order(due_date=None, absolute_latest_date=None)
                 loaded = {**self.read.return_value, "production_date": PROPOSED_PRODUCTION if already_saved else ORIGINAL_PRODUCTION}
                 extract = stack.enter_context(mock.patch.object(worker, "_extract_order_data", side_effect=[partial, loaded]))
                 result = self.process()
                 self.assertTrue(result["success"], result)
+                reopen.assert_called_once_with(self.driver, ORDER_ID, shipping_filter="813", list_url_override="offline-report")
+                stock_ready.assert_not_called()
                 self.assertEqual(extract.call_count, 2)
                 self.assertEqual(self.save.call_count, 1 if already_saved else 2)
                 self.stock.assert_called_once()
@@ -160,9 +164,8 @@ class PushBackDueDateTests(unittest.TestCase):
             with self.subTest(fields=fields), ExitStack() as stack:
                 self.save.reset_mock()
                 stack.enter_context(mock.patch.object(worker, "safe_take_screenshot"))
-                stack.enter_context(mock.patch.object(worker, "safe_get_with_partial_load"))
-                stack.enter_context(mock.patch.object(worker, "login_if_needed", return_value=False))
-                stack.enter_context(mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=True))
+                stack.enter_context(mock.patch.object(worker, "_open_target_order"))
+                stack.enter_context(mock.patch.object(worker, "_order_scope", return_value=True))
                 stack.enter_context(mock.patch.object(worker.time, "monotonic", side_effect=[0, 13]))
                 stack.enter_context(mock.patch.object(worker, "_extract_order_data", return_value={**self.read.return_value, **fields}))
                 result = self.process()
@@ -172,20 +175,37 @@ class PushBackDueDateTests(unittest.TestCase):
                 self.save.assert_called_once()
                 self.stock.assert_not_called()
 
+    def test_save_retry_stops_when_refreshed_notes_show_a_shortage(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        self.save.side_effect = RuntimeError("CRM production date did not persist")
+        issue = "Tab 1 · ST640LS - Silver - L · CRM reports no available inventory after an earlier delivery delay"
+        with mock.patch.object(worker, "_refresh_and_read_order_for_save_retry", return_value=self.read.return_value), \
+             mock.patch.object(worker, "_verified_stock_issues", side_effect=[[], [issue]]):
+            result = self.process()
+        self.assertEqual(result["outcome"], "push_back_stock_issue_skipped")
+        self.assertEqual(result["stock_issues"], [issue])
+        self.assertEqual(result["saved_production_dates"], [])
+        self.assertFalse(result["stock_order_attempted"])
+        self.save.assert_called_once()
+        self.stock.assert_not_called()
+
     def test_save_retry_stops_when_the_refreshed_order_never_loads(self):
         self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
         self.save.side_effect = RuntimeError("Save interrupted")
-        with mock.patch.object(worker, "safe_take_screenshot"), \
-             mock.patch.object(worker, "safe_get_with_partial_load"), \
-             mock.patch.object(worker, "login_if_needed", return_value=False), \
-             mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=False), \
-             mock.patch.object(worker, "_extract_order_data") as extract:
-            result = self.process()
-        self.assertEqual(result["outcome"], "push_back_save_review_required")
-        self.assertIn("could not confirm that the refreshed CRM order was ready", result["message"])
-        extract.assert_not_called()
-        self.save.assert_called_once()
-        self.stock.assert_not_called()
+        for error in (TimeoutException("CRM order missing"), None):
+            with self.subTest(error=error), ExitStack() as stack:
+                self.save.reset_mock()
+                stack.enter_context(mock.patch.object(worker, "safe_take_screenshot"))
+                stack.enter_context(mock.patch.object(worker, "_open_target_order", side_effect=error))
+                stack.enter_context(mock.patch.object(worker, "_order_scope", return_value=False))
+                stack.enter_context(mock.patch.object(worker.time, "monotonic", side_effect=[0, 13]))
+                extract = stack.enter_context(mock.patch.object(worker, "_extract_order_data"))
+                result = self.process()
+                self.assertEqual(result["outcome"], "push_back_save_review_required")
+                self.assertIn("could not confirm that the refreshed CRM order was ready", result["message"])
+                extract.assert_not_called()
+                self.save.assert_called_once()
+                self.stock.assert_not_called()
 
 
 class CrmDueDateExtensionSaveTests(unittest.TestCase):

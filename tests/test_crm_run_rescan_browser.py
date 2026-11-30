@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -15,6 +16,7 @@ from selenium.webdriver.chrome.service import Service
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "workers"))
 import crm_push_back as worker
+import crm_validate_address as address
 
 
 class PushBackReportScanBrowserTests(unittest.TestCase):
@@ -39,6 +41,34 @@ class PushBackReportScanBrowserTests(unittest.TestCase):
         options.add_argument(f"--user-data-dir={profile.name}")
         cls.driver = webdriver.Chrome(service=Service(driver_path), options=options)
         cls.addClassCleanup(cls.driver.quit)
+
+    def test_save_retry_reads_saved_dates_inside_order_frame_without_stock_controls(self):
+        fixture = (ROOT / "tests/fixtures/crm_push_back_list.html").as_uri()
+
+        def load_order(driver, url, label):
+            self.assertTrue(url.endswith("/order/5000043"))
+            driver.get(fixture)
+            driver.execute_script("""
+                const frame = document.createElement('iframe');
+                frame.src = '/app#/order/5000043';
+                frame.srcdoc = `<button>Edit Order</button>
+                    <div>Due Date: 12/03/26</div><div>Production Date: 12/01/26</div>
+                    <div>Absolute Latest Date:</div><div>Event Date:</div>
+                    <script>
+                      const scope = { order: { getResource: () => ({ id: 5000043 }) }, copyOrder() {} };
+                      window.angular = { element: () => ({ scope: () => scope }) };
+                    </script>`;
+                document.body.replaceChildren(frame);
+            """)
+
+        with mock.patch.object(address, "safe_get_with_partial_load", side_effect=load_order), \
+             mock.patch.object(address, "login_if_needed", return_value=False), \
+             mock.patch.object(worker, "_publish_status"):
+            saved = worker._refresh_and_read_order_for_save_retry(self.driver, "5000043", "rush", fixture)
+
+        self.assertEqual(saved["due_date"], date(2026, 12, 3))
+        self.assertEqual(saved["production_date"], date(2026, 12, 1))
+        self.assertEqual(saved["absolute_latest_date"], "")
 
     def test_eligible_purple_rows_below_the_raw_limit_are_found_and_limited_after_filtering(self):
         fixture = (ROOT / "tests/fixtures/crm_push_back_list.html").as_uri()
