@@ -379,6 +379,8 @@ reload is needed.
 
 ## Shipping Bypasser Product/Color Mappings
 
+Shipping Bypasser's **Queue > View Report** shows the affected CRM product style, name, and color when the worker identifies a specific product failure. The report keeps the SanMar error, including the style searched, on both the first run and retries. Older empty reports can recover the recorded error when the matching run is still in Stock Tools history. Restart the app and refresh the dashboard to load the change.
+
 Shipping Bypasser reuses an open SanMar inventory view when its product style header exactly matches the requested style. It preserves the selected color and still verifies color, size quantities, and cart contents before checkout. Searches that are needed allow up to 45 seconds for SanMar's search-to-product redirects. A slow repeat lookup previously could report an available product such as A903 as not found. The next worker loads this fix; no app restart, extension reload, or page refresh is needed. Products absent from SanMar search still require review.
 
 Shipping Bypasser resolves each design's PO from the selected tab before searching the rest of the order page. A tab without an `H-` prefix keeps its own PO when another tab has an `H-` PO, so receipt checks compare the correct design's products and quantities. Numeric POs such as `5450885` and numeric POs with hyphens such as `5450885-3` are supported, and leading zeros are preserved. This fix loads with the next worker run; no app restart, extension reload, or page refresh is needed. Existing purchase receipts remain intact.

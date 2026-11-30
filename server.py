@@ -2349,7 +2349,9 @@ def _automation_queue_result_context(task, ok, message):
             }
         order_details = []
         if task_type == "crm.shipping_bypasser":
-            order_details = _build_crm_shipping_bypasser_order_results(result_payload)
+            order_details = result_payload.get("order_details")
+            if not isinstance(order_details, list):
+                order_details = _build_crm_shipping_bypasser_order_results(result_payload)
         elif task_type == "crm.order_goods":
             order_details = _build_crm_order_goods_order_results(result_payload)
         elif task_type == "crm.product_separator":
@@ -2392,13 +2394,26 @@ def _automation_queue_result_context(task, ok, message):
 def _enrich_automation_queue_reports(payload):
     if not isinstance(payload, dict):
         return payload
+    shipping_history = None
     for task in payload.get("tasks") or []:
         if not isinstance(task, dict):
             continue
         # Serialized Communications entries no longer contain their callable;
         # retain the retry decision made from the actual queue task.
         task["retryable"] = task.get("retryable", _automation_queue_task_is_retryable_order(task))
-        if str(task.get("task_type") or "") != "crm.mass_emailer":
+        task_type = task.get("task_type")
+        if task_type == "crm.shipping_bypasser" and task.get("status") == "failed":
+            context = task.get("result_context") or {}
+            report = context.get("report")
+            if not isinstance(report, dict) or report.get("order_details") or not task.get("order_id"):
+                continue
+            if shipping_history is None:
+                shipping_history = load_crm_state()["run_history"]
+            rows = _saved_shipping_bypasser_report_rows(task, shipping_history)
+            if rows:
+                task["result_context"] = {**context, "report": {**report, "order_details": rows}}
+            continue
+        if task_type != "crm.mass_emailer":
             continue
         context = dict(task.get("result_context") or {})
         if not isinstance(context.get("report"), dict) or not context.get("report", {}).get("order_details"):
@@ -2407,6 +2422,24 @@ def _enrich_automation_queue_reports(payload):
                 context["report"] = report
         task["result_context"] = context
     return payload
+
+
+def _saved_shipping_bypasser_report_rows(task, history):
+    """Recover legacy empty reports only from the corresponding local run."""
+    started = _automation_queue_parse_datetime(task.get("started_at"))
+    completed = _automation_queue_parse_datetime(task.get("completed_at"))
+    if not started or not completed or task.get("restart_interrupted"):
+        return []
+    matches = []
+    for entry in history:
+        if entry.get("automation_key") != "shipping_bypasser" or entry.get("order_ids") != [task["order_id"]]:
+            continue
+        timestamp = _automation_queue_parse_datetime(entry.get("timestamp"))
+        if timestamp and started <= timestamp <= completed:
+            matches.append(entry)
+    if len(matches) != 1:
+        return []
+    return [row for row in matches[0]["order_results"] if row.get("order_id") == task["order_id"]]
 
 
 def _concise_automation_failure_message(task, message=""):
@@ -2988,7 +3021,7 @@ def _start_automation_queue_task_locked(task, worker_slot=None):
     return True
 
 
-def _finish_automation_queue_task(next_task, ok, message):
+def _finish_automation_queue_task(next_task, ok, message, *, worker_result_payload=None):
     global automation_queue_current_task_id
     with automation_queue_condition:
         task = next((item for item in automation_queue_tasks if item.get("id") == next_task.get("id")), None)
@@ -2998,6 +3031,8 @@ def _finish_automation_queue_task(next_task, ok, message):
             completed_at = _automation_queue_now_iso()
             task.update(completed_at=completed_at, success=bool(ok), message=str(message))
             task["duration_seconds"] = _automation_queue_duration_seconds(task)
+            if worker_result_payload is not None:
+                task["worker_result_payload"] = worker_result_payload
             try:
                 task["result_context"] = _automation_queue_result_context(task, ok, message)
             except Exception:
@@ -3191,13 +3226,17 @@ def _automation_queue_worker_loop():
             _run_automation_queue_order_pool()
             continue
         ok, message = False, "Task did not run."
+        worker_result_payload = None
         try:
             log_automation_event("automation.queue", "STARTED", str(next_task.get("label") or "Queued task"), source="server.py")
-            ok, message = _automation_queue_coerce_result(next_task["fn"]())
+            result = next_task["fn"]()
+            ok, message = _automation_queue_coerce_result(result)
+            if isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
+                worker_result_payload = result[2]
         except Exception as exc:
             logger.exception("Queued automation task failed unexpectedly")
             message = str(exc)
-        _finish_automation_queue_task(next_task, ok, message)
+        _finish_automation_queue_task(next_task, ok, message, worker_result_payload=worker_result_payload)
 
 
 def _ensure_automation_queue_worker():
@@ -3542,10 +3581,14 @@ def reorder_automation_queue(task_ids):
 
 
 def _wait_for_status_completion(status_payload_fn, fallback_message="Queued task started."):
+    return _wait_for_queued_run_result(status_payload_fn, fallback_message)[:2]
+
+
+def _wait_for_queued_run_result(status_payload_fn, fallback_message):
     wait_started_at = time.time()
     while True:
         if _automation_stop_is_blocking() or _automation_stop_requested_since(wait_started_at):
-            return False, "Queued task canceled by user."
+            return False, "Queued task canceled by user.", {}
         payload = status_payload_fn()
         runtime = payload.get("runtime") if isinstance(payload, dict) else {}
         state = payload.get("state") if isinstance(payload, dict) else {}
@@ -3559,7 +3602,12 @@ def _wait_for_status_completion(status_payload_fn, fallback_message="Queued task
                 or (state.get("last_run_message") if isinstance(state, dict) else "")
                 or fallback_message
             )
-            return bool(success) if success is not None else True, str(message)
+            worker_payload = runtime.get("payload")
+            return (
+                bool(success) if success is not None else True,
+                str(message),
+                worker_payload if isinstance(worker_payload, dict) else {},
+            )
         time.sleep(1.0)
 
 
@@ -6004,6 +6052,12 @@ def _build_crm_shipping_bypasser_order_results(payload):
             else ("Partially successful" if partial_success else "Needs attention")
         )
         message = str(item.get("message") or "")
+        product = item.get("product")
+        if not item_success and isinstance(product, dict) and product.get("product_id"):
+            product_label = " · ".join(
+                str(product[key]).strip() for key in ("product_id", "product_name", "color") if product.get(key)
+            )
+            message = f"CRM product {product_label}. {message}".strip()
         if partial_success:
             detail_text = _crm_shipping_bypasser_success_detail_text(partial_details)
             if detail_text:
@@ -14547,8 +14601,13 @@ def run_crm_shipping_bypasser_run_queued(dry_run=False, batch_size=None, list_ur
         allow_low_stock_buffer=allow_low_stock_buffer,
     )
     if not ok:
-        return ok, msg
-    return _wait_for_status_completion(get_crm_shipping_bypasser_status_payload, msg)
+        return ok, msg, {"success": False, "message": msg}
+    ok, message, payload = _wait_for_queued_run_result(get_crm_shipping_bypasser_status_payload, msg)
+    return ok, message, {
+        "success": ok,
+        "message": message,
+        "order_details": _build_crm_shipping_bypasser_order_results(payload),
+    }
 
 
 def run_crm_push_back_run_queued(dry_run=False, batch_size=None, processing_filter="rush", list_url=None, order_id=None, parallel_workers=None):

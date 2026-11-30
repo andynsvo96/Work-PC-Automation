@@ -405,6 +405,84 @@ class LocalQueueRetryTests(unittest.TestCase):
 
         self.assertEqual(context["report"]["order_details"][0]["outcome"], "sanmar_color_not_found")
 
+    def test_extension_shipping_bypasser_saves_product_failure_on_first_run_and_retry(self):
+        order_id = "5036695"
+        short_message = "Stock product not found."
+        worker_status = {
+            "running": False,
+            "runtime": {
+                "lastSuccess": False,
+                "lastMessage": short_message,
+                "payload": {"report": [{
+                    "order_id": order_id,
+                    "success": False,
+                    "outcome": "sanmar_product_not_found",
+                    "message": "SanMar product could not be found for G2400.",
+                    "product": {"product_id": "G240", "product_name": "Gildan Long Sleeve", "color": "Black"},
+                }]},
+            },
+        }
+        for retrying in (False, True):
+            with self.subTest(retrying=retrying):
+                task = dict(
+                    self._order_task("running"),
+                    task_type="crm.shipping_bypasser",
+                    task_arguments={"order_id": order_id},
+                    result_context={"retrying": retrying},
+                )
+                with (
+                    mock.patch.object(server, "automation_queue_tasks", [task]),
+                    mock.patch.object(server, "automation_queue_current_task_id", task["id"]),
+                    mock.patch.dict(server.crm_extension_order_runtime),
+                    mock.patch.object(server, "_persist_automation_queue_locked"),
+                    mock.patch.object(server, "log_automation_event"),
+                    mock.patch.object(server, "start_crm_shipping_bypasser_run", return_value=(True, "Started.")),
+                    mock.patch.object(server, "get_crm_shipping_bypasser_status_payload", return_value=worker_status),
+                ):
+                    ok, message = server.run_crm_extension_manual_order_run_queued(order_id, "shipping_bypasser")
+                    server._finish_automation_queue_task(task, ok, message)
+                    saved = server._automation_queue_task_payload(task)
+
+                self.assertFalse(ok)
+                self.assertEqual(saved["message"], short_message)
+                self.assertEqual(saved["result_context"]["retry_completed"], retrying)
+                row, = saved["result_context"]["report"]["order_details"]
+                self.assertEqual(row["order_id"], order_id)
+                self.assertEqual(row["outcome"], "sanmar_product_not_found")
+                self.assertEqual(
+                    row["message"],
+                    "CRM product G240 · Gildan Long Sleeve · Black. SanMar product could not be found for G2400.",
+                )
+
+    def test_legacy_shipping_retry_report_only_recovers_the_matching_attempt(self):
+        task = {
+            "task_type": "crm.shipping_bypasser",
+            "order_id": "5036695",
+            "status": "failed",
+            "started_at": "2026-11-30T12:09:48",
+            "completed_at": "2026-11-30T12:10:56.808088",
+            "result_context": {"retry_completed": True, "report": {"order_details": []}},
+        }
+        archived_row = {"order_id": "5036695", "message": "SanMar product could not be found for G240."}
+        matching_run = {
+            "automation_key": "shipping_bypasser",
+            "order_ids": ["5036695"],
+            "timestamp": "2026-11-30T12:10:56.727320",
+            "order_results": [archived_row],
+        }
+        other_runs = [
+            dict(matching_run, timestamp="2026-11-30T12:07:31"),
+            dict(matching_run, order_ids=["5036696"]),
+            dict(matching_run, automation_key="order_goods"),
+        ]
+        for history, expected_rows in ((other_runs, []), (other_runs + [matching_run], [archived_row]),
+                                       ([matching_run, matching_run], [])):
+            with self.subTest(history=history):
+                with mock.patch.object(server, "load_crm_state", return_value={"run_history": history}):
+                    payload = server._enrich_automation_queue_reports({"tasks": [dict(task)]})
+                self.assertEqual(payload["tasks"][0]["result_context"]["report"]["order_details"], expected_rows)
+                self.assertEqual(task["result_context"]["report"]["order_details"], [])
+
     def test_stock_extension_failure_names_stage_cause_and_completed_actions(self):
         result = {
             "order_id": "4705293",
