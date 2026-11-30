@@ -38,10 +38,11 @@ class StockSwapError(RuntimeError):
         self.result = result or {}
 
 
-# Orders expose designItems; original quotes expose items and lowercase po.
+# Orders expose designItems and name; quotes expose items, designName, and lowercase po.
 # Style Sub overrides the catalog product on either page.
 SNAPSHOT_JS = r"""
 function clean(v) { return typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\s+/g, ' ').trim() : ''; }
+function savedName(v) { return typeof v === 'string' && v.trim() ? v : ''; }
 function active(xs) { return (xs || []).filter(x => x && x.crudAction !== 'd'); }
 const blocks = Array.from(document.querySelectorAll('[ng-repeat="($itemIndex, item) in design.designItems"]'));
 return {
@@ -49,7 +50,7 @@ return {
   editing: !!s.editMode,
   designs: active(r.designs).map(d => ({
     id: clean(d.id), artwork_id: clean(d.designId), name: clean(d.PO) || clean(d.po),
-    design_name: typeof d.name === 'string' && d.name.trim() ? d.name : '',
+    design_name: savedName(d[designNameField]),
     items_loaded: Array.isArray(d.designItems) || Array.isArray(d.items),
     items: active(Array.isArray(d.designItems) ? d.designItems : d.items).map(item => {
       const sc = blocks.map(el => angular.element(el).scope()).find(sc => sc && sc.item === item);
@@ -81,7 +82,7 @@ def _read_snapshot(driver, order_id, *, quote=False, quote_id=None, account_id=N
         try:
             shared._activate_crm_context(driver)
             if quote:
-                snapshot = _quote_scope(driver, "const r = op;\n" + SNAPSHOT_JS.replace(
+                snapshot = _quote_scope(driver, "const r = op, designNameField = 'designName';\n" + SNAPSHOT_JS.replace(
                     "id: clean(r.id), order_id: clean(r.orderId), quote_id: clean(r.quoteId), account_id: clean(r.accountId)",
                     "id: clean(q.id), order_id: clean(q.orderId), quote_id: clean(q.id), account_id: clean(q.accountId)"))
                 linked_order = snapshot.get("order_id")
@@ -92,7 +93,7 @@ def _read_snapshot(driver, order_id, *, quote=False, quote_id=None, account_id=N
                 if _quote_scope(driver, "return (q.options || []).length;") != 1:
                     raise StockSwapError("The original quote has multiple options; review which products were ordered.")
             else:
-                snapshot = shared._order_scope(driver, SNAPSHOT_JS)
+                snapshot = shared._order_scope(driver, "const designNameField = 'name';\n" + SNAPSHOT_JS)
                 if snapshot.get("id") and snapshot["id"] != order_id:
                     raise StockSwapError("CRM loaded a different order; no Stock Swap email was sent.")
             if not quote and snapshot.get("editing"):
@@ -172,28 +173,52 @@ def _match_designs(original, current):
             if len(candidates) == 1 and candidates[0] not in used:
                 match = candidates[0]
                 break
-        if match is None:
-            raise StockSwapError("Could not uniquely match quote and order design tabs; review before sending.")
-        used.add(match)
-        matches.append((design, after[match]))
-    if len(used) == len(after):
-        return matches
+        matches.append([] if match is None else [after[match]])
+        if match is not None:
+            used.add(match)
+
+    if len(before) < len(after) and not all(matches):
+        # An order can use different POs from its quote, even on the original tab.
+        # Identify the whole group by the exact saved name and shared artwork ID.
+        order_tabs_by_name = {}
+        for index, order_tab in enumerate(after):
+            if name := order_tab.get("design_name"):
+                order_tabs_by_name.setdefault(name, []).append(index)
+        quote_identities = Counter((tab.get("design_name"), tab.get("artwork_id")) for tab in before)
+        for quote_tab, group in zip(before, matches):
+            if group:
+                continue
+            name, artwork = quote_tab.get("design_name"), quote_tab.get("artwork_id")
+            candidates = order_tabs_by_name.get(name, [])
+            if (len(candidates) >= 2 and artwork and quote_identities[name, artwork] == 1
+                    and all(index not in used and after[index].get("artwork_id") == artwork for index in candidates)):
+                group.extend(after[index] for index in candidates)
+                used.update(candidates)
+
+    if not all(matches):
+        raise StockSwapError("Could not uniquely match quote and order design tabs; review before sending.")
 
     # Separator keeps the saved design name while assigning a new PO/tab label.
     matches_by_name = {}
-    for index, (_, order_tab) in enumerate(matches):
-        if name := order_tab.get("design_name"):
-            matches_by_name.setdefault(name, []).append(index)
+    for group in matches:
+        if name := group[0].get("design_name"):
+            matches_by_name.setdefault(name, []).append(group)
     for index, extra_tab in enumerate(after):
         if index in used:
             continue
         candidates = matches_by_name.get(extra_tab.get("design_name"), [])
         if len(candidates) != 1:
             raise StockSwapError("Could not uniquely match an extra order tab by its saved design name; review before sending.")
-        match = candidates[0]
-        quote_tab, order_tab = matches[match]
-        matches[match] = (quote_tab, {**order_tab, "items": order_tab["items"] + extra_tab["items"]})
-    return matches
+        candidates[0].append(extra_tab)
+
+    pairs = []
+    for quote_tab, group in zip(before, matches):
+        order_tab = group[0]
+        if len(group) > 1:
+            items = [item for tab in group for item in tab["items"]]
+            order_tab = {**order_tab, "items": items}
+        pairs.append((quote_tab, order_tab))
+    return pairs
 
 
 def find_swaps(original, current):

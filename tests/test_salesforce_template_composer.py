@@ -312,20 +312,21 @@ class LocalTemplateBrowserTests(unittest.TestCase):
         with self.assertRaisesRegex(stock_swap.StockSwapError, 'Save the CRM changes'):
             stock_swap._read_snapshot(self.driver, '1234567', timeout=2)
 
-    def test_stock_swap_matches_separated_tabs_with_the_same_saved_design_name(self):
+    def test_stock_swap_matches_separated_tabs_after_the_order_pos_change(self):
         url = self.url + '/stock-crm?separated'
         self.driver.get(url + '#/quotes/7654321')
         original = stock_swap._read_snapshot(self.driver, '1234567', quote=True, quote_id='7654321', account_id='1', timeout=2)
         self.driver.get(url + '#/order/1234567')
         self.driver.refresh()
         current = stock_swap._read_snapshot(self.driver, '1234567', timeout=2)
-        self.assertEqual(len(original['designs']), 2)
-        self.assertEqual(len(current['designs']), 3)
+        self.assertEqual([tab['name'] for tab in original['designs']], ['TEAM001'])
+        self.assertEqual({tab['name'] for tab in current['designs']}, {'H-TEAM001', 'H-TEAM002'})
         swap, = stock_swap.find_swaps(original, current)
         self.assertEqual(swap['design'], 'TEAM001')
-        self.assertEqual(swap['stock']['style'], '5000')
-        self.assertEqual(swap['product']['style'], 'PC54')
-        self.assertEqual(swap['product']['quantities'], {'M': 3, 'L': 2})
+        self.assertEqual(swap['stock']['style'], 'YST350LS')
+        self.assertEqual(swap['product']['style'], 'YST420LS')
+        self.assertEqual(swap['stock']['quantities'], {'YS': 2, 'YM': 13, 'YL': 11, 'YXL': 5})
+        self.assertEqual(swap['product']['quantities'], {'YS': 2, 'YM': 13, 'YL': 12, 'YXL': 4})
         self.assertEqual(self.driver.execute_script('return window.events'), [])
 
     def test_stock_swap_uses_edited_template_and_escapes_product_text_preserving_formatting(self):

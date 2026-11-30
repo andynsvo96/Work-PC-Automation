@@ -193,6 +193,23 @@ class StockSwapComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(stock.StockSwapError, "uniquely match an extra"):
             stock.find_swaps(snapshot(*before["designs"], other), snapshot(source, extra, other))
 
+    def test_unmatched_quote_tab_requires_one_group_with_its_exact_name_and_artwork(self):
+        quote = design(item(), item("HAT"), identity="quote-tab", name="TEAM001", design_name="Team Logo")
+        adult = design(item("HAT"), name="H-TEAM001", design_name="Team Logo")
+        youth = design(item("PC54"), identity="tab-2", name="H-TEAM002", design_name="Team Logo")
+        extra = design(item("HAT"), identity="tab-3", name="H-TEAM003", design_name="Team Logo", artwork="art-2")
+        comparisons = [
+            (snapshot({**quote, "design_name": "team logo"}), snapshot(adult, youth)),
+            (snapshot({**quote, "artwork_id": ""}), snapshot(adult, youth)),
+            (snapshot(quote), snapshot(adult, youth, extra)),
+            (snapshot(quote, {**quote, "id": "quote-tab-2", "name": "TEAM002"}),
+             snapshot(adult, youth, {**extra, "artwork_id": quote["artwork_id"]})),
+        ]
+        for original, current in comparisons:
+            with self.subTest(original=original, current=current), \
+                    self.assertRaisesRegex(stock.StockSwapError, "uniquely match quote and order"):
+                stock.find_swaps(original, current)
+
     def test_quantity_changes_unknown_products_and_ambiguous_pairs_stop(self):
         invalid = [
             (snapshot(design(item())), snapshot(design(item("PC54", quantity=4)))),
