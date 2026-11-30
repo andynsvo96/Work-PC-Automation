@@ -122,8 +122,9 @@ and duplicate-submission receipts. Live purchases and macOS remain unverified.
 ## Push Back due-date extensions
 
 Push Back reads the saved order page before evaluating the deadline, including
-for the 813 report. It skips orders with a populated or unreadable **Absolute
-Latest Date** and reports the order ID and reason in **Queue > View Report**.
+for the 813 report. It gives the saved date fields time to render when the rest
+of the CRM page has already loaded. It skips orders with a populated or unreadable
+**Absolute Latest Date** and reports the order ID and reason in **Queue > View Report**.
 
 For a production-date-only save that reports an error, Push Back reopens the
 order through the regular CRM navigation flow, including when the order is
@@ -150,6 +151,7 @@ For free-shipping orders on report 813, Push Back opens the Sales **Automated
 Notes** and matches the latest applicable Auto Ordering attempt to the design
 PO and its current style, color, and size. Inventory-only shortages are linked
 as **Stock issue · Push Back skipped**. Delivery-only tabs can still advance.
+If CRM is still loading stock controls, Push Back briefly waits for them.
 Tabs with both reasons, locked controls, or unclear stock evidence are reported
 for review. After a **No purchase plan** response, a later date requires a new
 delivery note for the same stock. The scoped check verifies saved purchases per
@@ -526,9 +528,10 @@ For sized items, verification uses the quantity and unit price for each size.
 CRM can fill the item-level price when it saves a duplicate design. The worker
 can resume from an existing checkpoint when the saved tab has the expected
 PO, sizes, quantities, and size prices. It removes the moved rows from the
-original design using CRM's item removal action. If verification still fails,
-the report identifies the affected tab or the design ID check. The next worker
-run loads this change.
+original design using CRM's item removal action. If the CRM order data is still
+loading on the first verification reload, the worker reloads once more. If
+verification still fails, the report identifies the affected tab or the design
+ID check. The next worker run loads this change.
 
 Between the two saves, CRM shows the original products and the verified copies.
 An interrupted run keeps a local checkpoint. Retry the original task to continue

@@ -677,7 +677,7 @@ def _open_and_read_order(driver, order_id, processing_filter, list_url):
         list_url_override=list_url,
     )
     _wait_for_order_goods_page_ready(driver, order_id)
-    return _extract_order_data(driver, order_id)
+    return _wait_for_saved_order_data(driver, order_id) or {}
 
 
 def _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, list_url):
@@ -695,6 +695,13 @@ def _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, 
     except WebDriverException as error:
         raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.") from error
 
+    refreshed = _wait_for_saved_order_data(driver, order_id)
+    if refreshed is None:
+        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.")
+    return refreshed
+
+
+def _wait_for_saved_order_data(driver, order_id):
     # The order can be open before its saved dates and Sales Notes render.
     deadline = time.monotonic() + max(8, min(CRM_ACTION_TIMEOUT, 12))
     while True:
@@ -710,11 +717,8 @@ def _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, 
         except WebDriverException:
             pass
         if time.monotonic() >= deadline:
-            break
+            return refreshed
         time.sleep(0.3)
-    if refreshed is None:
-        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.")
-    return refreshed
 
 
 def _verify_push_back_retry_dates(order, expected_due_date, expected_production_date, target_date):

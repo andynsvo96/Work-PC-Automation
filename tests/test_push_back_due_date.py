@@ -40,6 +40,7 @@ class PushBackDueDateTests(unittest.TestCase):
         clock = self.stack.enter_context(mock.patch.object(worker, "date"))
         clock.today.return_value = ORIGINAL_PRODUCTION
         self.stack.enter_context(mock.patch.object(worker, "_publish_status"))
+        self.open_order = worker._open_and_read_order
         self.read = self.stack.enter_context(mock.patch.object(worker, "_open_and_read_order", return_value=order()))
         self.stack.enter_context(mock.patch.object(worker, "_crm_order_has_free_shipping", side_effect=lambda _: self.read.return_value["shipping_class"] == "free"))
         self.save = self.stack.enter_context(mock.patch.object(worker, "_change_crm_production_date", return_value=PROPOSED_PRODUCTION))
@@ -85,6 +86,23 @@ class PushBackDueDateTests(unittest.TestCase):
                 self.assertTrue(result["manual_review_required"])
         self.save.assert_not_called()
         self.stock.assert_not_called()
+
+    def test_normal_rush_order_waits_for_absolute_latest_date_before_saving(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        self.read.side_effect = self.open_order
+        with mock.patch.object(worker, "_open_target_order"), \
+             mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=True), \
+             mock.patch.object(worker, "_order_scope", return_value=True), \
+             mock.patch.object(worker.time, "sleep"), \
+             mock.patch.object(worker, "_extract_order_data", side_effect=[
+                 {**self.read.return_value, "absolute_latest_date": None}, self.read.return_value,
+             ]) as extract:
+            result = worker._run_order_with_driver(self.driver, {"orderId": ORDER_ID, "colorLabel": "tan"},
+                                                   "rush", "offline-report")
+        self.assertEqual(extract.call_count, 2)
+        self.assertEqual(result["outcome"], "push_back_saved_stock_ordered")
+        self.save.assert_called_once_with(self.driver, ORDER_ID, PROPOSED_PRODUCTION, expected_due_date=PROPOSED_DUE)
+        self.stock.assert_called_once()
 
     def test_paid_or_not_yet_overdue_order_cannot_move_its_due_date(self):
         for fields in ({"shipping_class": "rush"}, {"due_date": ORIGINAL_PRODUCTION}, {"due_date": PROPOSED_PRODUCTION}):

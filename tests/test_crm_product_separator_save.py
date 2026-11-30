@@ -9,6 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 from unittest import mock
 
+from selenium.common.exceptions import JavascriptException
+
 ROOT = Path(__file__).resolve().parents[1]
 for path in (ROOT, ROOT / "workers"):
     if str(path) not in sys.path:
@@ -170,6 +172,25 @@ class ProductSeparatorSaveTests(unittest.TestCase):
         self.assertEqual(len(self.submissions), 1)
         self.assertEqual(self.saved, self.original)
         self.assertIsNone(separator._load_split_checkpoint(ORDER_ID))
+
+    def test_split_finishes_when_crm_order_scope_is_missing_on_first_reload(self):
+        read_saved = separator._split_product_state
+        checked_saved_clone = False
+
+        def read_state(driver, order_id, saved_only=False):
+            nonlocal checked_saved_clone
+            if saved_only and len(self.submissions) == 1 and not checked_saved_clone:
+                checked_saved_clone = True
+                raise JavascriptException("Order scope not found")
+            return read_saved(driver, order_id, saved_only=saved_only)
+
+        with mock.patch.object(separator, "_split_product_state", side_effect=read_state):
+            self.apply()
+
+        self.assertTrue(checked_saved_clone)
+        self.assertEqual(len(self.submissions), 2)
+        self.assertEqual(len(self.saved["designs"]), 5)
+        self.assertEqual(separator._split_state_quantity(read_saved(self.driver, ORDER_ID, saved_only=True)), 6)
 
     def test_wrong_size_or_price_on_persisted_clone_blocks_source_removal(self):
         for outcome in ("wrong_size", "wrong_price"):

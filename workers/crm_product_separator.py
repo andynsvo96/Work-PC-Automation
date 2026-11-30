@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from urllib.parse import urlparse
 
+from selenium.common.exceptions import JavascriptException
+
 from _bootstrap import ensure_project_root_on_path
 
 PROJECT_ROOT = ensure_project_root_on_path()
@@ -2276,9 +2278,14 @@ def _split_state_quantity(state):
 
 def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, checkpoint=None, expected_total=None):
     def read_saved_state(expected):
-        for _ in range(2):
+        for attempt in range(2):
             _refresh_order_before_final_split_verification(driver, target_url, login_wait_seconds=login_wait_seconds)
-            state = _split_product_state(driver, order_id, saved_only=True)
+            try:
+                state = _split_product_state(driver, order_id, saved_only=True)
+            except (JavascriptException, ManualReviewRequired):
+                if not attempt:
+                    continue
+                raise
             if _split_state_matches(state, expected):
                 break
         return state

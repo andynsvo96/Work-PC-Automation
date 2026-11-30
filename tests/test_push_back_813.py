@@ -101,6 +101,19 @@ class Report813Tests(unittest.TestCase):
         self.save.assert_called_once()
         self.legacy.assert_not_called()
 
+    def test_delivery_only_tab_proceeds_when_inventory_renders_after_order_page(self):
+        self.inventory.side_effect = [self.states(first="initializing"), self.states(), self.states(first="ordered")]
+        self.read.return_value = [card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS")]
+        self.open.side_effect = [order(), order(date(2026, 12, 3))]
+        self.scoped.return_value = [{"design_id": HOLLIE["id"], "success": True, "outcome": "auto_order_succeeded"}]
+
+        result = self.run_order()
+
+        self.assertEqual(result["outcome"], "push_back_saved_stock_ordered")
+        self.assertEqual(list(self.scoped.call_args.args[2]), [HOLLIE["id"]])
+        self.save.assert_called_once()
+        self.scoped.assert_called_once()
+
     def test_same_tab_with_both_reasons_is_reviewed_without_saving(self):
         self.inventory.return_value = self.states()
         self.read.return_value = [

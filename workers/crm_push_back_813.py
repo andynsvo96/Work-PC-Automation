@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from datetime import datetime
 
-from selenium.common.exceptions import WebDriverException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -145,8 +145,22 @@ def read_plan(driver, order_id):
     if not isinstance(designs, list) or not designs or any(not row["po"] for row in designs) or len({row["po"].casefold() for row in designs}) != len(designs):
         raise ValueError("CRM stock design identities could not be verified.")
     states = _inventory_states(driver, order_id)
-    if not isinstance(states, dict) or states.keys() != {row["id"] for row in designs}:
+    design_ids = {row["id"] for row in designs}
+    if not isinstance(states, dict) or states.keys() != design_ids:
         raise ValueError("CRM stock tabs could not be verified.")
+    if any(state["kind"] == "initializing" for state in states.values()):
+        def inventories_ready(_):
+            nonlocal states
+            current = _inventory_states(driver, order_id)
+            if current.keys() != design_ids:
+                raise ValueError("CRM stock tabs changed while loading.")
+            states = current
+            return all(state["kind"] != "initializing" for state in states.values())
+
+        try:
+            WebDriverWait(driver, 8).until(inventories_ready)
+        except TimeoutException:
+            pass  # The plan can still use verified tabs and report the others for review.
     candidates = [row for row in designs if states[row["id"]]["kind"] in {"eligible", "locked"}]
     notes = classify_notes(read_notes(driver), candidates) if candidates else {}
     plan = {"delivery": {}, "issues": [], "review": [], "ordered": {},
