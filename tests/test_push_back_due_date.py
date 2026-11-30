@@ -41,6 +41,7 @@ class PushBackDueDateTests(unittest.TestCase):
         self.read = self.stack.enter_context(mock.patch.object(worker, "_open_and_read_order", return_value=order()))
         self.stack.enter_context(mock.patch.object(worker, "_crm_order_has_free_shipping", side_effect=lambda _: self.read.return_value["shipping_class"] == "free"))
         self.save = self.stack.enter_context(mock.patch.object(worker, "_change_crm_production_date", return_value=PROPOSED_PRODUCTION))
+        self.receipt_block = self.stack.enter_context(mock.patch.object(worker.crm_order_goods_worker.native_stock, "recovery_block", return_value=None))
         self.stock = self.stack.enter_context(mock.patch.object(worker, "_run_order_goods_with_push_back_status", return_value=[
             {"outcome": "auto_order_succeeded", "success": True},
         ]))
@@ -113,6 +114,78 @@ class PushBackDueDateTests(unittest.TestCase):
         self.assertEqual(result["due_date"], "2026-12-01")
         self.save.assert_called_once()
         self.stock.assert_called_once()
+
+    def test_uncertain_stock_receipt_stops_before_editing_dates(self):
+        self.receipt_block.return_value = "An earlier native stock request is uncertain."
+        result = self.process()
+        self.assertEqual(result["outcome"], "native_stock_uncertain")
+        self.assertTrue(result["manual_review_required"])
+        self.assertIn(self.receipt_block.return_value, result["message"])
+        self.save.assert_not_called()
+        self.stock.assert_not_called()
+
+    def test_save_retry_waits_for_dates_before_accepting_or_retrying_the_save(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        for already_saved in (True, False):
+            with self.subTest(already_saved=already_saved), ExitStack() as stack:
+                self.save.reset_mock()
+                self.stock.reset_mock()
+                self.save.side_effect = [RuntimeError("CRM timed out during Save Order"), PROPOSED_PRODUCTION]
+                stack.enter_context(mock.patch.object(worker, "safe_get_with_partial_load"))
+                stack.enter_context(mock.patch.object(worker, "login_if_needed", return_value=False))
+                stack.enter_context(mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=True))
+                stack.enter_context(mock.patch.object(worker.time, "sleep"))
+                partial = order(due_date=None, absolute_latest_date=None)
+                loaded = {**self.read.return_value, "production_date": PROPOSED_PRODUCTION if already_saved else ORIGINAL_PRODUCTION}
+                extract = stack.enter_context(mock.patch.object(worker, "_extract_order_data", side_effect=[partial, loaded]))
+                result = self.process()
+                self.assertTrue(result["success"], result)
+                self.assertEqual(extract.call_count, 2)
+                self.assertEqual(self.save.call_count, 1 if already_saved else 2)
+                self.stock.assert_called_once()
+
+    def test_save_retry_reports_the_specific_date_problem_without_trying_to_order_stock(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        checks = (
+            ({"due_date": None}, "could not read the CRM Due Date"),
+            ({"due_date": date(2026, 12, 2)}, "Due Date changed from 2026-12-01 to 2026-12-02"),
+            ({"absolute_latest_date": None}, "could not verify that Absolute Latest Date was blank"),
+            ({"absolute_latest_date": "12/02/26"}, "Absolute Latest Date is now set to 12/02/26"),
+            ({"production_date": None}, "could not read the saved CRM Production Date"),
+            ({"production_date": date(2026, 11, 27)}, "Production Date changed from 2026-11-29 to 2026-11-27"),
+        )
+        first_error = "CRM timed out during Save Order"
+        self.save.side_effect = RuntimeError(first_error)
+        for fields, expected_message in checks:
+            with self.subTest(fields=fields), ExitStack() as stack:
+                self.save.reset_mock()
+                stack.enter_context(mock.patch.object(worker, "safe_take_screenshot"))
+                stack.enter_context(mock.patch.object(worker, "safe_get_with_partial_load"))
+                stack.enter_context(mock.patch.object(worker, "login_if_needed", return_value=False))
+                stack.enter_context(mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=True))
+                stack.enter_context(mock.patch.object(worker.time, "monotonic", side_effect=[0, 13]))
+                stack.enter_context(mock.patch.object(worker, "_extract_order_data", return_value={**self.read.return_value, **fields}))
+                result = self.process()
+                self.assertEqual(result["outcome"], "push_back_save_review_required")
+                self.assertIn(expected_message, result["message"])
+                self.assertEqual(result["save_retry_errors"], [first_error])
+                self.save.assert_called_once()
+                self.stock.assert_not_called()
+
+    def test_save_retry_stops_when_the_refreshed_order_never_loads(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        self.save.side_effect = RuntimeError("Save interrupted")
+        with mock.patch.object(worker, "safe_take_screenshot"), \
+             mock.patch.object(worker, "safe_get_with_partial_load"), \
+             mock.patch.object(worker, "login_if_needed", return_value=False), \
+             mock.patch.object(worker, "_wait_for_order_goods_page_ready", return_value=False), \
+             mock.patch.object(worker, "_extract_order_data") as extract:
+            result = self.process()
+        self.assertEqual(result["outcome"], "push_back_save_review_required")
+        self.assertIn("could not confirm that the refreshed CRM order was ready", result["message"])
+        extract.assert_not_called()
+        self.save.assert_called_once()
+        self.stock.assert_not_called()
 
 
 class CrmDueDateExtensionSaveTests(unittest.TestCase):

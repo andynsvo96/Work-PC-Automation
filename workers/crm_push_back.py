@@ -102,6 +102,10 @@ FULFILLMENT_DATE_PATTERN = re.compile(
 )
 
 
+class PushBackSaveRetryStopped(RuntimeError):
+    """The saved order could not be verified for a second edit."""
+
+
 def _publish_status(message, *, stage=None, current=None, total=None, order_id=None):
     try:
         write_status_payload(
@@ -688,8 +692,41 @@ def _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, 
             f"https://crm2.legacy.printfly.com/order/{order_id}",
             f"CRM order {order_id} refresh after login before Push Back retry",
         )
-    _wait_for_order_goods_page_ready(driver, order_id)
-    return _extract_order_data(driver, order_id)
+    if not _wait_for_order_goods_page_ready(driver, order_id):
+        raise PushBackSaveRetryStopped("Push Back could not confirm that the refreshed CRM order was ready.")
+
+    # Stock controls can render before the dates and Sales Notes are ready.
+    deadline = time.monotonic() + max(8, min(CRM_ACTION_TIMEOUT, 12))
+    while True:
+        refreshed = _extract_order_data(driver, order_id)
+        if all(refreshed.get(field) is not None for field in ("due_date", "production_date", "absolute_latest_date")):
+            break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.3)
+    return refreshed
+
+
+def _verify_push_back_retry_dates(order, expected_due_date, expected_production_date, target_date):
+    due_date = order.get("due_date")
+    absolute_latest_date = order.get("absolute_latest_date")
+    production_date = order.get("production_date")
+    if due_date is None:
+        raise PushBackSaveRetryStopped("Push Back could not read the CRM Due Date after refreshing.")
+    if due_date != expected_due_date:
+        raise PushBackSaveRetryStopped(
+            f"CRM Due Date changed from {_date_text(expected_due_date)} to {_date_text(due_date)} before the Push Back retry."
+        )
+    if absolute_latest_date is None:
+        raise PushBackSaveRetryStopped("Push Back could not verify that Absolute Latest Date was blank after refreshing.")
+    if absolute_latest_date:
+        raise PushBackSaveRetryStopped(f"CRM Absolute Latest Date is now set to {absolute_latest_date}.")
+    if production_date is None:
+        raise PushBackSaveRetryStopped("Push Back could not read the saved CRM Production Date after refreshing.")
+    if production_date not in (expected_production_date, target_date):
+        raise PushBackSaveRetryStopped(
+            f"CRM Production Date changed from {_date_text(expected_production_date)} to {_date_text(production_date)} before the Push Back retry."
+        )
 
 
 def _verify_subcontractor_push_back_state(current, expected, target_date):
@@ -706,25 +743,25 @@ def _verify_subcontractor_push_back_state(current, expected, target_date):
         raise RuntimeError("Push Back production must be before LATEST SHIP DATE; no stock was ordered.")
 
 
-def _change_crm_production_date_with_retry(driver, order_id, target_date, processing_filter, list_url, expected_order=None, expected_due_date=None):
-    save_options = {}
+def _change_crm_production_date_with_retry(
+    driver, order_id, target_date, processing_filter, list_url, *,
+    expected_due_date, expected_production_date, expected_order=None,
+):
     if expected_order is not None:
         _verify_subcontractor_push_back_state(_extract_order_data(driver, order_id), expected_order, target_date)
-        save_options["expected_due_date"] = expected_order["due_date"]
-    elif expected_due_date is not None:
-        save_options["expected_due_date"] = expected_due_date
     try:
-        return _change_crm_production_date(driver, order_id, target_date, **save_options), 0, None
+        saved = _change_crm_production_date(driver, order_id, target_date, expected_due_date=expected_due_date)
+        return saved, 0, None
     except Exception as first_error:
         print(
             f"Push Back save did not complete for order {order_id}: {first_error}. "
-            "Refreshing the order once and retrying."
+            "Refreshing the order to verify the saved dates."
         )
-        refreshed = _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, list_url)
-        if expected_due_date is not None and (
-            refreshed.get("due_date") != expected_due_date or refreshed.get("absolute_latest_date") != ""
-        ):
-            raise RuntimeError("CRM Due Date or Absolute Latest Date changed before the Push Back retry.")
+        try:
+            refreshed = _refresh_and_read_order_for_save_retry(driver, order_id, processing_filter, list_url)
+            _verify_push_back_retry_dates(refreshed, expected_due_date, expected_production_date, target_date)
+        except PushBackSaveRetryStopped as error:
+            raise error from first_error
         if expected_order is not None:
             _verify_subcontractor_push_back_state(refreshed, expected_order, target_date)
         refreshed_date = refreshed.get("production_date")
@@ -736,7 +773,8 @@ def _change_crm_production_date_with_retry(driver, order_id, target_date, proces
             stage="saving_order_retry",
             order_id=order_id,
         )
-        return _change_crm_production_date(driver, order_id, target_date, **save_options), 1, str(first_error)
+        saved = _change_crm_production_date(driver, order_id, target_date, expected_due_date=expected_due_date)
+        return saved, 1, str(first_error)
 
 
 def _use_813_notes(driver, processing_filter, list_url):
@@ -923,6 +961,14 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             row_color=(row or {}).get("colorLabel"),
         )
 
+    if not plan:
+        blocked = crm_order_goods_worker.native_stock.recovery_block(order_id)
+        if blocked:
+            return _result(
+                order_id, False, "native_stock_uncertain", blocked,
+                production_date=production_date, due_date=due_date,
+            )
+
     if dry_run:
         _publish_status(f"Checking stock order readiness for CRM order {order_id}.", stage="checking_stock_order", order_id=order_id)
         stock_results = (
@@ -1014,10 +1060,26 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             extension_summary = f"Extended due date from {_date_text(original_due_date)} to {_date_text(due_date)} and verified the Sales Note. "
             save_retry_count, save_retry_error = 0, None
         else:
-            saved_date, save_retry_count, save_retry_error = _change_crm_production_date_with_retry(
-                driver, order_id, target_date, processing_filter, list_url,
-                **({"expected_order": data} if subcontractor_deadline else {"expected_due_date": original_due_date}),
-            )
+            try:
+                saved_date, save_retry_count, save_retry_error = _change_crm_production_date_with_retry(
+                    driver, order_id, target_date, processing_filter, list_url,
+                    expected_order=data if subcontractor_deadline else None,
+                    expected_due_date=due_date, expected_production_date=current_production_date,
+                )
+            except PushBackSaveRetryStopped as error:
+                safe_take_screenshot(driver, "crm_push_back_error")
+                first_error = str(error.__cause__)
+                first_error_summary = first_error.partition("\n")[0]
+                return _result(
+                    order_id, False, "push_back_save_review_required",
+                    f"{error} Push Back stopped before retrying the save or ordering stock for the proposed date. "
+                    f"The initial save attempt reported ({first_error_summary}).",
+                    production_date=original_production_date, target_production_date=target_date,
+                    saved_production_dates=saved_production_dates, due_date=due_date,
+                    stock_order_attempted=bool(stock_order_attempts), stock_order_attempts=stock_order_attempts,
+                    save_retry_errors=[*save_retry_errors, first_error],
+                    **({"stock_issues": issues} if plan else {}), **due_date_details,
+                )
         saved_production_dates.append(saved_date)
         total_save_retry_count += int(save_retry_count or 0)
         if save_retry_error:

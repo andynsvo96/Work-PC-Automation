@@ -125,6 +125,17 @@ Push Back reads the saved order page before evaluating the deadline, including
 for the 813 report. It skips orders with a populated or unreadable **Absolute
 Latest Date** and reports the order ID and reason in **Queue > View Report**.
 
+For a production-date-only save that reports an error, Push Back refreshes CRM
+and waits for the saved Due Date, Production Date, and Absolute Latest Date to
+load. It proceeds if the proposed production date already persisted. It tries
+one more save if the original production date still matches. Both paths require
+the same saved Due Date and a confirmed blank Absolute Latest Date, along with
+the saved Latest Ship Date checks for subcontractors. If CRM still cannot
+verify a date or shows an unexpected change, the report names the field and
+includes the initial save error. An unresolved native stock request stops the
+order before Push Back edits dates. Review the saved CRM stock and the existing
+receipt before retrying.
+
 For free-shipping orders on report 813, Push Back opens the Sales **Automated
 Notes** and matches the latest applicable Auto Ordering attempt to the design
 PO and its current style, color, and size. Inventory-only shortages are linked

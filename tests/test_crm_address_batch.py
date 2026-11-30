@@ -2867,16 +2867,21 @@ class CrmPushBackTests(unittest.TestCase):
 
     def test_save_retry_returns_target_date_when_refresh_shows_first_save_persisted(self):
         driver = mock.Mock()
+        stale_date = crm_shipping_bypasser.datetime(2026, 6, 25).date()
         target_date = crm_shipping_bypasser.datetime(2026, 6, 26).date()
+        due_date = crm_shipping_bypasser.datetime(2026, 6, 29).date()
+        refreshed = {"production_date": target_date, "due_date": due_date, "absolute_latest_date": ""}
 
         with mock.patch.object(crm_push_back, "_change_crm_production_date", side_effect=RuntimeError("CRM froze during save")) as mock_change, \
-             mock.patch.object(crm_push_back, "_refresh_and_read_order_for_save_retry", return_value={"production_date": target_date}) as mock_refresh:
+             mock.patch.object(crm_push_back, "_refresh_and_read_order_for_save_retry", return_value=refreshed) as mock_refresh:
             saved_date, retry_count, retry_error = crm_push_back._change_crm_production_date_with_retry(
                 driver,
                 "4756567",
                 target_date,
                 "rush",
                 "https://crm.example/report",
+                expected_due_date=due_date,
+                expected_production_date=stale_date,
             )
 
         self.assertEqual(saved_date, target_date)
@@ -2889,19 +2894,23 @@ class CrmPushBackTests(unittest.TestCase):
         driver = mock.Mock()
         stale_date = crm_shipping_bypasser.datetime(2026, 6, 25).date()
         target_date = crm_shipping_bypasser.datetime(2026, 6, 26).date()
+        due_date = crm_shipping_bypasser.datetime(2026, 6, 29).date()
+        refreshed = {"production_date": stale_date, "due_date": due_date, "absolute_latest_date": ""}
 
         with mock.patch.object(
             crm_push_back,
             "_change_crm_production_date",
             side_effect=[RuntimeError("CRM froze during save"), target_date],
         ) as mock_change, \
-             mock.patch.object(crm_push_back, "_refresh_and_read_order_for_save_retry", return_value={"production_date": stale_date}):
+             mock.patch.object(crm_push_back, "_refresh_and_read_order_for_save_retry", return_value=refreshed):
             saved_date, retry_count, retry_error = crm_push_back._change_crm_production_date_with_retry(
                 driver,
                 "4756567",
                 target_date,
                 "rush",
                 "https://crm.example/report",
+                expected_due_date=due_date,
+                expected_production_date=stale_date,
             )
 
         self.assertEqual(saved_date, target_date)

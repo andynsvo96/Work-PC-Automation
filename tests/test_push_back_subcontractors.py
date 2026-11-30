@@ -121,7 +121,11 @@ class SubcontractorPushBackTests(unittest.TestCase):
                 change = stack.enter_context(mock.patch.object(worker, "_change_crm_production_date", side_effect=RuntimeError("Save interrupted")))
                 stack.enter_context(mock.patch.object(worker, "_refresh_and_read_order_for_save_retry", return_value=self.order(**fields)))
                 with self.assertRaises(RuntimeError):
-                    worker._change_crm_production_date_with_retry(mock.Mock(), "5000001", date(2026, 12, 1), "free", "https://crm.example/report", expected_order=order)
+                    worker._change_crm_production_date_with_retry(
+                        mock.Mock(), "5000001", date(2026, 12, 1), "free", "https://crm.example/report",
+                        expected_due_date=order["due_date"], expected_production_date=order["production_date"],
+                        expected_order=order,
+                    )
                 change.assert_called_once()
 
     def test_dry_run_does_not_save_and_max_rush_remains_excluded(self):
