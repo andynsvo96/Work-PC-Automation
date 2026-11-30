@@ -12,11 +12,11 @@ function isCRMListUrl(value) {
   }
 }
 
-export async function openApplicableCRMOrders(orderIds, sender, tabs = chrome.tabs) {
+export async function openCRMListOrders(orderIds, sender, tabs = chrome.tabs) {
   if (!Number.isInteger(sender?.tab?.id) || !isCRMListUrl(sender.url)
       || !Array.isArray(orderIds) || !orderIds.length
       || !Array.from(orderIds).every(id => typeof id === "string" && id.length === 7 && /^\d{7}$/.test(id))) {
-    return { success: false, openedOrderIds: [], message: "Open applicable orders from a CRM list with valid order IDs." };
+    return { success: false, openedOrderIds: [], message: "Open orders from a CRM list with valid order IDs." };
   }
   const ids = [...new Set(orderIds)];
   const openedOrderIds = [];

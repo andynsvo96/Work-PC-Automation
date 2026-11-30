@@ -47,6 +47,15 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **CRM lists and Salesforce placement:** CRM Order Assistant **1.8.23** adds
+  **Open Selected** beside **Open Applicable** and **Select Applicable**, plus a
+  separate group for **Open Stock Issues**, **Open Copyrights**, **Open Design
+  Issues**, and **Open All Issues**. The last button opens every visible order
+  excluded by **Open Applicable**. Salesforce links from CRM orders open in a
+  new or reused tab immediately to the right of the order. Reload the extension
+  at `chrome://extensions` and refresh CRM lists and orders. The local app can
+  stay running. See the [extension guide](crm-order-dark-mode-extension/README.md#crm-list-buttons-and-salesforce-placement---1823).
+
 - **Slow order saves:** CRM Order Assistant **1.8.22** gives **Save All** up to two minutes
   to observe each native CRM save. The popup shows CRM validation messages when they
   appear. Saves still awaiting confirmation stay pending and can be checked again with

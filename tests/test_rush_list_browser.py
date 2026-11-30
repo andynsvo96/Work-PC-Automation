@@ -250,18 +250,18 @@ class RushListBrowserTests(unittest.TestCase):
             with self.subTest(day=day, hour=hour, action=action.__name__):
                 self.show_list(day, "/report/select-applicable", hour=hour)
                 self.assertEqual(self.highlighted(), ["weekend-rush"])
-                self.assertEqual(self.order_paint("stock-issue-rush")[0][0], "rgb(33, 150, 243)")
-                self.assertEqual(self.order_paint("stock-issue-rush")[-2][0], "rgb(33, 150, 243)")
+                self.assertEqual(self.order_paint("stock-issue-rush")[0][0], "rgb(98, 187, 192)")
+                self.assertEqual(self.order_paint("stock-issue-rush")[-2][0], "rgb(98, 187, 192)")
                 self.assertIn("1234613", self.selected_order_ids())
                 action()
                 self.assertEqual(self.selected_order_ids(), expected)
                 self.assertEqual(self.highlighted(), ["weekend-rush"])
                 for row_id in ["stock-issue-rush", "selected-stock-issue-rush"]:
-                    self.assertEqual(self.order_paint(row_id)[0][0], "rgb(33, 150, 243)")
-                    self.assertEqual(self.order_paint(row_id)[-2][0], "rgb(33, 150, 243)")
+                    self.assertEqual(self.order_paint(row_id)[0][0], "rgb(98, 187, 192)")
+                    self.assertEqual(self.order_paint(row_id)[-2][0], "rgb(98, 187, 192)")
                 messages = self.driver.execute_script("return fixtureMessages;")
                 self.assertEqual(messages, [] if action == self.select_applicable else [
-                    {"type": "crm-list:open-applicable", "orderIds": expected}
+                    {"type": "crm-list:open-orders", "orderIds": expected}
                 ])
 
     def test_changing_a_selected_rush_order_to_stock_issue_removes_highlight_and_eligibility(self):
@@ -269,7 +269,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.select_applicable(), "5 orders selected")
         self.driver.execute_script("""
             const row = document.querySelector('#weekend-rush');
-            row.style.backgroundColor = row.nextElementSibling.style.backgroundColor = '#2196f3';
+            row.style.backgroundColor = row.nextElementSibling.style.backgroundColor = '#62bbc0';
             row.style.opacity = row.nextElementSibling.style.opacity = '.5';
         """)
         self.wait_for_rows([])
@@ -277,10 +277,10 @@ class RushListBrowserTests(unittest.TestCase):
         expected = ["1234601", "1234603", "1234605", "1234611"]
         self.assertEqual(self.selected_order_ids(), expected)
         self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [
-            {"type": "crm-list:open-applicable", "orderIds": expected}
+            {"type": "crm-list:open-orders", "orderIds": expected}
         ])
-        self.assertEqual(self.order_paint("weekend-rush")[0][0], "rgb(33, 150, 243)")
-        self.assertEqual(self.order_paint("weekend-rush")[-2][0], "rgb(33, 150, 243)")
+        self.assertEqual(self.order_paint("weekend-rush")[0][0], "rgb(98, 187, 192)")
+        self.assertEqual(self.order_paint("weekend-rush")[-2][0], "rgb(98, 187, 192)")
         self.driver.execute_script("""
             const row = document.querySelector('#weekend-rush');
             row.style.backgroundColor = row.nextElementSibling.style.backgroundColor = '#f3c49c';
@@ -317,10 +317,66 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(positions["select"]["right"], positions["options"]["right"])
         self.assertEqual(self.driver.find_element(By.ID, "crm-open-applicable-button").text, "Open Applicable")
         self.assertEqual(self.driver.find_element(By.ID, "crm-select-applicable-button").text, "Select Applicable")
+        groups = self.driver.execute_script("""
+            return [...document.querySelectorAll('#crm-select-applicable-controls [role=group]')].map(group =>
+                [...group.querySelectorAll('button')].map(button => {
+                    const style = getComputedStyle(button);
+                    return [button.textContent, style.backgroundColor, style.color];
+                }));
+        """)
+        self.assertEqual(groups, [
+            [["Open Stock Issues", "rgb(70, 118, 124)", "rgb(255, 255, 255)"],
+             ["Open Copyrights", "rgb(96, 34, 35)", "rgb(255, 255, 255)"],
+             ["Open Design Issues", "rgb(25, 57, 92)", "rgb(255, 255, 255)"],
+             ["Open All Issues", "rgb(28, 168, 221)", "rgb(255, 255, 255)"]],
+            [["Open Selected", "rgb(245, 230, 66)", "rgb(0, 0, 0)"],
+             ["Open Applicable", "rgb(28, 168, 221)", "rgb(255, 255, 255)"],
+             ["Select Applicable", "rgb(28, 168, 221)", "rgb(255, 255, 255)"]]
+        ])
         self.driver.execute_script("location.hash = '#/order/1234601';")
         WebDriverWait(self.driver, 5).until(lambda _: not self.driver.find_elements(By.ID, "crm-select-applicable-controls"))
         self.driver.execute_script("location.hash = '#/report/967';")
         WebDriverWait(self.driver, 5).until(lambda _: len(self.driver.find_elements(By.ID, "crm-select-applicable-controls")) == 1)
+
+    def test_open_selected_uses_current_native_selection_without_toggling_rows(self):
+        self.show_list(31, "/report/select-applicable")
+        self.driver.find_element(By.CSS_SELECTOR, "#navy td:last-child").click()
+        self.assertEqual(self.run_list_action("crm-open-selected-button"), "1 tab opened")
+        self.assertEqual(self.selected_order_ids(), ["1234615"])
+        self.assertEqual(self.driver.execute_script("return fixtureClicks.length;"), 1)
+        self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [
+            {"type": "crm-list:open-orders", "orderIds": ["1234615"]}
+        ])
+
+    def test_issue_buttons_open_native_statuses_and_all_issues_includes_other_exclusions(self):
+        self.show_list(31, "/app?fixture=selection#/report/967")
+        self.driver.execute_script("document.querySelector('#hidden-tan').style.backgroundColor = '#62bbc0';")
+        original_selection = self.selected_order_ids()
+        for key, expected in [
+            ("stock-issues", ["1234612", "1234613"]),
+            ("copyrights", ["1234607"]),
+            ("design-issues", ["1234615"]),
+            ("all-issues", ["1234602", "1234604", "1234612", "1234613", "1234614", "1234607", "1234615", "1234609", "1234610"]),
+        ]:
+            with self.subTest(key=key):
+                count = len(expected)
+                self.assertEqual(self.run_list_action(f"crm-open-{key}-button"), f"{count} {'tab' if count == 1 else 'tabs'} opened")
+                self.assertEqual(self.driver.execute_script("return fixtureMessages.at(-1);"),
+                                 {"type": "crm-list:open-orders", "orderIds": expected})
+                self.assertEqual(self.selected_order_ids(), original_selection)
+        self.assertEqual(self.driver.execute_script("return fixtureClicks;"), [])
+
+    def test_new_buttons_with_no_matches_open_nothing(self):
+        self.show_list(31, "/report/select-applicable")
+        self.driver.execute_script("document.querySelector('#report-table tbody').replaceChildren(); fixtureSelection.clear();")
+        for key, status in [
+            ("selected", "No selected orders"), ("stock-issues", "No stock issues"),
+            ("copyrights", "No copyright issues"), ("design-issues", "No design issues"),
+            ("all-issues", "No non-applicable orders"),
+        ]:
+            with self.subTest(key=key):
+                self.assertEqual(self.run_list_action(f"crm-open-{key}-button"), f"{status} on this page.")
+        self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [])
 
     def test_opens_unique_tan_neon_and_purple_orders_with_exact_native_selection(self):
         self.show_list(31, "/report/select-applicable")
@@ -332,7 +388,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return [...document.querySelectorAll('#report-table .previewPaneSelected')].map(row => row.dataset.id).sort();"), expected)
         self.assertEqual(self.order_paint("weekend-rush"), self.order_paint("tan-one"))
         messages = self.driver.execute_script("return fixtureMessages;")
-        self.assertEqual(messages, [{"type": "crm-list:open-applicable", "orderIds": expected}])
+        self.assertEqual(messages, [{"type": "crm-list:open-orders", "orderIds": expected}])
         self.assertEqual(self.driver.current_url, original_url)
         self.assertEqual(self.driver.current_window_handle, original_tab)
         clicks = self.driver.execute_script("return fixtureClicks;")
@@ -394,6 +450,7 @@ class RushListBrowserTests(unittest.TestCase):
             button.click();
             button.dispatchEvent(new MouseEvent('click', {bubbles:true}));
             document.querySelector('#crm-select-applicable-button').dispatchEvent(new MouseEvent('click', {bubbles:true}));
+            document.querySelector('#crm-open-all-issues-button').dispatchEvent(new MouseEvent('click', {bubbles:true}));
             window.fixtureBothDisabled = [...document.querySelectorAll('#crm-select-applicable-controls button')].every(item => item.disabled);
         """)
         WebDriverWait(self.driver, 8).until(lambda _: self.driver.execute_script("return fixtureMessages.length === 1 && [...document.querySelectorAll('#crm-select-applicable-controls button')].every(button => !button.disabled);"))

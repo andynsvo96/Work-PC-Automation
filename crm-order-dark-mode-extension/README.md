@@ -15,6 +15,27 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## CRM list buttons and Salesforce placement - 1.8.23
+
+CRM lists show two groups below **Show Images & Sizes**. Each opening action
+opens one background tab per matching order in the current Chrome window and
+keeps the report active. The actions work on the currently loaded page.
+
+- **Open Stock Issues**, **Open Copyrights**, and **Open Design Issues** match
+  CRM's teal, maroon, and navy statuses, including dimmed and highlighted rows.
+  **Open All Issues** opens every order excluded by **Open Applicable**, including
+  other status colors and dimmed orders. These four buttons preserve the selection.
+- **Open Selected** is the gold button beside **Open Applicable** and
+  **Select Applicable**. It opens the orders you currently have highlighted,
+  regardless of their status color, and keeps them selected.
+
+Salesforce links clicked from a CRM order open immediately to the right of that
+order tab. The extension places a reused Salesforce tab there too, including
+one from another window in the same Chrome profile. See [Salesforce tab reuse](#salesforce-tab-reuse).
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists
+and orders. The local Automation app can stay running.
+
 ## Slow order saves - 1.8.22
 
 **Save All** starts the native saves together and checks each order for up to
@@ -1075,7 +1096,7 @@ Set `CHROMEDRIVER` if a local driver is not already available under `.wdm/`.
 
 ## Salesforce tab reuse
 
-Clicking a Salesforce link in CRM navigates an existing Salesforce tab instead of opening a duplicate. The search includes every normal Chrome window in the current browser profile; if the reused tab is in another window, that window and tab are focused. If no Salesforce tab is open, the link opens normally in a new tab.
+Clicking a Salesforce link in CRM reuses an existing Salesforce tab in the current Chrome profile, with a preference for the order's window. From a CRM order, a new or reused Salesforce tab opens immediately to the right of the order. Reusing a tab from another window brings it into the order's window. Chrome's pinning and window rules can limit tab placement.
 
 The extension also catches Salesforce links that create a new tab or window through browser navigation and folds them into the existing Salesforce tab. Chrome extensions cannot reuse tabs from another Chrome profile, an incognito session where the extension is disabled, or a separate browser application.
 
@@ -1088,7 +1109,7 @@ Dark mode and order tools remain scoped to these order routes. The separate
 list highlighter supports `/report`, `/reports`, and `/orders` list routes,
 including their embedded `/app#` forms. It only styles rows containing one
 identifiable order and matching readable production and fulfillment/due dates.
-Both list buttons use the native selectable rows in CRM's report table. The manifest injects
+The list buttons use the native selectable rows in CRM's report table. The manifest injects
 across the CRM host to reach embedded frames; `content.js` keeps its order-page
 gate. Styling exists only in screen media, so CRM printing stays light.
 

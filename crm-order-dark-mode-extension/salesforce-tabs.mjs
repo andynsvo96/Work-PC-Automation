@@ -17,6 +17,18 @@ export function isSalesforceUrl(value) {
   }
 }
 
+export function isCRMOrderUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== "https://crm2.legacy.printfly.com") return false;
+    const path = url.pathname.replace(/\/$/, "");
+    const route = path === "/app" ? url.hash.replace(/^#!?\/?/, "/").split("?")[0] : path;
+    return /^\/order\/\d{7}\/?$/.test(route);
+  } catch (_error) {
+    return false;
+  }
+}
+
 function tabSalesforceUrl(tab) {
   const candidates = [tab && tab.pendingUrl, tab && tab.url];
   return candidates.find(isSalesforceUrl) || "";

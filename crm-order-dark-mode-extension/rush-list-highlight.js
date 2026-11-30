@@ -6,6 +6,11 @@ const CRM_LIST_APPLICABLE_COLORS = new Set([
   "rgb(32, 223, 75)", "rgb(34, 236, 72)", // Native and extension neon green.
   "rgb(134, 32, 159)", "rgb(156, 39, 176)" // Purple.
 ]);
+const CRM_LIST_ISSUE_COLORS = {
+  "stock-issues": "rgb(98, 187, 192)", // CRM's Issue - Stock.
+  copyrights: "rgb(128, 0, 0)",
+  "design-issues": "rgb(0, 64, 128)"
+};
 const CRM_LIST_DATE_PATTERN = /\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))(?!\d)/g;
 const CRM_LIST_DATE_FIELDS = {
   fulfillment: {
@@ -21,7 +26,7 @@ const CRM_LIST_DATE_FIELDS = {
 };
 let crmRushListRows = new Set();
 let crmRushListRefreshQueued = false;
-let crmListSelectionBusy = false;
+let crmListActionBusy = false;
 
 function crmListDateKey(value) {
   const dates = new Set();
@@ -191,14 +196,16 @@ function crmListSelectableRows() {
   });
 }
 
-function crmListRowIsApplicable(row) {
+function crmListRowColor(row, style) {
   // Native selection/hover paints rows gray. The inline CRM status color keeps
-  // the original eligibility available even while an order is selected. Rush
-  // highlighting must never promote another status or a dimmed issue row.
+  // the original status available even while an order is selected.
+  return row.style.backgroundColor || (style || getComputedStyle(row)).backgroundColor;
+}
+
+function crmListRowIsApplicable(row) {
+  // Rush highlighting must never promote another status or a dimmed issue row.
   const style = getComputedStyle(row);
-  if (Number(style.opacity) < 1) return false;
-  const color = row.style.backgroundColor || style.backgroundColor;
-  return CRM_LIST_APPLICABLE_COLORS.has(color);
+  return Number(style.opacity) >= 1 && CRM_LIST_APPLICABLE_COLORS.has(crmListRowColor(row, style));
 }
 
 function crmListRowIsSelected(row) {
@@ -214,58 +221,81 @@ async function crmWaitForListState(ready) {
   }
 }
 
-async function crmSelectListOrders(controls, openTabs) {
-  if (crmListSelectionBusy) return;
-  crmListSelectionBusy = true;
+async function crmSelectApplicableRows(rows) {
+  const originalIds = rows.map(row => row.getAttribute("data-id"));
+  const selectedRows = new Set(rows.filter(crmListRowIsApplicable));
+  // Toggle only the rows that need to change. CRM owns selection and preview
+  // state; adding a CSS class alone would leave bulk actions out of sync.
+  for (const row of rows) {
+    const selected = selectedRows.has(row);
+    if (crmListRowIsSelected(row) === selected) continue;
+    await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
+    if (!row.isConnected || !crmIsOrderListRoute()) throw new Error("The CRM list changed. Try again on the updated list.");
+    row.dispatchEvent(new MouseEvent("click", {
+      bubbles: true, cancelable: true, view: window, button: 0,
+      ctrlKey: true, metaKey: true, shiftKey: false
+    }));
+    await crmWaitForListState(() => crmListRowIsSelected(row) === selected);
+  }
+  await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
+  const currentRows = new Set(crmListSelectableRows());
+  if (!crmIsOrderListRoute() || currentRows.size !== rows.length
+      || rows.some((row, index) => !currentRows.has(row) || row.getAttribute("data-id") !== originalIds[index]
+        || crmListRowIsApplicable(row) !== selectedRows.has(row)
+        || crmListRowIsSelected(row) !== selectedRows.has(row))) {
+    throw new Error("The CRM list changed or selection could not be verified. Try again on the updated list.");
+  }
+  return [...selectedRows];
+}
+
+const CRM_LIST_ACTION_GROUPS = [
+  ["Issue orders", [
+    { key: "stock-issues", label: "Open Stock Issues", empty: "No stock issues on this page." },
+    { key: "copyrights", label: "Open Copyrights", empty: "No copyright issues on this page." },
+    { key: "design-issues", label: "Open Design Issues", empty: "No design issues on this page." },
+    { key: "all-issues", label: "Open All Issues", title: "Open every order on this page excluded by Open Applicable.", empty: "No non-applicable orders on this page.", match: row => !crmListRowIsApplicable(row) }
+  ]],
+  ["Selected and applicable orders", [
+    { key: "selected", label: "Open Selected", empty: "No selected orders on this page.", match: crmListRowIsSelected },
+    { key: "applicable", label: "Open Applicable", title: "Select the tan, neon-green, and purple orders on this page and open them in background tabs in this window.", selectApplicable: true },
+    { key: "applicable", label: "Select Applicable", title: "Select the tan, neon-green, and purple orders on this page without opening tabs.", selectApplicable: true, selectOnly: true }
+  ]]
+];
+
+async function crmRunListAction(controls, action) {
+  if (crmListActionBusy || !crmIsOrderListRoute()) return;
+  crmListActionBusy = true;
   const buttons = controls.querySelectorAll("button");
   const status = controls.querySelector("[role='status']");
   for (const button of buttons) button.disabled = true;
-  status.textContent = "Selecting applicable orders…";
   try {
-    crmRefreshRushListRows();
-    const rows = crmListSelectableRows();
-    const originalIds = rows.map(row => row.getAttribute("data-id"));
-    const selectedRows = new Set(rows.filter(crmListRowIsApplicable));
-    // Toggle only the rows that need to change. CRM owns selection and preview
-    // state; adding a CSS class alone would leave bulk actions out of sync.
-    for (const row of rows) {
-      const selected = selectedRows.has(row);
-      if (crmListRowIsSelected(row) === selected) continue;
-      await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
-      if (!row.isConnected || !crmIsOrderListRoute()) throw new Error("The CRM list changed. Try again on the updated list.");
-      row.dispatchEvent(new MouseEvent("click", {
-        bubbles: true, cancelable: true, view: window, button: 0,
-        ctrlKey: true, metaKey: true, shiftKey: false
-      }));
-      await crmWaitForListState(() => crmListRowIsSelected(row) === selected);
+    let rows = crmListSelectableRows();
+    if (action.selectApplicable) {
+      status.textContent = "Selecting applicable orders…";
+      rows = await crmSelectApplicableRows(rows);
+    } else {
+      rows = rows.filter(action.match || (row => crmListRowColor(row) === CRM_LIST_ISSUE_COLORS[action.key]));
     }
-    await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
-    crmRefreshRushListRows();
-    const currentRows = crmListSelectableRows();
-    if (!crmIsOrderListRoute() || currentRows.length !== rows.length
-        || rows.some((row, index) => !currentRows.includes(row) || row.getAttribute("data-id") !== originalIds[index]
-          || crmListRowIsApplicable(row) !== selectedRows.has(row)
-          || crmListRowIsSelected(row) !== selectedRows.has(row))) {
-      throw new Error("The CRM list changed or selection could not be verified. Try again on the updated list.");
-    }
-    const orderIds = [...new Set(Array.from(selectedRows, row => row.getAttribute("data-id")))];
+    const orderIds = [...new Set(rows.map(row => row.getAttribute("data-id")))];
     if (!orderIds.length) {
-      status.textContent = "No tan, neon-green, or purple orders on this page.";
+      status.textContent = action.empty || "No tan, neon-green, or purple orders on this page.";
       return;
     }
-    if (!openTabs) {
+    if (action.selectOnly) {
       status.textContent = `${orderIds.length} orders selected`;
       return;
     }
     status.textContent = `Opening ${orderIds.length} orders…`;
-    const result = await chrome.runtime.sendMessage({ type: "crm-list:open-applicable", orderIds });
+    const result = await chrome.runtime.sendMessage({ type: "crm-list:open-orders", orderIds });
     if (!result?.success) throw new Error(result?.message || "Could not confirm which tabs opened. Check the tabs before trying again.");
-    status.textContent = `${orderIds.length} selected · ${result.openedOrderIds.length} tabs opened`;
+    const opened = result.openedOrderIds.length;
+    const openedMessage = `${opened} ${opened === 1 ? "tab" : "tabs"} opened`;
+    status.textContent = action.selectApplicable ? `${orderIds.length} selected · ${openedMessage}` : openedMessage;
   } catch (error) {
-    status.textContent = error.message || "Could not select applicable orders. Refresh CRM and try again.";
+    status.textContent = error.message || `Could not complete ${action.label}. Refresh CRM and try again.`;
   } finally {
-    crmListSelectionBusy = false;
-    for (const button of buttons) button.disabled = false;
+    crmListActionBusy = false;
+    for (const button of document.querySelectorAll("#crm-select-applicable-controls button")) button.disabled = false;
   }
 }
 
@@ -284,19 +314,24 @@ function crmRefreshListControls() {
   const controls = document.createElement("div");
   controls.id = "crm-select-applicable-controls";
   const actions = document.createElement("div");
-  actions.className = "crm-list-action-buttons";
-  for (const [id, label, title, openTabs] of [
-    ["crm-open-applicable-button", "Open Applicable", "Select the tan, neon-green, and purple orders on this page and open them in background tabs in this window.", true],
-    ["crm-select-applicable-button", "Select Applicable", "Select the tan, neon-green, and purple orders on this page without opening tabs.", false]
-  ]) {
-    const button = document.createElement("button");
-    button.id = id;
-    button.type = "button";
-    button.className = "btn btn-primary";
-    button.textContent = label;
-    button.title = title;
-    button.addEventListener("click", () => { void crmSelectListOrders(controls, openTabs); });
-    actions.append(button);
+  actions.className = "crm-list-action-groups";
+  for (const [label, groupActions] of CRM_LIST_ACTION_GROUPS) {
+    const group = document.createElement("div");
+    group.className = "crm-list-action-buttons";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    for (const action of groupActions) {
+      const button = document.createElement("button");
+      button.id = `crm-${action.selectOnly ? "select" : "open"}-${action.key}-button`;
+      button.type = "button";
+      button.className = "btn btn-primary";
+      button.textContent = action.label;
+      if (action.title) button.title = action.title;
+      button.disabled = crmListActionBusy;
+      button.addEventListener("click", () => { void crmRunListAction(controls, action); });
+      group.append(button);
+    }
+    actions.append(group);
   }
   const status = document.createElement("span");
   status.setAttribute("role", "status");

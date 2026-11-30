@@ -3,8 +3,8 @@ import {
   getLocalOrderProcessingStatus,
   startLocalManualOrderProcessing
 } from "./bridge.js";
-import { isSalesforceUrl, rankSalesforceTabs } from "./salesforce-tabs.mjs";
-import { openApplicableCRMOrders } from "./crm-list-tabs.mjs";
+import { isCRMOrderUrl, isSalesforceUrl, rankSalesforceTabs } from "./salesforce-tabs.mjs";
+import { openCRMListOrders } from "./crm-list-tabs.mjs";
 import { AllOrdersController } from "./all-orders.mjs";
 import { canRefreshOrderPage } from "./order-refresh.mjs";
 
@@ -24,17 +24,35 @@ async function focusTabWindow(tab) {
   }
 }
 
-async function reuseSalesforceTab(url, options = {}) {
+async function placeSalesforceTabNextToOrder(tab, orderTab) {
+  if (!orderTab || tab.id === orderTab.id) return tab;
+  const sameWindow = tab.windowId === orderTab.windowId;
+  if (sameWindow && tab.index === orderTab.index + 1) return tab;
+  // Removing a tab to the left shifts the order tab one position left.
+  const index = sameWindow && tab.index < orderTab.index ? orderTab.index : orderTab.index + 1;
+  try {
+    return await chrome.tabs.move(tab.id, { windowId: orderTab.windowId, index }) || tab;
+  } catch (_error) {
+    // Chrome can refuse moves involving special windows or a tab being dragged.
+    return tab;
+  }
+}
+
+async function openSalesforceLink(url, options) {
   if (!isSalesforceUrl(url)) {
     return { success: false, message: "The requested link is not a Salesforce URL." };
   }
 
   const tabs = await chrome.tabs.query({});
-  const candidates = rankSalesforceTabs(tabs, options);
+  const source = tabs.find(tab => tab.id === options.preferredTabId);
+  const sourceOrderTab = source && (isCRMOrderUrl(source.url) || isCRMOrderUrl(options.sourceFrameUrl)) ? source : null;
+  const windowId = source?.windowId ?? options.preferredWindowId;
+  const candidates = rankSalesforceTabs(tabs, { ...options, preferredWindowId: windowId });
   for (const candidate of candidates) {
     try {
+      const placed = await placeSalesforceTabNextToOrder(candidate, sourceOrderTab);
       const updated = await chrome.tabs.update(candidate.id, { url, active: true });
-      await focusTabWindow(updated || candidate);
+      await focusTabWindow(updated || placed);
       return { success: true, reused: true, tabId: candidate.id };
     } catch (_error) {
       // A tab can disappear between query and update. Try the next match.
@@ -42,12 +60,22 @@ async function reuseSalesforceTab(url, options = {}) {
   }
 
   if (options.createIfMissing !== true) {
+    const target = tabs.find(tab => tab.id === options.excludeTabId);
+    if (target && sourceOrderTab) {
+      const placed = await placeSalesforceTabNextToOrder(target, sourceOrderTab);
+      if (target.active && placed.windowId !== target.windowId) {
+        await chrome.tabs.update(target.id, { active: true });
+        await focusTabWindow(placed);
+      }
+    }
     return { success: true, reused: false };
   }
 
   const createOptions = { url, active: true };
-  if (Number.isInteger(options.preferredWindowId)) {
-    createOptions.windowId = options.preferredWindowId;
+  if (Number.isInteger(windowId)) createOptions.windowId = windowId;
+  if (sourceOrderTab) {
+    createOptions.index = sourceOrderTab.index + 1;
+    createOptions.openerTabId = sourceOrderTab.id;
   }
   const created = await chrome.tabs.create(createOptions);
   await focusTabWindow(created);
@@ -56,16 +84,19 @@ async function reuseSalesforceTab(url, options = {}) {
 
 async function replaceCreatedSalesforceTarget(details) {
   if (!details || !isSalesforceUrl(details.url)) return;
-  let sourceTab = null;
-  try {
-    sourceTab = await chrome.tabs.get(details.sourceTabId);
-  } catch (_error) {
-    // The source can close immediately after launching the new target.
+  let sourceFrameUrl;
+  if (details.sourceFrameId > 0) {
+    try {
+      const frame = await chrome.webNavigation.getFrame({ tabId: details.sourceTabId, frameId: details.sourceFrameId });
+      sourceFrameUrl = frame?.url;
+    } catch (_error) {
+      // The frame can disappear after opening a tab. Placement can use the top-level URL.
+    }
   }
-  const result = await reuseSalesforceTab(details.url, {
+  const result = await openSalesforceLink(details.url, {
     excludeTabId: details.tabId,
     preferredTabId: details.sourceTabId,
-    preferredWindowId: sourceTab && sourceTab.windowId,
+    sourceFrameUrl,
     createIfMissing: false
   });
   if (!result.reused) return;
@@ -107,8 +138,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .catch(error => sendResponse({ success: false, message: error.message || "Could not update All Orders." }));
     return true;
   }
-  if (message.type === "crm-list:open-applicable") {
-    openApplicableCRMOrders(message.orderIds, _sender)
+  if (message.type === "crm-list:open-orders") {
+    openCRMListOrders(message.orderIds, _sender)
       .then(sendResponse)
       .catch(() => sendResponse({ success: false, message: "Could not open the order tabs. Selection remains in the CRM list." }));
     return true;
@@ -157,10 +188,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
   if (message.type === "crm-salesforce:open-link") {
-    const sourceTab = _sender && _sender.tab;
-    reuseSalesforceTab(message.url, {
-      preferredTabId: sourceTab && sourceTab.id,
-      preferredWindowId: sourceTab && sourceTab.windowId,
+    openSalesforceLink(message.url, {
+      preferredTabId: _sender.tab?.id,
+      preferredWindowId: _sender.tab?.windowId,
+      sourceFrameUrl: _sender.url,
       createIfMissing: true
     })
       .then(sendResponse)

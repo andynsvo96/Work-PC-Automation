@@ -37,9 +37,8 @@ function clickedLink(event) {
     || (event.target && event.target.closest && event.target.closest("a[href]"));
 }
 
-// Route Salesforce links before CRM can create a duplicate tab. The service
-// worker searches the entire Chrome profile, so an existing Salesforce tab in
-// another browser window is reused and its window is brought forward.
+// Route Salesforce links before CRM can create a duplicate tab. The worker
+// reuses a tab in this Chrome profile and places it beside the CRM order.
 document.addEventListener("click", (event) => {
   if (event.button !== 0) return;
   const anchor = clickedLink(event);
