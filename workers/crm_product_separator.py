@@ -17,6 +17,7 @@ import time
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
+from pathlib import Path
 from urllib.parse import urlparse
 
 from selenium.common.exceptions import JavascriptException
@@ -38,7 +39,7 @@ from automation_runtime import (
     safe_take_screenshot,
     write_result_payload,
 )
-from runtime_paths import GENERATED_PROFILES_DIR, RESULTS_DIR, STATE_DIR
+from runtime_paths import GENERATED_PROFILES_DIR, RESULTS_DIR, STATE_DIR, write_json_atomically
 from process_locks import exclusive_process_lock
 from config import (
     CRM_SHIPPING_813_URL,
@@ -1142,18 +1143,19 @@ def _stock_state_should_auto_order_local_inventory(stock_state):
     return _stock_state_has_local_inventory_row(stock_state)
 
 
+def _separator_scan_tab(scan, number, name):
+    return next((tab for tab in scan.get("tabs") or []
+                 if int(tab.get("tab_number") or 0) == int(number)
+                 and _clean_text(tab.get("tab_name")).casefold() == _clean_text(name).casefold()), None)
+
+
 def _build_separator_plan(scan):
     tabs = scan.get("tabs") or []
-    order_stock_status = scan.get("order_stock_status") if isinstance(scan.get("order_stock_status"), dict) else {}
-    order_stock_status_state = str(order_stock_status.get("state") or "unknown")
     used_tab_names = {_clean_text(tab.get("tab_name")) for tab in tabs if _clean_text(tab.get("tab_name"))}
     max_tab_number = max([int(tab.get("tab_number") or 0) for tab in tabs] or [0])
     next_tab_number = max_tab_number + 1
     split_tabs = []
     manual_review = []
-    production_notes = []
-    manual_order_records = []
-    local_inventory_auto_order_targets = []
     custom_names_and_numbers_tabs = []
 
     for tab in tabs:
@@ -1212,7 +1214,6 @@ def _build_separator_plan(scan):
             }
         ]
         clone_offset = 1
-        created_tab_numbers = []
         for group in clone_groups:
             new_name = _next_available_incremented_name(original_name, used_tab_names, clone_offset)
             if not new_name:
@@ -1234,15 +1235,52 @@ def _build_separator_plan(scan):
                     "keep_product_names": [item.get("product_name") for item in groups[group]],
                 }
             )
-            created_tab_numbers.append(next_tab_number)
             next_tab_number += 1
             clone_offset += 1
 
+        split_tabs.append({
+            "source_tab_number": tab.get("tab_number"),
+            "source_tab_name": original_name,
+            "groups_detected": [
+                {
+                    "group": group,
+                    "group_label": GROUP_LABELS.get(group, group),
+                    "product_names": [item.get("product_name") for item in items],
+                }
+                for group, items in groups.items()
+            ],
+            "assignments": assignments,
+        })
+
+    return _plan_separator_stock({
+        "needs_split": bool(split_tabs),
+        "split_tabs": split_tabs,
+        "manual_review": manual_review,
+        "custom_names_and_numbers_present": bool(custom_names_and_numbers_tabs),
+        "custom_names_and_numbers_tabs": custom_names_and_numbers_tabs,
+    }, scan)
+
+
+def _plan_separator_stock(plan, scan):
+    order_stock_status = scan.get("order_stock_status") if isinstance(scan.get("order_stock_status"), dict) else {}
+    order_stock_status_state = str(order_stock_status.get("state") or "unknown")
+    split_tabs = []
+    manual_review = list(plan.get("manual_review") or [])
+    production_notes = []
+    manual_order_records = []
+    local_inventory_auto_order_targets = []
+    for split in plan["split_tabs"]:
+        number, name = split["source_tab_number"], split["source_tab_name"]
+        tab = _separator_scan_tab(scan, number, name)
+        if tab is None:
+            raise ManualReviewRequired(f"Product Separator could not read stock on source tab {number} ({name}).")
+        assignments = split["assignments"]
+        created_tab_numbers = [assignment["tab_number"] for assignment in assignments if assignment["source"] == "clone"]
         source_stock_state = tab.get("stock") or {}
         source_stock_ordered = str(source_stock_state.get("state") or "") in {"ordered", "ordered_header_only", "ordered_po_only"}
         target_manual_order_assignments = [item for item in assignments if item.get("source") != "original"]
         source_manual_order_vendor = _clean_text(source_stock_state.get("manual_order_vendor"))
-        source_manual_order_po = _source_manual_order_po(source_stock_state, original_name)
+        source_manual_order_po = _source_manual_order_po(source_stock_state, name)
         source_has_manual_order_row = bool(source_stock_state.get("has_po_row") or source_stock_state.get("manual_order_rows"))
         split_manual_order_records = []
         split_local_inventory_targets = []
@@ -1251,7 +1289,7 @@ def _build_separator_plan(scan):
                 for assignment in target_manual_order_assignments:
                     target = {
                         "source_tab_number": tab.get("tab_number"),
-                        "source_tab_name": original_name,
+                        "source_tab_name": name,
                         "target_tab_number": assignment.get("tab_number"),
                         "target_tab_name": assignment.get("tab_name"),
                         "target_source": assignment.get("source"),
@@ -1264,7 +1302,7 @@ def _build_separator_plan(scan):
                     {
                         "tab_number": tab.get("tab_number"),
                         "reason": "Source tab is stock ordered, but the ordered PO/vendor could not be detected for copied Manual Order records.",
-                        "source_tab_name": original_name,
+                        "source_tab_name": name,
                         "detected_po": source_manual_order_po,
                         "detected_vendor": source_manual_order_vendor,
                         "source_stock_state": source_stock_state,
@@ -1274,7 +1312,7 @@ def _build_separator_plan(scan):
                 for assignment in target_manual_order_assignments:
                     record = {
                         "source_tab_number": tab.get("tab_number"),
-                        "source_tab_name": original_name,
+                        "source_tab_name": name,
                         "target_tab_number": assignment.get("tab_number"),
                         "target_tab_name": assignment.get("tab_name"),
                         "target_source": assignment.get("source"),
@@ -1286,7 +1324,6 @@ def _build_separator_plan(scan):
         all_related_tabs = [int(tab.get("tab_number"))] + created_tab_numbers
         note = f"{_format_tab_list(all_related_tabs)} in 1 box"
         source_local_inventory = _stock_state_should_auto_order_local_inventory(source_stock_state)
-        has_copied_manual_order_records = bool(split_manual_order_records)
         source_stock_confirmed_for_box_note = bool(
             source_stock_ordered
             and (
@@ -1298,19 +1335,9 @@ def _build_separator_plan(scan):
             production_notes.append(note)
         split_tabs.append(
             {
-                "source_tab_number": tab.get("tab_number"),
-                "source_tab_name": original_name,
+                **split,
                 "source_stock_state": source_stock_state,
                 "source_stock_ordered": source_stock_ordered,
-                "groups_detected": [
-                    {
-                        "group": group,
-                        "group_label": GROUP_LABELS.get(group, group),
-                        "product_names": [item.get("product_name") for item in items],
-                    }
-                    for group, items in groups.items()
-                ],
-                "assignments": assignments,
                 "manual_order_records": split_manual_order_records,
                 "local_inventory_auto_order_targets": split_local_inventory_targets,
                 "production_note_if_stock_ordered": (
@@ -1359,7 +1386,7 @@ def _build_separator_plan(scan):
         )
 
     return {
-        "needs_split": bool(split_tabs),
+        **plan,
         "split_tabs": split_tabs,
         "manual_review": manual_review,
         "manual_review_required": bool(manual_review),
@@ -1371,8 +1398,6 @@ def _build_separator_plan(scan):
         "production_notes": production_notes,
         "manual_order_records": manual_order_records,
         "local_inventory_auto_order_targets": local_inventory_auto_order_targets,
-        "custom_names_and_numbers_present": bool(custom_names_and_numbers_tabs),
-        "custom_names_and_numbers_tabs": custom_names_and_numbers_tabs,
     }
 
 
@@ -2239,6 +2264,33 @@ def _create_split_checkpoint(order_id, plan, before):
         raise ManualReviewRequired(f"Product Separator could not record the split before saving order {order_id}.") from exc
 
 
+def _reconcile_checkpoint_stock(plan, scan, source_trimmed):
+    refreshed = _plan_separator_stock(plan, scan)
+    if refreshed["manual_review_required"]:
+        raise ManualReviewRequired(refreshed["manual_review"][0]["reason"])
+    for previous, current in zip(plan["split_tabs"], refreshed["split_tabs"]):
+        number = current["source_tab_number"]
+        for key in ("manual_order_records", "local_inventory_auto_order_targets"):
+            old_actions = previous.get(key) or []
+            new_actions = current[key]
+            if old_actions and old_actions != new_actions:
+                raise ManualReviewRequired(f"Product Separator could not confirm the original stock records on source tab {number}.")
+            if source_trimmed and new_actions and not old_actions:
+                raise ManualReviewRequired(
+                    f"Product Separator found new stock records on source tab {number} after it was trimmed. "
+                    "Review which products the PO covers before ordering stock."
+                )
+        if current["manual_order_records"] and not _clean_text(current["source_stock_state"].get("manual_order_po")):
+            raise ManualReviewRequired(f"Product Separator could not read the existing vendor PO on source tab {number}.")
+        if (not previous.get("source_stock_ordered") and current["source_stock_ordered"]
+                and not (current["manual_order_records"] or current["local_inventory_auto_order_targets"])):
+            raise ManualReviewRequired(
+                f"Product Separator found source tab {number} marked Ordered without a verifiable PO to copy. "
+                "Review the saved stock before ordering."
+            )
+    return plan if source_trimmed else refreshed
+
+
 def _stage_split_tabs(driver, plan):
     actions = []
     for split in plan["split_tabs"]:
@@ -2466,16 +2518,7 @@ def _manual_order_row_matches(row, po, vendor):
 def _manual_order_record_missing_after_scan(scan, record):
     target_tab_number = int(record.get("target_tab_number") or 0)
     target_tab_name = _clean_text(record.get("target_tab_name"))
-    target_tab = None
-    for tab in scan.get("tabs") or []:
-        tab_number = int(tab.get("tab_number") or 0)
-        tab_name = _clean_text(tab.get("tab_name"))
-        if target_tab_number and tab_number == target_tab_number:
-            target_tab = tab
-            break
-        if target_tab_name and tab_name.lower() == target_tab_name.lower():
-            target_tab = tab
-            break
+    target_tab = _separator_scan_tab(scan, target_tab_number, target_tab_name)
     if not target_tab:
         return {**record, "missing_reason": "target tab was not found after recording"}
     stock = target_tab.get("stock") or {}
@@ -2505,13 +2548,13 @@ def _verify_manual_order_records_visible_in_dom(driver, records):
         target_tab_number = int(record.get("target_tab_number") or 0)
         po = _clean_text(record.get("po"))
         vendor = _clean_text(record.get("vendor"))
-        if target_tab_number:
-            try:
-                _order_goods._activate_stock_tab(driver, target_tab_number - 1)
-                time.sleep(0.4)
-            except Exception:
-                pass
-        if po and _shipping_bypasser._crm_manual_order_row_exists(driver, po, vendor_name=vendor):
+        try:
+            tab = _order_goods._activate_stock_tab(driver, target_tab_number - 1) if target_tab_number else None
+        except Exception:
+            tab = None
+        selected_name = _shipping_bypasser._po_from_tab_label((tab or {}).get("label"))
+        if (selected_name and selected_name.casefold() == _clean_text(record.get("target_tab_name")).casefold()
+                and po and _shipping_bypasser._crm_manual_order_row_exists(driver, po, vendor_name=vendor)):
             continue
         missing.append({**record, "missing_reason": "matching Manual Order row was not visible in CRM DOM"})
     return {
@@ -2684,6 +2727,14 @@ def run_product_separator_order(
                 )
             expected_quantity_total = _split_state_quantity(before)
             report["resuming_split"] = True
+            plan = _reconcile_checkpoint_stock(plan, scan, source_trimmed=_split_state_matches(current, final))
+            report["plan"] = plan
+            if not dry_run and plan != checkpoint["plan"]:
+                checkpoint = {**checkpoint, "plan": plan}
+                try:
+                    write_json_atomically(Path(_split_checkpoint_path(resolved_order_id)), checkpoint)
+                except OSError as exc:
+                    raise ManualReviewRequired("Product Separator could not save the refreshed stock plan before editing.") from exc
 
         if not plan.get("needs_split"):
             custom_names_and_numbers_present = bool(plan.get("custom_names_and_numbers_present"))
@@ -2866,22 +2917,34 @@ def run_product_separator_order(
                 duration_seconds=round(time.monotonic() - started, 2),
             )
             return 4
-        try:
-            os.remove(_split_checkpoint_path(resolved_order_id))
-        except FileNotFoundError:
-            pass
         if plan.get("manual_order_records"):
+            record_attempted = False
             try:
-                report["manual_order_recording"] = _record_separator_manual_orders(
-                    driver,
-                    resolved_order_id,
-                    target_url,
-                    plan,
-                    login_wait_seconds=login_wait_seconds,
-                )
+                saved_scan = _last_verification_scan(verification)
+                existing = _verify_manual_order_records_persisted(saved_scan, plan["manual_order_records"])
+                if existing["verified"]:
+                    report["manual_order_recording"] = {
+                        "attempted": False, "records": plan["manual_order_records"], "state": "already_recorded",
+                    }
+                else:
+                    for record in existing["missing_records"]:
+                        number, name = record["target_tab_number"], record["target_tab_name"]
+                        tab = _separator_scan_tab(saved_scan, number, name)
+                        if tab is None or (tab.get("stock") or {}).get("has_po_row"):
+                            raise ManualReviewRequired(
+                                f"Product Separator could not confirm tab {number} ({name}) is ready for the existing PO."
+                            )
+                    record_attempted = True
+                    report["manual_order_recording"] = _record_separator_manual_orders(
+                        driver,
+                        resolved_order_id,
+                        target_url,
+                        {**plan, "manual_order_records": existing["missing_records"]},
+                        login_wait_seconds=login_wait_seconds,
+                    )
             except Exception as exc:
                 report["manual_order_recording"] = {
-                    "attempted": True,
+                    "attempted": record_attempted,
                     "records": plan.get("manual_order_records") or [],
                     "error": str(exc),
                     "error_type": type(exc).__name__,
@@ -2943,6 +3006,10 @@ def run_product_separator_order(
                     duration_seconds=round(time.monotonic() - started, 2),
                 )
                 return 4
+        try:
+            os.remove(_split_checkpoint_path(resolved_order_id))
+        except FileNotFoundError:
+            pass
         if plan.get("local_inventory_auto_order_targets"):
             try:
                 report["local_inventory_auto_ordering"] = _auto_order_local_inventory_tabs(

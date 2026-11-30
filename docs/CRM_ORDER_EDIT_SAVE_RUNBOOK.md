@@ -535,7 +535,13 @@ ID check. The next worker run loads this change.
 
 Between the two saves, CRM shows the original products and the verified copies.
 An interrupted run keeps a local checkpoint. Retry the original task to continue
-from the matching saved layout. If the saved tabs differ from the checkpoint,
+from the matching saved layout. While the source still holds all original
+products, the worker checks its current stock and saves any newly detected vendor
+PO in the checkpoint before trimming. It copies that PO to the destination as a
+CRM Manual Order and keeps the checkpoint until it verifies the record after
+reload. An existing matching record is reused on retry. A newly detected PO
+after the source has been trimmed requires review of the purchased quantities.
+If the saved tabs differ from the checkpoint,
 review the order in CRM and restore either the original layout or the intended
 final layout before retrying. Keep the checkpoint so the worker can reconcile
 the saved tabs. Main automation report runs keep running the selected tools and

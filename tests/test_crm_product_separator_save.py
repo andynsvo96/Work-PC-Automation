@@ -64,6 +64,7 @@ class ProductSeparatorSaveTests(unittest.TestCase):
         ]}
         for tab in scan["tabs"]:
             tab["groups"] = [{"group": group} for group in sorted({item["group"] for item in tab["products"]})]
+        self.scan = scan
         self.plan = separator._build_separator_plan(scan)
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -250,6 +251,62 @@ class ProductSeparatorSaveTests(unittest.TestCase):
         youth, = self.saved["designs"][4]["designItems"]
         self.assertEqual(youth["sizes"], [{"sizeCode": "YS", "quantity": 1, "pricePerPiece": 40.45}])
         self.zero_cleanup.assert_not_called()
+
+    def test_resumed_split_copies_vendor_po_that_appeared_after_checkpoint(self):
+        before = separator._split_product_state(self.driver, ORDER_ID, saved_only=True)
+        separator._create_split_checkpoint(ORDER_ID, self.plan, before)
+        self.edit(self.driver)
+        separator._stage_split_tabs(self.driver, self.plan)
+        self.save(self.driver)
+        self.reload()
+
+        stock = {
+            "state": "ordered", "has_po_row": True, "stock_status_ordered": True,
+            "manual_order_vendor": "S&S Activewear", "manual_order_po": "H-Test004-O701",
+            "manual_order_rows": [{"vendor": "S&S Activewear", "po": "H-Test004-O701"}],
+        }
+        resumed_scan = deepcopy(self.scan)
+        resumed_scan["tabs"][3]["stock"] = stock
+        resumed_scan["order_stock_status"] = {"state": "ordered"}
+        split_scan = deepcopy(resumed_scan)
+        split_scan["tabs"][3].update(quantity=2, needs_split=False)
+        split_scan["tabs"].append({"tab_number": 5, "tab_name": "H-Test005", "quantity": 1, "needs_split": False})
+        recorded_scan = deepcopy(split_scan)
+        recorded_scan["tabs"][4]["stock"] = stock
+
+        def record_po(driver, order_id, url, plan, **kwargs):
+            checkpoint = separator._load_split_checkpoint(ORDER_ID)
+            self.assertEqual(plan["manual_order_records"][0]["po"], "H-Test004-O701")
+            self.assertEqual(plan["manual_order_records"][0]["vendor"], "S&S Activewear")
+            self.assertEqual(plan["manual_order_records"][0]["target_tab_number"], 5)
+            self.assertEqual(checkpoint["plan"]["manual_order_records"][0]["po"], "H-Test004-O701")
+            raise RuntimeError("Lost response after saving the Manual Order")
+
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(separator, "_build_driver", return_value=(self.driver, None)))
+            for name in ("safe_get_with_partial_load", "_handle_login_if_needed", "_wait_for_crm_context",
+                         "_recover_not_authenticated_page", "safe_driver_quit", "safe_take_screenshot"):
+                stack.enter_context(mock.patch.object(separator, name))
+            scan = stack.enter_context(mock.patch.object(separator, "_scan_order", return_value=resumed_scan))
+            verify = stack.enter_context(mock.patch.object(separator, "_verify_split_persisted_after_save",
+                                                          return_value=({"scan_after": split_scan}, [])))
+            stack.enter_context(mock.patch.object(separator, "_split_tabs_have_screenprinting", return_value=True))
+            stack.enter_context(mock.patch.object(separator, "_append_production_notes", return_value={}))
+            record = stack.enter_context(mock.patch.object(separator, "_record_separator_manual_orders", side_effect=record_po))
+            write = stack.enter_context(mock.patch.object(separator, "_write_result"))
+
+            self.assertEqual(separator.run_product_separator_order(order_id=ORDER_ID, dry_run=False), 4)
+            self.assertEqual(write.call_args.kwargs["resolution"], "manual_order_record_failed", write.call_args.args[1])
+            self.assertIsNotNone(separator._load_split_checkpoint(ORDER_ID))
+
+            scan.return_value = recorded_scan
+            verify.return_value = ({"scan_after": recorded_scan}, [])
+            self.assertEqual(separator.run_product_separator_order(order_id=ORDER_ID, dry_run=False), 0)
+
+        record.assert_called_once()
+        self.assertEqual(len(self.submissions), 2)
+        self.assertEqual(write.call_args.kwargs["report"]["manual_order_recording"]["state"], "already_recorded")
+        self.assertIsNone(separator._load_split_checkpoint(ORDER_ID))
 
 
 if __name__ == "__main__":

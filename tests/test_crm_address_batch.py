@@ -7122,7 +7122,8 @@ class CrmProductSeparatorTests(unittest.TestCase):
             }
         ]
 
-        with mock.patch.object(crm_product_separator._order_goods, "_activate_stock_tab") as activate, mock.patch.object(
+        with mock.patch.object(crm_product_separator._order_goods, "_activate_stock_tab",
+                               return_value={"label": "H-Test002 2 - QTY: 10"}) as activate, mock.patch.object(
             crm_product_separator._shipping_bypasser,
             "_crm_manual_order_row_exists",
             return_value=True,
