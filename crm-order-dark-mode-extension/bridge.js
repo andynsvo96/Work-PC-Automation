@@ -10,6 +10,8 @@ export const LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT = `${LOCAL_ORDER_PROCESS_BASE}/
 // An older app must reject selected copyright requests, never interpret them
 // as the legacy whole-order cancellation action.
 export const LOCAL_COPYRIGHT_DESIGNS_ENDPOINT = `${LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT}/copyright-designs`;
+export const LOCAL_EMBROIDERY_PRINT_METHOD_ENDPOINT = `${LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT}/embroidery-print-method`;
+const EMBROIDERY_REACHOUTS = new Set(["oversize_emb_to_hdd", "complicated_emb_to_hdd", "complicated_emb_feedback"]);
 const REQUEST_TIMEOUT_MS = 2500;
 const QUEUE_REQUEST_TIMEOUT_MS = 20000;
 
@@ -76,8 +78,11 @@ export async function getLocalBridgeStatus() {
 
 export async function startLocalManualOrderProcessing(orderId, automation, reason = "", structuredData = {}) {
   const copyright = automation === "copyright_cancel";
+  const embroidery = EMBROIDERY_REACHOUTS.has(automation);
+  const endpoint = embroidery ? LOCAL_EMBROIDERY_PRINT_METHOD_ENDPOINT
+    : copyright ? LOCAL_COPYRIGHT_DESIGNS_ENDPOINT : LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT;
   try {
-    return await bridgeFetch(copyright ? LOCAL_COPYRIGHT_DESIGNS_ENDPOINT : LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT, {
+    return await bridgeFetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -98,6 +103,9 @@ export async function startLocalManualOrderProcessing(orderId, automation, reaso
       })
     });
   } catch (error) {
+    if (embroidery && [401, 404, 405, 503].includes(error.status)) {
+      throw new Error("Restart the local Automation app to load embroidery print-method changes, then try again. No embroidery task was queued.");
+    }
     if (copyright && [401, 404, 405, 503].includes(error.status)) {
       throw new Error("Restart the local Automation app to load copyright design selection, then try again. No copyright task was queued.");
     }

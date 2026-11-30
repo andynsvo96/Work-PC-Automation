@@ -11,14 +11,14 @@ function readEmbPrintAreas(orderScope, design) {
   const describeArea = embDesignScopeFunction(orderScope, 'setPrintAreaTemplateDescription');
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
   return (design.printAreas || []).filter(area => area && area.crudAction !== 'd').map(area => {
-      const method = area.printMethodDescription || area.methodDescription ||
-        area.printMethod?.description || area.printMethodTemplate?.description || (describe && describe(area));
-      let description = [area.description, area.printAreaDescription, area.printArea?.description,
-        area.printAreaTemplate?.description].find(value => clean(value));
-      if (!description && describeArea) {
-        try { description = describeArea(area); } catch (_) {}
-      }
-      return { area, description: clean(description), method: clean(method) };
+    const method = area.printMethodDescription || area.methodDescription ||
+      area.printMethod?.description || area.printMethodTemplate?.description || (describe && describe(area));
+    let description = [area.description, area.printAreaDescription, area.printArea?.description,
+      area.printAreaTemplate?.description].find(value => clean(value));
+    if (!description && describeArea) {
+      try { description = describeArea(area); } catch (_) {}
+    }
+    return { area, description: clean(description), method: clean(method) };
   });
 }
 

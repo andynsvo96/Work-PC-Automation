@@ -13680,16 +13680,20 @@ CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["copyright_cancel"].update({
 })
 
 
-for _emb_key in ("complicated_emb_to_hdd", "complicated_emb_feedback", "oversize_emb_to_hdd"):
+_EMBROIDERY_REACHOUT_PROCESSES = ("complicated_emb_to_hdd", "complicated_emb_feedback", "oversize_emb_to_hdd")
+
+for _emb_key in _EMBROIDERY_REACHOUT_PROCESSES:
     CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[_emb_key].update({
         "structured_request": True,
         "request_validator": lambda data, process_key=_emb_key: _normalize_embroidery_reachout_request(data, process_key),
         "task_arguments": lambda order_id, reason="", request_data=None, process_key=_emb_key: {
             "order_id": order_id, "process": process_key, "reason": str(reason or "").strip(),
-            **(request_data or {}),
+            "designs": (request_data or {}).get("designs"),
+            **({"print_method": request_data["print_method"]} if "print_method" in (request_data or {}) else {}),
         },
         "runner": lambda order_id, reason="", request_data=None, progress_callback=None, process_key=_emb_key: run_crm_sheet_scanner_order_queued(
-            order_id, process_key, reason, **(request_data or {}),
+            order_id, process_key, reason, designs=(request_data or {}).get("designs"),
+            **({"print_method": request_data["print_method"]} if "print_method" in (request_data or {}) else {}),
         ),
     })
 
@@ -15019,6 +15023,7 @@ def enforce_app_access_security():
         "/api/extension/bridge/process-order/status",
         "/api/extension/bridge/process-order/manual",
         "/api/extension/bridge/process-order/manual/copyright-designs",
+        "/api/extension/bridge/process-order/manual/embroidery-print-method",
     }
     if request.path in public_paths:
         return None
@@ -15242,6 +15247,7 @@ def api_chrome_extension_bridge_process_order_status():
 
 @app.route("/api/extension/bridge/process-order/manual", methods=["POST", "OPTIONS"])
 @app.route("/api/extension/bridge/process-order/manual/copyright-designs", methods=["POST", "OPTIONS"])
+@app.route("/api/extension/bridge/process-order/manual/embroidery-print-method", methods=["POST", "OPTIONS"])
 def api_chrome_extension_bridge_manual_process_order():
     if request.method == "OPTIONS":
         return _extension_bridge_response({"success": True})
@@ -15250,6 +15256,10 @@ def api_chrome_extension_bridge_manual_process_order():
     data = request.get_json(silent=True) or {}
     if request.path.endswith("/copyright-designs") and data.get("automation") != "copyright_cancel":
         return _extension_bridge_response({"success": False, "message": "This endpoint requires a copyright design selection."}, 409)
+    if request.path.endswith("/embroidery-print-method") and (
+        data.get("automation") not in _EMBROIDERY_REACHOUT_PROCESSES or "print_method" not in data
+    ):
+        return _extension_bridge_response({"success": False, "message": "Choose an embroidery reachout and one print method."}, 409)
     ok, message, task = queue_crm_extension_manual_order_run(
         data.get("order_id"),
         data.get("automation"),

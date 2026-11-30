@@ -8,6 +8,15 @@ except ImportError:
     from complicated_emb import normalize_designs as normalize_design_names, replace_email_body_pattern
 
 
+PRINT_METHODS = {"hd_digital": "HD Digital", "screen_printing": "Screen Printing"}
+
+
+def normalize_print_method(value):
+    if not isinstance(value, str) or value not in PRINT_METHODS:
+        raise ValueError("Choose one print method: HD Digital or Screen Printing.")
+    return value
+
+
 _DESIGN_TOKEN = r"\[\s*DESIGN\s*\]"
 # Keep the capture compatible with both Python re and JavaScript RegExp.
 # Salesforce templates may wrap the Design Name in straight or smart quotes.
@@ -44,11 +53,89 @@ def normalize_designs(designs, workflow="Oversize EMB"):
     return names
 
 
-def _read_methods(driver):
+def _embroidery_reader_script():
     folder = Path(__file__).resolve().parents[1] / "crm-order-dark-mode-extension"
-    script = "\n".join((folder / name).read_text(encoding="utf-8")
-                       for name in ("order-scan-reader.js", "emb-design-reader.js"))
-    return driver.execute_script(script + "\nreturn readEmbDesignMethods();") or []
+    return "\n".join((folder / name).read_text(encoding="utf-8")
+                     for name in ("order-scan-reader.js", "emb-design-reader.js"))
+
+
+def _read_methods(driver):
+    return driver.execute_script(_embroidery_reader_script() + "\nreturn readEmbDesignMethods();") or []
+
+
+def print_method_state(driver, order_id, designs, print_method, *, original=None):
+    """Inspect the saved areas, or apply the same plan to the verified edit resource."""
+    import crm_product_separator as separator
+
+    return separator._order_scope(driver, _embroidery_reader_script() + r"""
+        const [orderId, selections, target, original] = arguments;
+        if (String(r.id) !== orderId || !Array.isArray(r.designs) || s.saving || s.savingOrder ||
+            Boolean(s.editMode) !== Boolean(original)) {
+          throw new Error('Could not verify the CRM order and its edit state for the print-method change.');
+        }
+        const methodKey = label => {
+          const key = label.toLowerCase().replace(/[\s_-]+/g, '');
+          if (key === 'hdd' || key === 'hddigital') return 'hd_digital';
+          if (key === 'screenprint' || key === 'screenprinting') return 'screen_printing';
+          return label.toLowerCase();
+        };
+        function collect() {
+          return r.designs.map((design, index) => {
+            if (!design || design.crudAction === 'd') return null;
+            const tab = index + 1;
+            const name = CRMOrderScanReader.designName(design);
+            const areas = readEmbPrintAreas(s, design);
+            const selection = selections.find(row => row.tab_number === tab);
+            if (selection) {
+              if (name && name !== selection.design_name) throw new Error(`Design Name changed on tab ${tab}.`);
+              for (const location of selection.print_areas) {
+                const matching = areas.filter(area => area.description.toLowerCase() === location.toLowerCase());
+                if (matching.length !== 1 || matching[0].description !== location || !matching[0].method) {
+                  throw new Error(`Print area ${location} changed or is ambiguous on tab ${tab}.`);
+                }
+              }
+            }
+            return { id: String(design.id ?? ''), name, areas: areas.map(({area, description, method}) => ({
+              area, description, selected: Boolean(selection?.print_areas.includes(description)),
+              id: String(area.id ?? ''), method: methodKey(method),
+              methodId: String(area.printMethodId ?? area.printMethod?.id ?? area.printMethodTemplate?.id ?? '')
+            })) };
+          });
+        }
+        const snapshot = entries => entries.map(row => row && ({...row, areas: row.areas.map(({area, ...state}) => state)}));
+        const entries = collect();
+        if (selections.some(row => !entries[row.tab_number - 1])) throw new Error('A selected design tab is unavailable.');
+        const before = snapshot(entries);
+        const changes = entries.flatMap(row => row?.areas || []).filter(area => area.selected && area.method !== target);
+        if (!original) return { areas: before, change_count: changes.length };
+        if (JSON.stringify(before) !== JSON.stringify(original)) {
+          throw new Error('CRM design tabs or print areas changed while opening Edit Order.');
+        }
+        let statics = s;
+        while (statics && !statics.STATICS) statics = statics.$parent;
+        const methods = (statics?.STATICS || window.STATICS)?.printMethods || [];
+        const matches = methods.filter(method => methodKey(String(method?.description || '')) === target);
+        const update = embDesignScopeFunction(s, 'updateAreaMethod');
+        if (!update || matches.length !== 1 || !matches[0].id) {
+          throw new Error('CRM does not expose a unique option for the selected print method.');
+        }
+        const method = matches[0];
+        for (const row of before) {
+          for (const area of row?.areas || []) {
+            if (!area.selected || area.method === target) continue;
+            area.method = target;
+            area.methodId = String(method.id);
+          }
+        }
+        runInAngular(s, () => {
+          for (const {area} of changes) update(area, method);
+        });
+        const after = snapshot(collect());
+        if (JSON.stringify(after) !== JSON.stringify(before)) {
+          throw new Error('CRM did not stage the selected print-method changes as expected.');
+        }
+        return { areas: after, change_count: changes.length };
+    """, order_id, designs, normalize_print_method(print_method), original)
 
 
 def resolve_designs(driver, selections=None, workflow="Oversize EMB", allow_legacy=False):

@@ -7453,7 +7453,7 @@ def _requires_salesforce_refund_case(payment):
     return _has_positive_payment_amount(payment) and not _is_stripe_payment(payment)
 
 
-def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, design_tab_count=None):
+def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, design_tab_count=None, print_method=None):
     if designs is not None and process.key in (COMPLICATED_EMB_TO_HDD_PROCESS.key, COMPLICATED_EMB_FEEDBACK_PROCESS.key):
         from complicated_emb import normalize_designs
         numbers = [str(row["tab_number"]) for row in normalize_designs(designs)]
@@ -7466,7 +7466,10 @@ def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, d
             first_line = f"Tabs {tabs} are Complicated Embroidery"
         if process.key == COMPLICATED_EMB_FEEDBACK_PROCESS.key:
             return f"{first_line}\nEmailed txted"
-        return f"{first_line}\nSwitched to HDD to keep the details. Emailed"
+        method = "Screen Printing" if print_method == "screen_printing" else "HDD"
+        return f"{first_line}\nSwitched to {method} to keep the details. Emailed"
+    if process.key == OVERSIZE_EMB_TO_HDD_PROCESS.key and print_method == "screen_printing":
+        return "Oversize embroidery. Switched to Screen Printing to keep the design size. Emailed"
     if process.fixed_sales_note:
         return process.fixed_sales_note
     clean_reason = _clean_text(reason)
@@ -7481,7 +7484,8 @@ def _copyright_cancel_sales_note(reason):
     return _cancel_sales_note(reason, COPYRIGHT_CANCEL_PROCESS)
 
 
-def _append_copyright_cancel_sales_note(driver, reason, dry_run=False, process=COPYRIGHT_CANCEL_PROCESS, designs=None):
+def _append_copyright_cancel_sales_note(driver, reason, dry_run=False, process=COPYRIGHT_CANCEL_PROCESS, designs=None,
+                                       print_method=None):
     design_tab_count = None
     if designs is not None and process.key in (COMPLICATED_EMB_TO_HDD_PROCESS.key, COMPLICATED_EMB_FEEDBACK_PROCESS.key):
         # Count the whole order, not just the selected designs: one selected tab
@@ -7490,7 +7494,7 @@ def _append_copyright_cancel_sales_note(driver, reason, dry_run=False, process=C
             driver,
             "return (r.designs || []).filter(design => design && design.crudAction !== 'd').length;",
         )
-    note = _cancel_sales_note(reason, process, designs=designs, design_tab_count=design_tab_count)
+    note = _cancel_sales_note(reason, process, designs=designs, design_tab_count=design_tab_count, print_method=print_method)
     existing = _order_scope(
         driver,
         """
@@ -7498,7 +7502,7 @@ def _append_copyright_cancel_sales_note(driver, reason, dry_run=False, process=C
         """,
     )
     matching_notes = [note]
-    if design_tab_count == 1:
+    if design_tab_count == 1 and print_method != "screen_printing":
         # Keep retries compatible with the original single-order note format.
         matching_notes.append(process.fixed_sales_note)
     if any(candidate and candidate.lower() in str(existing or "").lower() for candidate in matching_notes):
@@ -7745,10 +7749,12 @@ def _apply_order_status(driver, status_text, dry_run=False, search_text=None):
     )
 
 
-def _prepare_no_cancel_crm_action(driver, reason, dry_run=False, process=COMPLICATED_EMB_TO_HDD_PROCESS, designs=None):
+def _prepare_no_cancel_crm_action(driver, reason, dry_run=False, process=COMPLICATED_EMB_TO_HDD_PROCESS, designs=None,
+                                  print_method=None):
     sales_note_result = _append_copyright_cancel_sales_note(
         driver, reason, dry_run=dry_run, process=process,
         **({"designs": designs} if designs is not None else {}),
+        **({"print_method": print_method} if print_method is not None else {}),
     )
     status_result = None
     if process.key == COPYRIGHT_REACHOUT_PROCESS.key:
@@ -9043,6 +9049,38 @@ def _sheet_scanner_email_error(details):
     return ""
 
 
+def _apply_embroidery_print_method(driver, order_url, order_id, designs, print_method, *, dry_run, login_wait_seconds):
+    from oversize_emb import PRINT_METHODS, print_method_state
+
+    current = print_method_state(driver, order_id, designs, print_method)
+    change_count = current["change_count"]
+    result = {
+        "method": PRINT_METHODS[print_method],
+        "designs": designs,
+        "changed_area_count": 0,
+        "verified": not change_count,
+        "dry_run": bool(dry_run),
+    }
+    if dry_run:
+        return {**result, "planned_area_count": change_count}
+    if not change_count:
+        return result
+
+    _publish_status(f"Saving selected print areas as {result['method']} for order {order_id}.",
+                    stage="crm_print_method", order_id=order_id)
+    _product_separator._enter_edit_mode(driver)
+    staged = print_method_state(driver, order_id, designs, print_method, original=current["areas"])
+    _save_order_and_wait(driver)
+    safe_get_with_partial_load(driver, order_url, f"Verify saved print areas for CRM order {order_id}")
+    _login_to_crm_if_needed(driver, order_url, login_wait_seconds=login_wait_seconds)
+    _switch_to_crm_app_frame(driver)
+    _wait_for_order_scope(driver, order_id=order_id)
+    saved = print_method_state(driver, order_id, designs, print_method)
+    if saved["change_count"] or saved["areas"] != staged["areas"]:
+        raise CopyrightCancelError(f"Could not verify saved {result['method']} changes for order {order_id}. Review the CRM print areas before retrying.")
+    return {**result, "changed_area_count": change_count, "verified": True}
+
+
 def process_single_order(
     order_id,
     reason,
@@ -9056,8 +9094,18 @@ def process_single_order(
     keep_browser_open=False,
     keep_browser_open_on_error=False,
     designs=None,
+    print_method=None,
 ):
     process = _cancel_process_for_key(process) if isinstance(process, str) else process
+    if print_method is not None:
+        from oversize_emb import normalize_designs, normalize_print_method
+
+        print_method = normalize_print_method(print_method)
+        if process.key not in (OVERSIZE_EMB_TO_HDD_PROCESS.key, COMPLICATED_EMB_TO_HDD_PROCESS.key,
+                               COMPLICATED_EMB_FEEDBACK_PROCESS.key):
+            raise CopyrightCancelError("A print-method change requires an embroidery reachout.")
+        workflow = "Oversize EMB" if process.key == OVERSIZE_EMB_TO_HDD_PROCESS.key else "Complicated EMB"
+        designs = normalize_designs(designs, workflow=workflow)
     if process.key == AUTO_SPLITTER_PROCESS.key:
         return process_auto_splitter_order(
             order_id,
@@ -9128,13 +9176,22 @@ def process_single_order(
             from complicated_emb import resolve_print_designs
             designs = resolve_print_designs(driver, designs)
         if not process.cancel_and_refund:
+            print_method_result = None
+            if print_method is not None:
+                print_method_result = _apply_embroidery_print_method(
+                    driver, order_url, order_id, designs, print_method,
+                    dry_run=dry_run, login_wait_seconds=login_wait_seconds,
+                )
             crm_action = _prepare_no_cancel_crm_action(
                 driver,
                 reason,
                 dry_run=dry_run,
                 process=process,
                 **({"designs": designs} if designs is not None else {}),
+                **({"print_method": print_method} if print_method is not None else {}),
             )
+            if print_method_result is not None:
+                crm_action["print_method"] = print_method_result
             salesforce = _prepare_and_maybe_send_salesforce_email(
                 driver,
                 crm_handle,
@@ -9637,6 +9694,7 @@ def run_process_order(args):
             keep_browser_open_on_error=args.keep_browser_open_on_error,
             **({"designs": json.loads(args.copyright_designs_json)} if args.process == COPYRIGHT_CANCEL_PROCESS.key and getattr(args, "copyright_designs_json", "")
                else {"designs": json.loads(args.emb_designs_json)} if getattr(args, "emb_designs_json", "") else {}),
+            **({"print_method": args.emb_print_method} if getattr(args, "emb_print_method", None) is not None else {}),
         )
         email_error = _sheet_scanner_email_error(details)
         cleared_sheet_row = None
@@ -10165,7 +10223,8 @@ def main(argv=None):
     parser.add_argument("--order-id", default="")
     parser.add_argument("--order-url", default="")
     parser.add_argument("--reason", default="", help="Required for full cancellation processing; written to CRM Sales Notes.")
-    parser.add_argument("--emb-designs-json", default="", help="Selected embroidery tabs, Design Names, and Oversize EMB print areas from the extension.")
+    parser.add_argument("--emb-designs-json", default="", help="Selected embroidery tabs, Design Names, and print areas from the extension.")
+    parser.add_argument("--emb-print-method", help="Print method to apply to the selected reachout areas before emailing.")
     parser.add_argument("--copyright-designs-json", default="", help="Complete copyright design scan and selected stable design IDs from the extension.")
     parser.add_argument("--process", choices=sorted(CANCEL_PROCESSES_BY_KEY), default=COPYRIGHT_CANCEL_PROCESS.key)
     parser.add_argument("--limit", type=int, default=0)
@@ -10203,6 +10262,8 @@ def main(argv=None):
     parser.add_argument("--visible", action="store_true")
     parser.add_argument("--result-file", default=RESULT_FILE)
     args = parser.parse_args(argv)
+    if args.emb_print_method is not None and args.action != "process_order":
+        parser.error("--emb-print-method requires --action process_order.")
     args.dry_run = bool(args.dry_run and not args.real)
     global PROFILE_DIR_OVERRIDE
     PROFILE_DIR_OVERRIDE = str(args.profile_dir or "").strip()
