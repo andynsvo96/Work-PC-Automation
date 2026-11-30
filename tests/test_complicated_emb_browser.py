@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
@@ -11,6 +12,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workers"))
 import complicated_emb
+import crm_copyright_cancel as worker
 import oversize_emb
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +72,7 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
                 self.assertEqual(self.driver.execute_script("return window.queued.map(item => item.key)"), expected)
                 if expected:
                     self.assertEqual(self.driver.execute_script("return window.queued[0].data.designs"), [{"tab_number": 2, "design_name": "Schuti Hats", "print_areas": ["Back"]}])
+                    self.assertEqual(self.driver.execute_script("return window.queued[0].data.print_method"), "hd_digital")
                 self.assertFalse(self.driver.find_elements(By.CSS_SELECTOR, '[role="dialog"]'))
 
     def test_stock_swap_queues_one_reachout_without_a_product_or_reason_picker(self):
@@ -104,7 +107,9 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
         for checkbox in self.driver.find_elements(By.CSS_SELECTOR, 'input[data-emb-tab]'):
             checkbox.click()
         yes.click()
-        self.assertEqual(self.driver.execute_script('return window.queued'), [{"key": "complicated_emb_feedback", "data": {"designs": designs}}])
+        self.assertEqual(self.driver.execute_script('return window.queued'), [{
+            "key": "complicated_emb_feedback", "data": {"designs": designs, "print_method": "hd_digital"},
+        }])
 
     def test_embroidery_pickers_queue_only_selected_areas_with_their_designs(self):
         designs = [
@@ -117,6 +122,16 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
             with self.subTest(key=key, label=label):
                 self.show_popup(designs, key=key)
                 queue = self.driver.find_element(By.XPATH, f'//button[text()="{label}"]')
+                hd = self.driver.find_element(By.CSS_SELECTOR, 'input[value="hd_digital"]')
+                screen = self.driver.find_element(By.CSS_SELECTOR, 'input[value="screen_printing"]')
+                self.assertTrue(hd.is_selected())
+                self.assertFalse(screen.is_selected())
+                screen.click()
+                self.assertTrue(screen.is_selected())
+                self.assertFalse(hd.is_selected())
+                hd.click()
+                self.assertFalse(screen.is_selected())
+                screen.click()
                 self.assertEqual(queue.is_enabled(), key == "oversize_emb_to_hdd")
                 if key != "oversize_emb_to_hdd":
                     self.driver.find_element(By.CSS_SELECTOR, 'input[data-emb-tab="1"][data-emb-area="1"]').click()
@@ -124,7 +139,7 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
                 self.assertTrue(queue.is_enabled())
                 queue.click()
                 self.assertEqual(self.driver.execute_script('return window.queued'), [{
-                    "key": expected_key, "data": {"designs": [
+                    "key": expected_key, "data": {"print_method": "screen_printing", "designs": [
                         {**designs[0], "print_areas": ["Back"]}, designs[1],
                     ]},
                 }])
@@ -160,11 +175,62 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
         self.assertTrue(queue.is_enabled())
         queue.click()
         self.assertEqual(self.driver.execute_script('return window.queued'), [{
-            "key": "oversize_emb_to_hdd", "data": {"designs": [
+            "key": "oversize_emb_to_hdd", "data": {"print_method": "hd_digital", "designs": [
                 {**designs[0], "print_areas": ["Front-left Chest"]},
                 {**designs[1], "print_areas": ["Back"]},
             ]},
         }])
+
+    def load_print_method_fixture(self):
+        url = (ROOT / 'tests/fixtures/all_tabs_crm.html').as_uri()
+        self.driver.get(url)
+        self.driver.execute_script(r"""
+            const order = makeResource([['Front'], ['Front', 'Back']]);
+            order.productionNotes = 'Keep these notes';
+            order.designs.forEach((design, index) => {
+              design.name = `Logo ${index + 1}`;
+              design.printAreas.forEach(area => {
+                area.printMethodDescription = 'Embroidery';
+                area.printMethodId = 2;
+              });
+            });
+            localStorage.setItem('all-tabs-fixture-resource', JSON.stringify(order));
+        """)
+        self.driver.refresh()
+        return url
+
+    def test_worker_saves_only_selected_print_methods_and_reuses_verified_changes(self):
+        url = self.load_print_method_fixture()
+        selections = [{"tab_number": 1, "design_name": "Logo 1", "print_areas": ["Front"]},
+                      {"tab_number": 2, "design_name": "Logo 2", "print_areas": ["Back"]}]
+        original = self.driver.execute_script('return resource;')
+        with mock.patch.object(worker, '_login_to_crm_if_needed'), mock.patch.object(worker, '_publish_status'):
+            for method, label, method_id in (('screen_printing', 'Screen Printing', 3), ('hd_digital', 'HD Digital', 1)):
+                with self.subTest(method=method):
+                    apply = lambda dry_run: worker._apply_embroidery_print_method(
+                        self.driver, url, '1234567', selections, method, dry_run=dry_run, login_wait_seconds=0)
+                    self.assertEqual(apply(True)['planned_area_count'], 2)
+                    self.assertFalse(self.driver.execute_script('return orderScope.editMode;'))
+                    result = apply(False)
+                    self.assertTrue(result['verified'])
+                    self.assertEqual(result['changed_area_count'], 2)
+                    for tab, index in ((0, 0), (1, 1)):
+                        original['designs'][tab]['printAreas'][index].update(
+                            printMethodDescription=label, printMethodId=method_id)
+                    self.assertEqual(self.driver.execute_script('return resource;'), original)
+                    self.assertEqual(apply(False)['changed_area_count'], 0)
+                    self.assertEqual(self.driver.execute_script('return saveCount;'), 0)
+
+    def test_worker_rejects_a_save_that_only_changes_the_editor(self):
+        url = self.load_print_method_fixture()
+        self.driver.execute_script('orderScope.saveOrder = function() { this.editMode = false; renderNative(); };')
+        selections = [{"tab_number": 2, "design_name": "Logo 2", "print_areas": ["Back"]}]
+        with mock.patch.object(worker, '_login_to_crm_if_needed'), mock.patch.object(worker, '_publish_status'), \
+             self.assertRaisesRegex(worker.CopyrightCancelError, 'Could not verify saved Screen Printing'):
+            worker._apply_embroidery_print_method(
+                self.driver, url, '1234567', selections, 'screen_printing', dry_run=False, login_wait_seconds=0)
+        self.assertEqual(self.driver.execute_script('return resource.designs[1].printAreas[1].printMethodDescription;'),
+                         'Embroidery')
 
     def test_oversize_replacement_preserves_rich_text_and_correct_pairing(self):
         designs = [{"tab_number": 1, "design_name": 'A & <Hat> $&', "print_areas": ["Back"]},
@@ -209,7 +275,10 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
         self.assertTrue(no.is_enabled())
         no.click()
         self.assertEqual(self.driver.execute_script('return window.queued'), [{
-            "key": "complicated_emb_to_hdd", "data": {"designs": [{"tab_number": 1, "design_name": "Omc", "print_areas": ["Back"]}]},
+            "key": "complicated_emb_to_hdd", "data": {
+                "designs": [{"tab_number": 1, "design_name": "Omc", "print_areas": ["Back"]}],
+                "print_method": "hd_digital",
+            },
         }])
 
     def test_rich_text_replacement_preserves_links_and_literal_names(self):

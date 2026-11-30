@@ -77,12 +77,16 @@ class ParallelOrderRequestTests(unittest.TestCase):
         for automation, flag in (("copyright_cancel", "--copyright-designs-json"), ("complicated_emb_feedback", "--emb-designs-json"),
                                  ("oversize_emb_to_hdd", "--emb-designs-json")):
             original = self.task(automation)
+            if automation != "copyright_cancel":
+                original["execution_descriptor"]["arguments"]["request_data"]["print_method"] = "screen_printing"
             request = parallel_order_request(original)
             filename, args = worker_invocation(request, "isolated-profile", "isolated-result.json")
             self.assertEqual(filename, "crm_copyright_cancel.py")
             self.assertEqual(args[args.index("--action") + 1], "process_order")
             self.assertEqual(args[args.index("--order-id") + 1], "1000001")
             self.assertEqual(json.loads(args[args.index(flag) + 1]), request["request_data"]["designs"])
+            if automation != "copyright_cancel":
+                self.assertEqual(args[args.index("--emb-print-method") + 1], "screen_printing")
             request["request_data"]["designs"]["selected_design_ids"].clear()
             self.assertEqual(original["execution_descriptor"]["arguments"]["request_data"]["designs"]["selected_design_ids"], ["order-design:12"])
 

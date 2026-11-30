@@ -15,6 +15,20 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Embroidery reachout print methods - 1.8.24
+
+In **Reachout > Oversize EMB to HDD** or **Reachout > Complicated EMB**, select
+the affected print areas and choose **HD Digital** (the default) or **Screen
+Printing**. One method applies to all checked areas. The worker saves the
+change in CRM and reloads the order to verify it before sending the Salesforce
+email. An unverified save stops the task for review before email. Retrying the
+original task keeps its method and area selections. If the selected areas already
+have the requested method, the worker proceeds with the existing email receipt
+checks. Both Complicated EMB feedback choices use the same print-method selection.
+
+Restart the local Automation app, reload CRM Order Assistant at
+`chrome://extensions`, and refresh the open CRM order pages after saving any edits.
+
 ## CRM list buttons and Salesforce placement - 1.8.23
 
 CRM lists show two groups below **Show Images & Sizes**. Each opening action
@@ -1269,8 +1283,8 @@ including feedback templates, remain supported.
 
 The worker rechecks each selection before processing and stops if its name or
 area changed, the tab is unavailable, or its print methods cannot be read.
-A change to another readable print method is allowed. Older queued requests
-without area selections can resolve one unambiguous area per selected design;
+Choose the replacement method in the [print method picker](#embroidery-reachout-print-methods---1824).
+Older queued requests without area selections can resolve one unambiguous area per selected design;
 multiple areas stop for selection through the extension. Sheets Scanner runs
 without design selections require one available design with one area.
 
@@ -1296,7 +1310,7 @@ mixed-method designs remain available after switching from embroidery. **Front**
 and **Back** areas start checked across every scanned design. Chest areas,
 including **Front-left Chest** and **Front-right Chest**, and other locations
 start unchecked, even when they are the only area. Adjust the affected area(s)
-under each Design Name as needed, then select **Queue task**.
+under each Design Name as needed, choose the replacement method, then select **Queue task**.
 The scan returns you to the design tab that was open before scanning.
 
 The `[AUTO] Oversize Embroidery` template must contain `[PRINT] for [DESIGN]` or

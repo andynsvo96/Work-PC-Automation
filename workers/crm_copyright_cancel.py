@@ -9078,7 +9078,7 @@ def _apply_embroidery_print_method(driver, order_url, order_id, designs, print_m
     saved = print_method_state(driver, order_id, designs, print_method)
     if saved["change_count"] or saved["areas"] != staged["areas"]:
         raise CopyrightCancelError(f"Could not verify saved {result['method']} changes for order {order_id}. Review the CRM print areas before retrying.")
-    return {**result, "changed_area_count": change_count, "verified": True}
+    return {**result, "changed_area_count": staged["change_count"], "verified": True}
 
 
 def process_single_order(

@@ -59,6 +59,23 @@ class OversizeEmbTests(unittest.TestCase):
         self.assertFalse(ok)
         enqueue.assert_not_called()
 
+    def test_serial_and_cli_dispatch_keep_the_selected_print_method(self):
+        key = "oversize_emb_to_hdd"
+        selection = {"designs": DESIGNS, "print_method": "screen_printing"}
+        with mock.patch.object(server, "run_crm_sheet_scanner_order_queued") as run:
+            server.CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[key]["runner"]("1234567", "", selection)
+        run.assert_called_once_with("1234567", key, "", **selection)
+        with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run, \
+             mock.patch.object(server, "_persist_crm_mass_emailer_run_result"):
+            server.run_crm_sheet_scanner_order_queued("1234567", key, **selection)
+        args = run.call_args.args[1]
+        self.assertEqual(args[args.index("--emb-print-method") + 1], "screen_printing")
+        with mock.patch.object(worker, "process_single_order", return_value={"order_id": "1234567"}) as process, \
+             mock.patch.object(worker, "_write_result"):
+            worker.main(args)
+        self.assertEqual(process.call_args.kwargs["print_method"], "screen_printing")
+        self.assertEqual(process.call_args.kwargs["designs"], DESIGNS)
+
     def test_worker_rechecks_names_and_selected_areas(self):
         metadata = [{"tab_number": 2, "eligible": True, "print_areas": [
             {"description": "Front-left Chest", "method": "Embroidery"},
@@ -167,6 +184,42 @@ class OversizeEmbTests(unittest.TestCase):
                 worker.send_salesforce_email_single_order("1234567", process="oversize_emb_to_hdd", designs=DESIGNS)
                 resolve.assert_called_once_with(driver, DESIGNS)
                 self.assertEqual(email.call_args.kwargs["designs"], DESIGNS)
+
+    def test_only_verified_print_method_changes_reach_the_note_and_email_steps(self):
+        for process in (worker.OVERSIZE_EMB_TO_HDD_PROCESS, worker.COMPLICATED_EMB_TO_HDD_PROCESS,
+                        worker.COMPLICATED_EMB_FEEDBACK_PROCESS):
+            for saved in (True, False):
+                with self.subTest(process=process.key, saved=saved), ExitStack() as stack:
+                    driver = mock.Mock(current_window_handle="crm-tab")
+                    for name in ("safe_get_with_partial_load", "_login_to_crm_if_needed", "_switch_to_crm_app_frame",
+                                 "_wait_for_order_scope", "safe_driver_quit", "safe_take_screenshot",
+                                 "_activate_crm_context", "_apply_order_status"):
+                        stack.enter_context(mock.patch.object(worker, name))
+                    stack.enter_context(mock.patch.object(worker, "_open_driver", return_value=driver))
+                    stack.enter_context(mock.patch.object(worker, "_wait_for_crm_contact_info",
+                                                          return_value={"email": "buyer@example.test"}))
+                    stack.enter_context(mock.patch.object(oversize_emb, "resolve_designs", return_value=DESIGNS))
+                    stack.enter_context(mock.patch.object(complicated_emb, "resolve_print_designs", return_value=DESIGNS))
+                    calls = mock.Mock()
+                    calls.attach_mock(stack.enter_context(mock.patch.object(worker, "_apply_embroidery_print_method")), "save")
+                    calls.attach_mock(stack.enter_context(mock.patch.object(worker, "_prepare_no_cancel_crm_action")), "note")
+                    calls.attach_mock(stack.enter_context(mock.patch.object(worker, "_prepare_and_maybe_send_salesforce_email")), "email")
+                    calls.save.return_value = {"verified": True}
+                    calls.note.return_value = {}
+                    calls.email.return_value = {"sent": True}
+                    if saved:
+                        result = worker.process_single_order("1234567", "", dry_run=False, process=process,
+                                                             designs=DESIGNS, print_method="screen_printing")
+                        self.assertTrue(result["crm_action"]["print_method"]["verified"])
+                        self.assertEqual([call[0] for call in calls.mock_calls], ["save", "note", "email"])
+                        self.assertEqual(calls.note.call_args.kwargs["print_method"], "screen_printing")
+                    else:
+                        calls.save.side_effect = worker.CopyrightCancelError("Unverified save")
+                        with self.assertRaisesRegex(worker.CopyrightCancelError, "Unverified save"):
+                            worker.process_single_order("1234567", "", dry_run=False, process=process,
+                                                        designs=DESIGNS, print_method="screen_printing")
+                        calls.note.assert_not_called()
+                        calls.email.assert_not_called()
 
 
 if __name__ == "__main__":

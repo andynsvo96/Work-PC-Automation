@@ -13650,10 +13650,11 @@ for _process_key, _process_automation in CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOM
 
 
 def _normalize_embroidery_reachout_request(data, process):
+    from workers.complicated_emb import normalize_print_designs
     from workers.oversize_emb import normalize_designs, normalize_print_method
     data = data or {}
-    workflow = "Oversize EMB" if process == "oversize_emb_to_hdd" else "Complicated EMB"
-    selection = {"designs": normalize_designs(data.get("designs"), workflow=workflow)}
+    normalize_selection = normalize_designs if process == "oversize_emb_to_hdd" else normalize_print_designs
+    selection = {"designs": normalize_selection(data.get("designs"))}
     if "print_method" in data:
         selection["print_method"] = normalize_print_method(data["print_method"])
     return selection

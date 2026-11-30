@@ -116,6 +116,33 @@ test("an older app cannot turn a partial selection into legacy full cancellation
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("embroidery reachouts send one print method and the selected areas to the guarded endpoint", async (t) => {
+  const designs = [{ tab_number: 2, design_name: "Logo", print_areas: ["Back"] }];
+  const request = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, bridge.LOCAL_EMBROIDERY_PRINT_METHOD_ENDPOINT);
+    assert.deepEqual(JSON.parse(options.body), {
+      order_id: "1234567", automation: "complicated_emb_feedback", reason: "",
+      designs, print_method: "screen_printing"
+    });
+    return { ok: true, json: async () => ({ success: true }) };
+  });
+  await bridge.startLocalManualOrderProcessing("1234567", "complicated_emb_feedback", "", {
+    designs, print_method: "screen_printing"
+  });
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test("an older app cannot queue an embroidery reachout without the print-method edit", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, bridge.LOCAL_EMBROIDERY_PRINT_METHOD_ENDPOINT);
+    return { ok: false, status: 404, json: async () => null };
+  });
+  await assert.rejects(bridge.startLocalManualOrderProcessing("1234567", "oversize_emb_to_hdd", "", {
+    print_method: "hd_digital"
+  }), /Restart the local Automation app.*No embroidery task was queued/);
+  assert.equal(request.mock.callCount(), 1);
+});
+
 test("queue requests can receive confirmation after the old timeout", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let signal;

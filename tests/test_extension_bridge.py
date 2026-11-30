@@ -505,6 +505,31 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
                 self.assertIn(response.status_code, (403, 409))
                 enqueue.assert_not_called()
 
+    def test_embroidery_print_method_endpoint_retains_the_choice_and_rejects_invalid_requests(self):
+        endpoint = "/api/extension/bridge/process-order/manual/embroidery-print-method"
+        designs = [{"tab_number": 2, "design_name": "Logo", "print_areas": ["Back"]}]
+        request = {"order_id": "4917538", "automation": "complicated_emb_feedback",
+                   "designs": designs, "print_method": "screen_printing"}
+        with mock.patch("server.enqueue_automation", return_value=(True, "Queued", {})) as enqueue:
+            response = self.client.post(endpoint, json=request, headers={"Origin": self.ORIGIN},
+                                        environ_overrides={"REMOTE_ADDR": "127.0.0.1"})
+            self.assertEqual(response.status_code, 202, response.get_json())
+            queued = enqueue.call_args.kwargs
+            self.assertEqual(queued["task_arguments"]["print_method"], "screen_printing")
+            self.assertEqual(queued["execution_descriptor"]["arguments"]["request_data"],
+                             {"designs": designs, "print_method": "screen_printing"})
+        for address, origin, change, expected in (
+                ("203.0.113.1", self.ORIGIN, {}, 403),
+                ("127.0.0.1", "https://example.test", {}, 403),
+                ("127.0.0.1", self.ORIGIN, {"print_method": ["hd_digital", "screen_printing"]}, 409),
+                ("127.0.0.1", self.ORIGIN, {"print_method": None}, 409),
+                ("127.0.0.1", self.ORIGIN, {"automation": "stock_swap"}, 409)):
+            with self.subTest(change=change, origin=origin, address=address), mock.patch("server.enqueue_automation") as enqueue:
+                response = self.client.post(endpoint, json={**request, **change}, headers={"Origin": origin},
+                                            environ_overrides={"REMOTE_ADDR": address})
+                self.assertEqual(response.status_code, expected, response.get_json())
+                enqueue.assert_not_called()
+
     def test_auto_splitter_is_available_as_a_single_order_manual_action(self):
         with mock.patch(
             "server.enqueue_automation",

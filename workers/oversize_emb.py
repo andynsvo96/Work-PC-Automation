@@ -13,7 +13,7 @@ PRINT_METHODS = {"hd_digital": "HD Digital", "screen_printing": "Screen Printing
 
 def normalize_print_method(value):
     if not isinstance(value, str) or value not in PRINT_METHODS:
-        raise ValueError("Choose one print method: HD Digital or Screen Printing.")
+        raise ValueError("Choose either HD Digital or Screen Printing.")
     return value
 
 
@@ -74,10 +74,11 @@ def print_method_state(driver, order_id, designs, print_method, *, original=None
           throw new Error('Could not verify the CRM order and its edit state for the print-method change.');
         }
         const methodKey = label => {
-          const key = label.toLowerCase().replace(/[\s_-]+/g, '');
+          const cleaned = label.trim().toLowerCase();
+          const key = cleaned.replace(/[\s_-]+/g, '');
           if (key === 'hdd' || key === 'hddigital') return 'hd_digital';
           if (key === 'screenprint' || key === 'screenprinting') return 'screen_printing';
-          return label.toLowerCase();
+          return cleaned;
         };
         function collect() {
           return r.designs.map((design, index) => {
@@ -103,35 +104,40 @@ def print_method_state(driver, order_id, designs, print_method, *, original=None
           });
         }
         const snapshot = entries => entries.map(row => row && ({...row, areas: row.areas.map(({area, ...state}) => state)}));
+        // WebDriver may reorder object keys when passing a snapshot back to JavaScript.
+        const fingerprint = rows => JSON.stringify(rows, ['id', 'name', 'areas', 'description', 'selected', 'method', 'methodId']);
         const entries = collect();
         if (selections.some(row => !entries[row.tab_number - 1])) throw new Error('A selected design tab is unavailable.');
         const before = snapshot(entries);
-        const changes = entries.flatMap(row => row?.areas || []).filter(area => area.selected && area.method !== target);
-        if (!original) return { areas: before, change_count: changes.length };
-        if (JSON.stringify(before) !== JSON.stringify(original)) {
-          throw new Error('CRM design tabs or print areas changed while opening Edit Order.');
-        }
         let statics = s;
         while (statics && !statics.STATICS) statics = statics.$parent;
         const methods = (statics?.STATICS || window.STATICS)?.printMethods || [];
         const matches = methods.filter(method => methodKey(String(method?.description || '')) === target);
+        const method = matches.length === 1 ? matches[0] : null;
+        const methodId = String(method?.id ?? '');
+        const needsChange = area => area.selected && (area.method !== target ||
+          (methodId && area.methodId && area.methodId !== methodId));
+        const changes = entries.flatMap(row => row?.areas || []).filter(needsChange);
+        if (!original) return { areas: before, change_count: changes.length };
+        if (fingerprint(before) !== fingerprint(original)) {
+          throw new Error('CRM design tabs or print areas changed while opening Edit Order.');
+        }
         const update = embDesignScopeFunction(s, 'updateAreaMethod');
-        if (!update || matches.length !== 1 || !matches[0].id) {
+        if (!update || !methodId) {
           throw new Error('CRM does not expose a unique option for the selected print method.');
         }
-        const method = matches[0];
         for (const row of before) {
           for (const area of row?.areas || []) {
-            if (!area.selected || area.method === target) continue;
+            if (!needsChange(area)) continue;
             area.method = target;
-            area.methodId = String(method.id);
+            area.methodId = methodId;
           }
         }
         runInAngular(s, () => {
           for (const {area} of changes) update(area, method);
         });
         const after = snapshot(collect());
-        if (JSON.stringify(after) !== JSON.stringify(before)) {
+        if (fingerprint(after) !== fingerprint(before)) {
           throw new Error('CRM did not stage the selected print-method changes as expected.');
         }
         return { areas: after, change_count: changes.length };
