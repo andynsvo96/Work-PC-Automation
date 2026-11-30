@@ -72,7 +72,7 @@
       "all_frames": true
     },
     {
-      "matches": ["https://crm2.legacy.printfly.com/*"],
+      "matches": ["https://crm2.legacy.printfly.com/order/*", "https://crm2.legacy.printfly.com/app*"],
       "js": ["vendor-stock-styles.js", "vendor-stock-links.js"],
       "run_at": "document_idle",
       "all_frames": true

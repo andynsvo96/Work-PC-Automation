@@ -2,6 +2,7 @@
 
 import http.server
 import os
+import sys
 import tempfile
 import threading
 import unittest
@@ -120,6 +121,87 @@ class OrderQolBrowserTests(unittest.TestCase):
         inspected = self.stock_action("inspect")
         self.assertEqual(inspected['targets'], [])
         self.assertEqual([entry['id'] for entry in inspected['confirmed']], ['100'])
+
+    def test_supplier_links_replace_only_native_links_and_follow_new_product_rows(self):
+        if str(ROOT / 'workers') not in sys.path:
+            sys.path.insert(0, str(ROOT / 'workers'))
+        from crm_product_separator import PRODUCT_SCAN_JS
+        from crm_shipping_bypasser import CRM_ORDER_DATA_SCRIPT
+
+        self.show('/app#/reports/orders')
+        self.driver.execute_script("""
+          window.addFixtureProduct = (style, description) => {
+            const block = document.createElement('div');
+            block.innerHTML = `<div class="info edit-mode-off">
+              <div class="style col-md-4"><a href="/product-info"></a>
+                <span> - <a target="_blank">Alpha Stock</a></span>
+              </div><div>BLACK</div><div>Total Quantity: 2</div>
+              <div>Size: M</div><div>Quantity: 2</div><div>Price: $12.00</div>
+            </div>`;
+            const [heading, stock] = block.querySelectorAll('a');
+            heading.textContent = `${style} ${description}`;
+            stock.href = `https://www.alphabroder.com/product/${encodeURIComponent(style)}/?color=51`;
+            document.querySelector('#order-design-details .tab-pane.active').append(block);
+            return block;
+          };
+          window.vendorFixture = addFixtureProduct('G500', 'Gildan Heavy Cotton T-Shirt');
+        """)
+        native_separator_items = self.driver.execute_script(PRODUCT_SCAN_JS)
+        self.assertEqual(len(native_separator_items), 1)
+        native_bypasser_items = self.driver.execute_script(CRM_ORDER_DATA_SCRIPT)['items']
+        self.assertTrue(native_bypasser_items)
+        for name in ('vendor-stock-styles.js', 'vendor-stock-links.js'):
+            self.driver.execute_script((EXTENSION / name).read_text(encoding='utf-8'))
+        selector = '[data-crm-vendor-stock-links] a'
+        self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, selector), [])
+        self.driver.execute_script("location.hash = '#/order/1234567';")
+        wait = WebDriverWait(self.driver, 5)
+        links = wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector))
+        self.assertEqual([link.text for link in links], ['S&S', 'Sanmar'])
+        self.assertEqual([link.get_attribute('href') for link in links], [
+            'https://www.ssactivewear.com/ps/?q=5000', 'https://www.sanmar.com/search?text=5000',
+        ])
+        self.assertTrue(all(link.get_attribute('target') == '_blank' for link in links))
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, '[data-crm-native-stock-link]').is_displayed())
+        self.assertTrue(self.driver.find_element(By.LINK_TEXT, 'G500 Gildan Heavy Cotton T-Shirt').is_displayed())
+        separator_items = self.driver.execute_script(PRODUCT_SCAN_JS)
+        self.assertEqual(len(separator_items), 1)
+        self.assertEqual(
+            [separator_items[0][field] for field in ('product_name', 'color', 'total_quantity')],
+            ['G500 Gildan Heavy Cotton T-Shirt', 'BLACK', 2],
+        )
+        self.assertEqual(self.driver.execute_script(CRM_ORDER_DATA_SCRIPT)['items'], native_bypasser_items)
+        content = (EXTENSION / 'content.js').read_text(encoding='utf-8')
+        helpers = content[content.index('function stockIssueCleanText'):content.index('function visibleStockIssueDesignTabs')]
+        parser = content[content.index('function stockIssueDetectedSizes'):content.index('function scanCurrentStockIssueDesignTab')]
+        self.assertEqual(self.driver.execute_script(helpers + parser + """
+          const item = parseStockIssueProductBlock(vendorFixture, 2);
+          return [item.style, item.color, item.total_quantity];
+        """), ['G500', 'BLACK', 2])
+
+        cases = [
+            ('3001C', 'Bella+Canvas Tee', '3001'), ('3413C', 'Bella+Canvas Tee', 'BC3413'),
+            ('1467CC', 'Comfort Colors Hoodie', '1467'), ('NW3201', 'Performance Tee', 'a4NW3201'),
+            ('562', 'Jerzees Fleece', '562M'), ('3600', 'Next Level Tee', 'NL3600'),
+            ('4400', 'Rabbit Skins Bodysuit', 'RS4400'), ('Unknown+9', 'Unmapped Tee', 'Unknown+9'),
+        ]
+        for style, description, _ in cases:
+            self.driver.execute_script('addFixtureProduct(arguments[0], arguments[1]);', style, description)
+        wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, selector)) == 2 * (len(cases) + 1))
+        results = self.driver.execute_script("""
+          return [...document.querySelectorAll('[data-crm-vendor-stock-links]')].slice(1)
+            .map(group => [...group.querySelectorAll('a')].map(link => [...new URL(link.href).searchParams.values()][0]));
+        """)
+        self.assertEqual(results, [[mapped, mapped] for _, _, mapped in cases])
+        self.driver.execute_script("""
+          vendorFixture.querySelector('.style > a').textContent = 'G640 Gildan Softstyle Tee';
+          vendorFixture.querySelector('[data-crm-native-stock-link]').href = 'https://www.alphabroder.com/product/G640/';
+        """)
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector)[0].get_attribute('href').endswith('q=64000'))
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, selector)), 2 * (len(cases) + 1))
+        self.assertFalse(self.driver.execute_script("""
+          return performance.getEntriesByType('resource').some(({name}) => /ssactivewear|sanmar|alphabroder/i.test(name));
+        """))
 
     def test_window_adapter_rechecks_edit_mode_and_stock_fingerprints_before_any_submission(self):
         for change in ("orderScope.editMode=true", "resource.designs[2].designItems[0].quantity=2",
