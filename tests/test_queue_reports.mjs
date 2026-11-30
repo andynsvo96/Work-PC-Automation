@@ -13,6 +13,8 @@ const names = [
   'normalizeCrmAddressFilter', 'formatCrmAddressFilterLabel',
   'crmProcessingRunForReport', 'crmProcessingRunTotals', 'crmProcessingRunId', 'crmProcessingToolRowsHtml',
   'openCrmProcessingRunReport', 'openQueueTaskReport', 'queueProcessingFilterFromTask',
+  'queuePersistedRepeatHistory', 'queueRunHistoryHtml', 'historyTimestampMs',
+  'latestHistoryRowsByGroup', 'latestHistoryRows', 'historyWhenCellHtml',
   'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel', 'renderQueue',
   'conciseAutomationFailureMessage',
 ];
@@ -41,7 +43,7 @@ function dashboard(tasks, state = {}) {
     queuePayload: { tasks }, queueVisible: true, queueSortOrder: 'latest', queueExpandedTaskId: null,
     crmProcessingStatusPayload: { state },
     applyPlatformCapabilities() {}, queueTimeText: () => '',
-    queueRunHistoryHtml: () => '', currentCrmProcessingOrderProgressLabel: () => '',
+    currentCrmProcessingOrderProgressLabel: () => '',
     stripDuplicateCrmProcessingProgress: (message) => message,
   });
   vm.runInContext(`${constants}\n${functions}`, context);
@@ -109,6 +111,38 @@ test('finished main runs offer View Report, including successes and idle repeats
     context.renderQueue({ tasks: [task] });
     assert.doesNotMatch(elements.queueList.innerHTML, />View Report<\/button>/);
   }
+});
+
+test('a failed Rush queue row keeps the Stock Unlocker error in its report', () => {
+  const task = mainTask({ message: 'Product separation failed.' });
+  const report = task.result_context.report;
+  report.message = 'Needs attention: Stock Unlocker. Held another order for Product Separator review.';
+  report.step_results = [report.step_results[1], {
+    key: 'stock_unlocker', success: false, order_count: 6, error_count: 1,
+    message: 'Unlocked 5/6 eligible locked orders.',
+    errors: [{ order_id: '5000001', message: 'The order was not present in the targeted locked-orders report.' }],
+  }];
+  const { context, elements } = dashboard([task]);
+  context.renderQueue({ tasks: [task] });
+  assert.match(elements.queueList.innerHTML, /Failure detected/);
+  assert.doesNotMatch(elements.queueList.innerHTML, /Product separation failed|targeted locked-orders report/);
+  context.openQueueTaskReport(task.id);
+  assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /Product Separator<\/strong><span class='ok'>/);
+  assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /Stock Unlocker<\/strong><span class='bad'>/);
+  assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /targeted locked-orders report/);
+});
+
+test('failed repeat history shows the queue label and retains successful messages', () => {
+  const task = mainTask({ status: 'idle', queue_mode: 'repeat', run_history: [
+    { success: false, message: 'Held another order for Product Separator review.' },
+    { success: true, message: 'Completed three orders.' },
+  ] });
+  const { context, elements } = dashboard([task]);
+  context.queueExpandedTaskId = task.id;
+  context.renderQueue({ tasks: [task] });
+  assert.match(elements.queueList.innerHTML, /Failure detected/);
+  assert.match(elements.queueList.innerHTML, /Completed three orders/);
+  assert.doesNotMatch(elements.queueList.innerHTML, /Product separation failed|Product Separator review/);
 });
 
 test('a queue report shows its saved full run even when another run is latest or running', () => {
@@ -238,6 +272,8 @@ test('other failed tasks use View Report and keep their order details', () => {
   const { context, elements } = dashboard([task]);
   context.renderQueue({ tasks: [task] });
   assert.match(elements.queueList.innerHTML, />View Report<\/button>/);
+  assert.match(elements.queueList.innerHTML, /Failure detected/);
+  assert.doesNotMatch(elements.queueList.innerHTML, /Confirmed purchase needs a CRM note/);
   context.openQueueTaskReport(task.id);
   assert.equal(elements.queueTaskReportDialogTitle.innerHTML, 'Shipping Bypasser Report');
   assert.match(elements.queueTaskReportDialogBody.innerHTML, /5000001/);

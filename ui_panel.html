@@ -3435,9 +3435,7 @@ function queueRunHistoryHtml(task) {
               ? `<button class='secondary tiny' type='button' data-order-ids="${esc(scannerOrderIds.join(','))}" data-order-details="${esc(scannerDetails)}" data-order-label="${esc(`Sheets Scanner Orders | ${fmtDateTime(when)}`)}" onclick='event.stopPropagation();openCrmOrderIdsDialogFromButton(this)'>View ${esc(String(scannerOrderCount || scannerOrderIds.length))} Order${(scannerOrderCount || scannerOrderIds.length) === 1 ? '' : 's'}</button>`
               : '-'}</td>`
           : '';
-        const historyMessage = ok
-          ? (row.message || '')
-          : conciseAutomationFailureMessage(row.message || '', {}, task.label);
+        const historyMessage = ok ? (row.message || '') : 'Failure detected';
         return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}${progress}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${ok ? 'ok' : 'bad'}'>${esc(ok ? 'Completed' : 'Needs attention')}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}${scannerReport}</tr>`;
       }).join('')}</tbody>
     </table>`;
@@ -3583,12 +3581,14 @@ function renderQueue(payload) {
     const worker = task.worker_slot ? ` | Worker ${Number(task.worker_slot)}` : '';
     const isProcessingTask = String(task.label || '').toLowerCase().includes('processing');
     const orderProgressLabel = isProcessingTask ? currentCrmProcessingOrderProgressLabel() : '';
-    const rawMessageText = isProcessingTask
-      ? stripDuplicateCrmProcessingProgress(status === 'idle' ? '' : (task.message || ''), orderProgressLabel)
-      : (task.waiting_reason || (status === 'idle' ? '' : (task.message || '')));
-    const messageText = status === 'failed' && !isReorder
-      ? conciseAutomationFailureMessage(rawMessageText, resultContext, task.label)
-      : rawMessageText;
+    let messageText = status === 'idle' ? '' : (task.message || '');
+    if (status === 'failed') {
+      messageText = 'Failure detected';
+    } else if (isProcessingTask) {
+      messageText = stripDuplicateCrmProcessingProgress(messageText, orderProgressLabel);
+    } else {
+      messageText = task.waiting_reason || messageText;
+    }
     const progressLabel = isProcessingTask ? '' : queueTaskProgressLabel(task);
     const progressText = progressLabel && !String(messageText).includes(progressLabel) ? ` | ${progressLabel}` : '';
     const msg = messageText ? ` | ${messageText}` : '';
