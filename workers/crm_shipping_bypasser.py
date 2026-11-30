@@ -959,11 +959,13 @@ function ownText(node) {
     .join(' '));
 }
 const bodyText = document.body ? document.body.innerText : '';
-const all = Array.from(document.querySelectorAll('body *')).filter(isVisible).map((node) => {
+// The extension displays the same product marker as two supplier links.
+const visibleStockText = (value) => normalize(value).replace(/\bS&S\s*\/\s*SanMar\b/gi, 'Alpha Stock');
+const all = Array.from(document.querySelectorAll('body *')).filter(isVisible).filter((node) => !node.closest('[data-crm-vendor-stock-links]')).map((node) => {
   const rect = node.getBoundingClientRect();
   return {
     node,
-    text: normalize(node.innerText || node.textContent || node.value || ''),
+    text: visibleStockText(node.innerText || node.textContent || node.value || ''),
     own: ownText(node),
     tag: String(node.tagName || '').toLowerCase(),
     x: rect.left || 0,
@@ -982,7 +984,7 @@ function activePanelTextFor(headingItem) {
   if (!headingItem || !headingItem.node) return '';
   let best = '';
   for (let node = headingItem.node; node && node !== document.body; node = node.parentElement) {
-    const text = normalize(node.innerText || node.textContent || '');
+    const text = visibleStockText(node.innerText || node.textContent || '');
     if (!/items on this design/i.test(text)) continue;
     if (!/(Alpha Stock|Stock Status|Order Goods|Manual Order)/i.test(text)) continue;
     if (!best || text.length < best.length) best = text;

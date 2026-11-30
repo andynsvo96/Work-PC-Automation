@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CRM Order Assistant",
-  "version": "1.8.24",
+  "version": "1.8.25",
   "minimum_chrome_version": "111",
   "description": "CRM order tools, native All Orders and All Tabs editors, Salesforce tab reuse, and Orders email sender selection.",
   "permissions": ["storage", "tabs", "webNavigation", "scripting"],
@@ -69,6 +69,12 @@
       "js": ["rush-list-highlight.js"],
       "css": ["rush-list-highlight.css"],
       "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://crm2.legacy.printfly.com/*"],
+      "js": ["vendor-stock-styles.js", "vendor-stock-links.js"],
+      "run_at": "document_idle",
       "all_frames": true
     },
     {

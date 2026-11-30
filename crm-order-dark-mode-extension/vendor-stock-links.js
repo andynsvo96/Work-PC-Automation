@@ -1,0 +1,127 @@
+(() => {
+  const detailsSelector = "#order-design-details";
+  const stockSelector = '.info.edit-mode-off .style a:is([href*="alphabroder.com/product/"], [data-crm-native-stock-link])';
+  const orderRoute = /^\/order\/\d{7}\/?$/;
+  const styles = globalThis.CRMVendorStockStyles;
+  const linkGroups = new WeakMap();
+  let pending = false;
+
+  function onOrderPage() {
+    return orderRoute.test(location.pathname) || (
+      /^\/app\/?$/.test(location.pathname) && orderRoute.test(location.hash.replace(/^#!?\/?/, "/").split("?")[0])
+    );
+  }
+
+  function supplierStyle(productId, productName) {
+    const exactId = productId.toUpperCase();
+    const override = Object.hasOwn(styles.overrides, exactId) && styles.overrides[exactId];
+    if (override) return override;
+
+    const style = exactId.replace(/[^A-Z0-9]+/g, "");
+    if (/\bcomfort\s+colors\b/i.test(productName)) {
+      const comfort = style.replace(/C/g, "");
+      if (comfort) return comfort;
+    }
+    if (/\bA4\b/i.test(`${productId} ${productName}`) || /^N[BW]\d{4}[A-Z]?$/.test(exactId)) return `a4${exactId}`;
+    if (/\bjerzees\b/i.test(productName)) {
+      const jerzees = [style, `${style}M`].find(candidate => styles.jerzees.includes(candidate));
+      if (jerzees) return jerzees;
+    }
+    if (style.startsWith("NL")) return style;
+    const nextLevel = style.match(/^N(\d{4,})$|^(\d{4,})NL$/);
+    if (nextLevel) return `NL${nextLevel[1] || nextLevel[2]}`;
+    if (/^\d{4,}$/.test(style) && /\bnext\s+level\b/i.test(productName)) return `NL${style}`;
+
+    if (styles.gildan.includes(style)) return style;
+    const gildan = style.match(/^G([0-9]+)([A-Z0-9]*)$/);
+    if (gildan) {
+      const [, number, suffix] = gildan;
+      const candidates = [`${number}${suffix}`, `${number}0${suffix}`, `${number}00${suffix}`];
+      if (number === "500") candidates.unshift(`5000${suffix}`);
+      if (number === "640") candidates.unshift(`64000${suffix}`);
+      const mapped = candidates.find(candidate => styles.gildan.includes(candidate));
+      if (mapped) return mapped;
+    }
+
+    const bella = style.startsWith("BC") ? [style] : style.startsWith("B")
+      ? [`BC${style.slice(1)}`, style] : [`BC${style}`];
+    if (style.endsWith("C")) bella.push(bella[0].slice(0, -1));
+    return bella.find(candidate => styles.bella.includes(candidate))
+      || [style, `RS${style}`].find(candidate => styles.rabbitSkins.includes(candidate))
+      || productId;
+  }
+
+  function makeLink(label, base, style) {
+    const link = document.createElement("a");
+    link.textContent = label;
+    link.href = base + encodeURIComponent(style);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  function updateLink(original) {
+    const existing = linkGroups.get(original);
+    const isNativeLink = original.textContent.trim() === "Alpha Stock" &&
+      /^https?:\/\/(?:www\.)?alphabroder\.com\/product\/[^/?#]+/i.test(original.href);
+    const heading = isNativeLink && original.closest(".style").querySelector(":scope > a");
+    const product = heading && heading.textContent.trim().match(/^([\w.+/-]+)(?:\s+([\s\S]+))?$/);
+    if (!product) {
+      existing?.group.remove();
+      if (existing) {
+        original.hidden = false;
+        original.removeAttribute("data-crm-native-stock-link");
+        linkGroups.delete(original);
+      }
+      return;
+    }
+
+    const style = supplierStyle(product[1], product[2] || "");
+    if (existing?.style === style && existing.group.previousElementSibling === original) return;
+    existing?.group.remove();
+    const group = document.createElement("span");
+    group.setAttribute("data-crm-vendor-stock-links", "");
+    group.append(
+      makeLink("S&S", "https://www.ssactivewear.com/ps/?q=", style), " / ",
+      makeLink("Sanmar", "https://www.sanmar.com/search?text=", style)
+    );
+    // Keep Angular's native ng-href binding as the source for future renders.
+    original.setAttribute("data-crm-native-stock-link", "");
+    original.hidden = true;
+    original.after(group);
+    linkGroups.set(original, { group, style });
+  }
+
+  function queueUpdate() {
+    if (pending || !onOrderPage()) return;
+    pending = true;
+    requestIdleCallback(() => {
+      pending = false;
+      if (!onOrderPage()) return;
+      const details = document.querySelector(detailsSelector);
+      details?.querySelectorAll(stockSelector).forEach(updateLink);
+    }, { timeout: 300 });
+  }
+
+  const observer = new MutationObserver(records => {
+    if (!onOrderPage()) return;
+    for (const record of records) {
+      if (record.type === "attributes" && record.target.matches(stockSelector) && record.target.closest(detailsSelector)) {
+        queueUpdate();
+        return;
+      }
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if ((node.closest(detailsSelector) && (node.matches(stockSelector) || node.querySelector(stockSelector))) ||
+            node.querySelector(detailsSelector)) {
+          queueUpdate();
+          return;
+        }
+      }
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
+  window.addEventListener("hashchange", queueUpdate);
+  window.addEventListener("popstate", queueUpdate);
+  queueUpdate();
+})();

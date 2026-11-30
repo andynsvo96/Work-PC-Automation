@@ -556,9 +556,9 @@ function nearestProductBlock(link) {
   }
   return best;
 }
-const links = Array.from(document.querySelectorAll('a'))
+const links = Array.from(document.querySelectorAll('a, [data-crm-vendor-stock-links]'))
   .filter(visible)
-  .filter((a) => /\bAlpha(?: Stock)?\b/i.test(a.innerText || a.textContent || ''));
+  .filter((link) => link.hasAttribute('data-crm-vendor-stock-links') || /\bAlpha(?: Stock)?\b/i.test(link.innerText || link.textContent || ''));
 const seen = new Set();
 const products = [];
 for (const link of links) {
@@ -570,7 +570,7 @@ for (const link of links) {
   seen.add(key);
   const text = clean(block.innerText || block.textContent);
   const linkText = clean(link.innerText || link.textContent);
-  const productMatch = text.match(/^(.+?)\s*-\s*Alpha Stock\b/i);
+  const productMatch = text.match(/^(.+?)\s*-\s*(?:Alpha Stock|S&S\s*\/\s*SanMar)\b/i);
   const editProductMatch = text.match(/Check Stock:\s*\S+\s+(.+?)\s+[A-Z0-9][A-Z0-9-]{2,}\s+[A-Z][A-Z0-9 /-]*\s+Size\s*:/i);
   const productName = productMatch
     ? clean(productMatch[1])
@@ -582,7 +582,7 @@ for (const link of links) {
     const parts = text.split(productName);
     if (parts.length < 2) return '';
     const after = clean(parts[1]);
-    const match = after.match(/Alpha Stock\s+([A-Z][A-Z0-9 /-]{1,40})\s+Total Quantity/i);
+    const match = after.match(/(?:Alpha Stock|S&S\s*\/\s*SanMar)\s+([A-Z][A-Z0-9 /-]{1,40})\s+Total Quantity/i);
     return match ? clean(match[1]) : '';
   })();
   products.push({

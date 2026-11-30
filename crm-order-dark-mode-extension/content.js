@@ -770,7 +770,7 @@ function parseStockIssueProductBlock(block, tabNumber) {
     // text. Read only the value between the supplier and Total Quantity instead
     // of treating that whole combined line as the color.
     const supplierColor = text.match(
-      /(?:^|\s)-?\s*(?:Alpha(?: Stock)?|SanMar(?: Stock)?|S&S(?: Activewear)?(?: Stock)?|Supplier|Stock Source)\s+(.+?)(?=\s+Total Quantity|\s+Size\s*:|\s+Quantity\s*:|\s+Price\s*:|$)/i
+      /(?:^|\s)-?\s*(?:S&S\s*\/\s*SanMar|Alpha(?: Stock)?|SanMar(?: Stock)?|S&S(?: Activewear)?(?: Stock)?|Supplier|Stock Source)\s+(.+?)(?=\s+Total Quantity|\s+Size\s*:|\s+Quantity\s*:|\s+Price\s*:|$)/i
     );
     if (supplierColor) color = stockIssueCleanText(supplierColor[1]);
   }
@@ -789,7 +789,7 @@ function parseStockIssueProductBlock(block, tabNumber) {
   }
   color = stockIssueCleanText(color)
     .replace(/^Color\s*:?\s*/i, "")
-    .replace(/^\s*-?\s*(?:Alpha(?: Stock)?|SanMar(?: Stock)?|S&S(?: Activewear)?(?: Stock)?|Supplier|Stock Source)\s+/i, "");
+    .replace(/^\s*-?\s*(?:S&S\s*\/\s*SanMar|Alpha(?: Stock)?|SanMar(?: Stock)?|S&S(?: Activewear)?(?: Stock)?|Supplier|Stock Source)\s+/i, "");
   description = cleanProductText(description);
   const availableSizes = stockIssueDetectedSizes(block, rawLines, text);
   if (!style || !description || !color) {
