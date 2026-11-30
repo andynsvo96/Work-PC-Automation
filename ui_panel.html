@@ -2609,7 +2609,7 @@ function openCrmProcessingRunReport(runRef = 'latest') {
       const result = resultMap.get(key);
       const label = formatCrmProcessingStepLabelForState(key, {...state, processing_filter: row.processing_filter});
       const hasErrors = Boolean(result && (!result.success || Number(result.error_count || 0) > 0));
-      const stateText = !result ? (row.running ? 'Queued' : 'Included') : hasErrors ? 'Needs attention' : 'Completed';
+      const stateText = !result ? (row.running ? 'Queued' : 'Not run') : hasErrors ? 'Needs attention' : 'Completed';
       const errors = result && Array.isArray(result.errors) ? result.errors : [];
       const stockIssues = result && Array.isArray(result.stock_issues) ? result.stock_issues : [];
       const errorHtml = errors.length ? `<ol style='margin:8px 0 0;padding-left:22px'>${errors.map((error) => {
@@ -2620,7 +2620,8 @@ function openCrmProcessingRunReport(runRef = 'latest') {
       const stockIssueHtml = stockIssues.length ? `<ul style='margin:8px 0 0;padding-left:22px'>${stockIssues.map((issue) =>
         `<li><strong>Order ${crmOrderLinkHtml(issue.order_id)}</strong> <span style='color:var(--rough-amber)'>${esc(issue.status)} — ${crmOrderTextHtml(issue.message)}</span></li>`
       ).join('')}</ul>` : '';
-      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div><div class='muted' style='margin-top:4px'>${crmOrderTextHtml(result && result.message ? result.message : 'No result message recorded.')} • ${esc(fmtDuration(result && result.duration_seconds))}</div>${errorHtml}${stockIssueHtml}</section>`;
+      const resultHtml = result ? `<div class='muted' style='margin-top:4px'>${crmOrderTextHtml(result.message || 'No result message recorded.')} • ${esc(fmtDuration(result.duration_seconds))}</div>` : '';
+      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div>${resultHtml}${errorHtml}${stockIssueHtml}</section>`;
     }).join('');
     body.innerHTML = `${metrics}${row.message ? `<div class='notice' style='margin-top:12px'>${crmOrderTextHtml(row.message)}</div>` : ''}${stepReports || "<div class='muted' style='margin-top:12px'>No tool results recorded.</div>"}`;
   }
@@ -7794,7 +7795,7 @@ function crmProcessingToolRowsHtml(results, selectedSteps, state, running = fals
     const result = resultMap.get(key);
     const current = running && crmProcessingStatusPayload && crmProcessingStatusPayload.runtime && crmProcessingStatusPayload.runtime.currentStep === key;
     const resultNeedsAttention = Boolean(result && (!result.success || Number(result.error_count || 0) > 0));
-    const status = result ? (resultNeedsAttention ? 'Needs attention' : 'Completed') : current ? 'Running' : running ? 'Queued' : 'Included';
+    const status = result ? (resultNeedsAttention ? 'Needs attention' : 'Completed') : current ? 'Running' : running ? 'Queued' : 'Not run';
     const duration = result ? fmtDuration(result.duration_seconds) : current ? 'In progress' : '—';
     const statusClass = resultNeedsAttention ? 'bad' : result ? 'ok' : current ? 'running' : '';
     const icon = result && (!result.success || Number(result.error_count || 0) > 0)

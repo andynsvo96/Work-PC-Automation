@@ -11,7 +11,7 @@ const names = [
   'canCrmProcessingFilterRunOrderSupport', 'normalizeCrmProcessingStepList',
   'formatCrmProcessingStepLabel', 'formatCrmProcessingStepLabelForState',
   'normalizeCrmAddressFilter', 'formatCrmAddressFilterLabel',
-  'crmProcessingRunForReport', 'crmProcessingRunTotals', 'crmProcessingRunId',
+  'crmProcessingRunForReport', 'crmProcessingRunTotals', 'crmProcessingRunId', 'crmProcessingToolRowsHtml',
   'openCrmProcessingRunReport', 'openQueueTaskReport', 'queueProcessingFilterFromTask',
   'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel', 'renderQueue',
   'conciseAutomationFailureMessage',
@@ -148,6 +148,29 @@ test('successful main runs show completed tools and zero errors', () => {
   assert.match(elements.crmProcessingErrorsDialogSummary.textContent, /Completed$/);
   assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /Errors<\/div><b class=''>0<\/b>/);
   assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /✓ Completed/);
+});
+
+test('a finished run distinguishes unstarted tools from the Product Separator error', () => {
+  const task = mainTask({ status: 'idle' });
+  const report = task.result_context.report;
+  report.message = 'Later steps were paused for unresolved Product Separator saves on 5000003.';
+  report.step_results = [report.step_results[0], {
+    key: 'product_separator', success: false, order_count: 1, error_count: 1,
+    message: 'Product Separator found an incomplete saved split.',
+    errors: [{ order_id: '5000003', message: 'Review the original and destination tabs in CRM.' }],
+  }];
+  const { context, elements } = dashboard([task]);
+  context.openQueueTaskReport(task.id);
+  const html = elements.crmProcessingErrorsDialogBody.innerHTML;
+  assert.match(html, /Later steps were paused for unresolved Product Separator saves/);
+  assert.match(html, /Product Separator<\/strong><span class='bad'>× Needs attention/);
+  assert.match(html, /Auto Splitter<\/strong><span class='muted'>Not run/);
+  assert.equal((html.match(/>Not run</g) || []).length, 5);
+  assert.doesNotMatch(html, /No result message recorded/);
+  const rows = context.crmProcessingToolRowsHtml(report.step_results, report.selected_steps, report);
+  assert.match(rows, /Auto Splitter<\/strong><span>Not run<\/span>/);
+  const runningRows = context.crmProcessingToolRowsHtml(report.step_results, report.selected_steps, report, true);
+  assert.match(runningRows, /Auto Splitter<\/strong><span>Queued<\/span>/);
 });
 
 test('report 813 stock issues remain linked and visible in a completed run', () => {
