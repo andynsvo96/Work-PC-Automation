@@ -199,6 +199,23 @@ class OrderingOnlyTests(unittest.TestCase):
         quit_driver.assert_called_once()
         self.assertEqual(result["browser_count"], 1)
 
+    def test_batch_does_not_open_tabs_for_orders_held_by_main_automation(self):
+        orders = ["5000001", "5000002"]
+
+        def collect(*args, exclude_order_ids, **kwargs):
+            return [order_id for order_id in orders if order_id not in exclude_order_ids]
+
+        with (
+            mock.patch.dict(only.os.environ, {"AUTOMATION_HELD_CRM_ORDER_IDS": "5000001"}),
+            mock.patch.object(core, "_build_crm_session_driver", return_value=self.driver),
+            mock.patch.object(core, "_collect_batch_order_ids_with_driver", side_effect=collect),
+            mock.patch.object(core, "safe_driver_quit"),
+        ):
+            result = only.run_with_mode(core, True, list_url="https://crm.example/report")
+        self.assertTrue(result["success"])
+        self.assertEqual(result["order_ids"], ["5000002"])
+        self.assertEqual([event for event in self.events if event[0] == "start"], [("start", "5000002")])
+
 
 if __name__ == "__main__":
     unittest.main()

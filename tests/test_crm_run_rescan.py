@@ -1,6 +1,7 @@
 """New runs reconsider detected orders without replaying them within a run."""
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -78,6 +79,11 @@ class CrmRunRescanTests(unittest.TestCase):
             self.assertEqual([call.args[2] for call in process.call_args_list], orders * 2)
             self.assertEqual(exclusions, [set(), set(orders[:2]), set(orders)] * 2)
             self.assertEqual(history_path.read_text(encoding="utf-8"), original)
+            process.reset_mock()
+            with mock.patch.dict(os.environ, {server.HELD_CRM_ORDER_IDS_ENV: orders[0]}):
+                payload = bypasser._run_batch_with_mode(True, batch_size=1)
+            self.assertEqual(payload["order_ids"], [orders[1]])
+            self.assertEqual([call.args[2] for call in process.call_args_list], [orders[1]])
 
     def test_push_back_failures_are_attempted_once_per_run_in_every_report_mode(self):
         rows = [{"orderId": order_id, "colorLabel": "purple"} for order_id in ("5000001", "5000002")]
@@ -117,6 +123,10 @@ class CrmRunRescanTests(unittest.TestCase):
                         self.assertEqual(result["refresh_passes"], 3)
                     self.assertEqual(process.call_count, 4)
                     self.assertEqual(exclusions, [set(), {"5000001"}, {"5000001", "5000002"}] * 2)
+                    with mock.patch.dict(os.environ, {server.HELD_CRM_ORDER_IDS_ENV: "5000001"}):
+                        result = push_back._run_batch_with_mode(True, processing_filter=mode, parallel_workers=workers)
+                    self.assertEqual(result["order_ids"], ["5000002"])
+                    self.assertEqual(process.call_count, 5)
 
 
 if __name__ == "__main__":

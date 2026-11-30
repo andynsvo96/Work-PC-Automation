@@ -205,9 +205,16 @@ class CustomCrmProcessingTests(unittest.TestCase):
         self.assertFalse(result["success"])
         worker.assert_not_called()
 
-    def test_report_stops_before_stock_work_when_separator_has_an_unresolved_save(self):
-        with ExitStack() as stack:
+    def test_rush_report_holds_pending_orders_and_runs_all_selected_workers(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             workers = self._mock_workers(stack)
+            stack.enter_context(mock.patch.object(server, "STATE_DIR", directory))
+            checkpoint_dir = Path(directory, "product_separator")
+            checkpoint_dir.mkdir()
+            (checkpoint_dir / "2345678.json").touch()
+            (checkpoint_dir / "3456789.json.lock").touch()
+            stack.enter_context(mock.patch.object(server, "_crm_processing_mode_list_url_for_step", return_value=LINK))
+            stack.enter_context(mock.patch.object(server, "_crm_processing_push_back_list_url_for_filter", return_value=LINK))
             stack.enter_context(mock.patch.object(server, "crm_processing_runtime", {}))
             stack.enter_context(mock.patch.object(server, "crm_lock"))
             stack.enter_context(mock.patch.object(server, "_audit_result"))
@@ -217,11 +224,43 @@ class CustomCrmProcessingTests(unittest.TestCase):
                 "manual_review_required": True, "message": "Review the saved tabs in CRM.",
             }]})
 
-            server._crm_processing_run_thread(["product_separator", "order_goods"], "rush", processing_state={})
+            server._crm_processing_run_thread(STEPS, "rush", processing_state={})
 
+            for step in STEPS:
+                workers[step].assert_called_once()
+            for step in STEPS[2:]:
+                self.assertEqual(workers[step].call_args.kwargs["held_order_ids"], {"1234567", "2345678"})
+            results = server.crm_processing_runtime["completedSteps"]
+            self.assertEqual([step["key"] for step in results], STEPS)
+            self.assertEqual(results[1]["pending_split_order_ids"], ["1234567"])
+            self.assertFalse(server.crm_processing_runtime["lastSuccess"])
+            self.assertIn("Held orders 1234567, 2345678", server.crm_processing_runtime["lastMessage"])
+
+    def test_downstream_single_order_waits_for_separator_checkpoint_to_clear(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            workers = self._mock_workers(stack)
+            stack.enter_context(mock.patch.object(server, "STATE_DIR", directory))
+            checkpoint = Path(directory, "product_separator", "1234567.json")
+            checkpoint.parent.mkdir()
+            checkpoint.touch()
+            result = server._run_crm_processing_retry_step("order_goods", "rush", ["1234567"])
+            self.assertFalse(result["success"])
             workers["order_goods"].assert_not_called()
-            step, = server.crm_processing_runtime["completedSteps"]
-            self.assertEqual(step["pending_split_order_ids"], ["1234567"])
+            checkpoint.unlink()
+            result = server._run_crm_processing_retry_step("order_goods", "rush", ["1234567"])
+            self.assertTrue(result["success"])
+            self.assertEqual(workers["order_goods"].call_args.kwargs["order_id"], "1234567")
+
+    def test_report_worker_subprocesses_receive_the_held_order_ids(self):
+        for execute in (
+            server._execute_crm_worker, server._execute_crm_order_goods_worker,
+            server._execute_crm_shipping_bypasser_worker, server._execute_crm_push_back_worker,
+        ):
+            with self.subTest(worker=execute.__name__), mock.patch.object(
+                server, "_run_script", return_value=(True, "Completed", {}),
+            ) as run:
+                execute(held_order_ids={"2345678", "1234567"})
+                self.assertEqual(run.call_args.kwargs["env_overrides"][server.HELD_CRM_ORDER_IDS_ENV], "1234567,2345678")
 
     def test_custom_retries_keep_single_order_scope(self):
         with ExitStack() as stack:
@@ -251,6 +290,7 @@ class CustomCrmProcessingTests(unittest.TestCase):
     def test_thread_uses_snapshot_and_records_custom_history_and_report(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             stack.enter_context(mock.patch.object(server, "CRM_PROCESSING_STATE_FILE", str(Path(directory) / "state.json")))
+            stack.enter_context(mock.patch.object(server, "STATE_DIR", directory))
             stack.enter_context(mock.patch.object(server, "crm_lock"))
             stack.enter_context(mock.patch.object(server, "crm_processing_runtime", {}))
             stack.enter_context(mock.patch.object(server, "_audit_result"))
@@ -271,6 +311,37 @@ class CustomCrmProcessingTests(unittest.TestCase):
 
 
 class TargetedUnlockerTests(unittest.TestCase):
+    def test_unlocker_hold_uses_targeted_reports_for_other_orders(self):
+        with ExitStack() as stack:
+            for name in ("kill_stale_chrome", "build_chrome_driver", "safe_driver_quit", "_validate_runtime_config"):
+                stack.enter_context(mock.patch.object(crm_unlock_orders, name))
+            stack.enter_context(mock.patch.dict(crm_unlock_orders.os.environ, {server.HELD_CRM_ORDER_IDS_ENV: "1234567"}))
+            stack.enter_context(mock.patch.object(crm_unlock_orders, "_open_locked_report_rows"))
+            stack.enter_context(mock.patch.object(crm_unlock_orders, "_collect_order_ids", side_effect=[
+                ["2345678", "1234567"], ["1234567", "3456789"], ["1234567"],
+            ]))
+            targeted = stack.enter_context(mock.patch.object(crm_unlock_orders, "unlock_single_order_with_driver", side_effect=[
+                {"success": False, "order_id": "2345678"}, {"success": True, "order_id": "3456789"},
+            ]))
+            select = stack.enter_context(mock.patch.object(crm_unlock_orders, "select_all_orders_with_preview"))
+            write = stack.enter_context(mock.patch.object(crm_unlock_orders, "write_result_payload"))
+            code = crm_unlock_orders.run("unlock_all", list_url=LINK)
+        self.assertEqual(code, 1)
+        self.assertEqual([call.args[1] for call in targeted.call_args_list], ["2345678", "3456789"])
+        self.assertEqual(write.call_args.kwargs["extra_fields"]["order_ids"], ["2345678", "3456789"])
+        select.assert_not_called()
+
+    def test_targeted_preview_rechecks_order_id_after_reload(self):
+        with (
+            mock.patch.object(crm_unlock_orders, "select_all_orders", return_value=1) as select,
+            mock.patch.object(crm_unlock_orders, "wait_for_order_preview_panel", side_effect=crm_unlock_orders.TimeoutException),
+            mock.patch.object(crm_unlock_orders, "_open_locked_report_rows", return_value=[object()]),
+            mock.patch.object(crm_unlock_orders, "_collect_order_ids", return_value=["2345678"]),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "did not identify exactly the requested order"):
+                crm_unlock_orders.select_all_orders_with_preview(mock.Mock(), rows=[object()], list_url=LINK, expected_order_id="1234567")
+        select.assert_called_once()
+
     def test_unlocker_rejects_missing_or_extra_report_ids_before_selection(self):
         for ids, rows in (([], [object()]), (["2345678"], [object()]), (["1234567", "2345678"], [object(), object()])):
             with self.subTest(ids=ids), mock.patch.object(crm_unlock_orders, "_open_locked_report_rows", return_value=rows), mock.patch.object(crm_unlock_orders, "_collect_order_ids", return_value=ids), mock.patch.object(crm_unlock_orders, "select_all_orders_with_preview") as select:

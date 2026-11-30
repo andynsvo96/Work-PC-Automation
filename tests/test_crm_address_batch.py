@@ -11477,6 +11477,21 @@ class CrmAddressServerTests(unittest.TestCase):
 
     @mock.patch.object(server, "_automation_stop_is_blocking", return_value=False)
     @mock.patch.object(server, "_execute_crm_auto_splitter_worker")
+    @mock.patch.object(server, "_run_script", return_value=(True, "Found orders.", {"order_ids": ["4700001", "4700002"]}))
+    def test_auto_splitter_batch_omits_held_order_before_preflight(self, _run_script, execute, _stop):
+        execute.side_effect = [
+            (True, "Preflight", {"expected_tab_count": 12, "divisions": 2}),
+            (True, "Completed", {"new_order_ids": ["4800001", "4800002"]}),
+        ]
+        ok, _, payload = server._execute_crm_auto_splitter_batch(
+            "https://crm.example/report/split-all", held_order_ids={"4700001"},
+        )
+        self.assertTrue(ok)
+        self.assertEqual(payload["order_ids"], ["4700002"])
+        self.assertEqual([call.args[0] for call in execute.call_args_list], ["4700002", "4700002"])
+
+    @mock.patch.object(server, "_automation_stop_is_blocking", return_value=False)
+    @mock.patch.object(server, "_execute_crm_auto_splitter_worker")
     @mock.patch.object(server, "_run_script")
     def test_auto_splitter_batch_preflights_then_splits_each_list_order(
         self,
