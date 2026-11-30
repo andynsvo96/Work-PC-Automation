@@ -1,16 +1,19 @@
 (() => {
   const detailsSelector = "#order-design-details";
-  const stockSelector = '.info.edit-mode-off .style a:is([href*="alphabroder.com/product/"], [data-crm-native-stock-link])';
+  const stockSelector = '.info.edit-mode-off .style a:is([href*="alphabroder.com/product/" i], [data-crm-native-stock-link])';
   const orderRoute = /^\/order\/\d{7}\/?$/;
+  const appRoute = /^\/app\/?$/;
   const styles = globalThis.CRMVendorStockStyles;
   const linkGroups = new WeakMap();
   let pending = false;
 
   function onOrderPage() {
     return orderRoute.test(location.pathname) || (
-      /^\/app\/?$/.test(location.pathname) && orderRoute.test(location.hash.replace(/^#!?\/?/, "/").split("?")[0])
+      appRoute.test(location.pathname) && orderRoute.test(location.hash.replace(/^#!?\/?/, "/").split("?")[0])
     );
   }
+
+  if (!styles || (!onOrderPage() && !appRoute.test(location.pathname))) return;
 
   function supplierStyle(productId, productName) {
     const exactId = productId.toUpperCase();

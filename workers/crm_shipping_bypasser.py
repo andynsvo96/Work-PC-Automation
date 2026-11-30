@@ -960,8 +960,14 @@ function ownText(node) {
 }
 const bodyText = document.body ? document.body.innerText : '';
 // The extension displays the same product marker as two supplier links.
-const visibleStockText = (value) => normalize(value).replace(/\bS&S\s*\/\s*SanMar\b/gi, 'Alpha Stock');
-const all = Array.from(document.querySelectorAll('body *')).filter(isVisible).filter((node) => !node.closest('[data-crm-vendor-stock-links]')).map((node) => {
+const vendorLinks = '[data-crm-vendor-stock-links]';
+const hasVendorLinks = Boolean(document.querySelector(vendorLinks));
+const visibleStockText = hasVendorLinks
+  ? (value) => normalize(value).replace(/\bS&S\s*\/\s*SanMar\b/gi, 'Alpha Stock')
+  : normalize;
+const all = Array.from(document.querySelectorAll('body *')).filter((node) =>
+  (!hasVendorLinks || !node.closest(vendorLinks)) && isVisible(node)
+).map((node) => {
   const rect = node.getBoundingClientRect();
   return {
     node,

@@ -15,6 +15,20 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Supplier search links - 1.8.25
+
+Under **Items on this design**, **S&S** and **Sanmar** replace **Alpha Stock**.
+Both open a search in a new tab using the Shipping Bypasser style rules. For
+example, `G500` searches for `5000`, and an unmapped style uses its CRM ID.
+The extension adds the links after CRM renders the product rows. Vendor pages
+load when you open a link.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM order
+pages. The local app can stay running. After editing Shipping mappings, run
+`python workers/export_vendor_stock_styles.py` from the repository root with
+the project's virtual environment, then reload the extension and refresh the
+orders to use the updated mappings.
+
 ## Embroidery reachout print methods - 1.8.24
 
 In **Reachout > Oversize EMB to HDD** or **Reachout > Complicated EMB**, select
