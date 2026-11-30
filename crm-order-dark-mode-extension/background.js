@@ -164,6 +164,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         product: message.product,
         products: message.products,
         designs: message.designs,
+        print_method: message.print_method,
         sleeves: message.sleeves,
         ink_price: message.ink_price,
         embroidery_price: message.embroidery_price,

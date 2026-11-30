@@ -11338,6 +11338,7 @@ def _execute_crm_mass_emailer_worker(
     sheet_row_number=None,
     parallel_workers=1,
     designs=None,
+    print_method=None,
 ):
     normalized_action = _normalize_crm_mass_emailer_action(action)
     args = ["--action", normalized_action]
@@ -11353,6 +11354,8 @@ def _execute_crm_mass_emailer_worker(
         if designs is not None:
             selection_flag = "--copyright-designs-json" if process == "copyright_cancel" else "--emb-designs-json"
             args.extend([selection_flag, json.dumps(designs)])
+        if print_method is not None:
+            args.extend(["--emb-print-method", print_method])
         if process:
             args.extend(["--process", str(process).strip()])
         if str(reason or "").strip():
@@ -11532,7 +11535,8 @@ CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS = {
 }
 
 
-def run_crm_sheet_scanner_order_queued(order_id, process, reason="", delete_sheet_row=False, sheet_row_number=None, designs=None):
+def run_crm_sheet_scanner_order_queued(order_id, process, reason="", delete_sheet_row=False, sheet_row_number=None,
+                                       designs=None, print_method=None):
     """Run one confirmed Sheets Scanner process for one CRM order.
 
     This is separate from the report-wide scanner queue: extension controls
@@ -11561,6 +11565,7 @@ def run_crm_sheet_scanner_order_queued(order_id, process, reason="", delete_shee
             delete_sheet_row=bool(delete_sheet_row),
             sheet_row_number=sheet_row_number,
             **({"designs": designs} if designs is not None else {}),
+            **({"print_method": print_method} if print_method is not None else {}),
         )
         _persist_crm_mass_emailer_run_result(ok, message, payload, dry_run=False)
         return ok, message
@@ -13644,14 +13649,14 @@ for _process_key, _process_automation in CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOM
     }
 
 
-def _normalize_complicated_emb_request(data):
-    from workers.complicated_emb import normalize_print_designs
-    return {"designs": normalize_print_designs((data or {}).get("designs"))}
-
-
-def _normalize_oversize_emb_request(data):
-    from workers.oversize_emb import normalize_designs
-    return {"designs": normalize_designs((data or {}).get("designs"))}
+def _normalize_embroidery_reachout_request(data, process):
+    from workers.oversize_emb import normalize_designs, normalize_print_method
+    data = data or {}
+    workflow = "Oversize EMB" if process == "oversize_emb_to_hdd" else "Complicated EMB"
+    selection = {"designs": normalize_designs(data.get("designs"), workflow=workflow)}
+    if "print_method" in data:
+        selection["print_method"] = normalize_print_method(data["print_method"])
+    return selection
 
 
 def _normalize_copyright_cancel_request(data):
@@ -13678,13 +13683,13 @@ CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["copyright_cancel"].update({
 for _emb_key in ("complicated_emb_to_hdd", "complicated_emb_feedback", "oversize_emb_to_hdd"):
     CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[_emb_key].update({
         "structured_request": True,
-        "request_validator": _normalize_oversize_emb_request if _emb_key == "oversize_emb_to_hdd" else _normalize_complicated_emb_request,
+        "request_validator": lambda data, process_key=_emb_key: _normalize_embroidery_reachout_request(data, process_key),
         "task_arguments": lambda order_id, reason="", request_data=None, process_key=_emb_key: {
             "order_id": order_id, "process": process_key, "reason": str(reason or "").strip(),
-            "designs": (request_data or {}).get("designs"),
+            **(request_data or {}),
         },
         "runner": lambda order_id, reason="", request_data=None, progress_callback=None, process_key=_emb_key: run_crm_sheet_scanner_order_queued(
-            order_id, process_key, reason, designs=(request_data or {}).get("designs"),
+            order_id, process_key, reason, **(request_data or {}),
         ),
     })
 

@@ -90,6 +90,7 @@ export async function startLocalManualOrderProcessing(orderId, automation, reaso
         product: structuredData.product,
         products: structuredData.products,
         designs: structuredData.designs,
+        print_method: structuredData.print_method,
         sleeves: structuredData.sleeves,
         ink_price: structuredData.ink_price,
         embroidery_price: structuredData.embroidery_price,

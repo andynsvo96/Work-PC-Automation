@@ -50,7 +50,8 @@ def parallel_order_request(task):
         request = {
             "order_id": arguments.get("order_id"), "automation_key": automation,
             "reason": arguments.get("reason", ""),
-            "request_data": {"designs": copy.deepcopy(arguments["designs"])} if arguments.get("designs") is not None else None,
+            "request_data": {key: copy.deepcopy(arguments[key]) for key in ("designs", "print_method")
+                             if arguments.get(key) is not None} or None,
         }
         request["dry_run"] = bool(arguments.get("dry_run", False))
         request["shipping_filter"] = arguments.get("shipping_filter") or "free"
@@ -75,10 +76,13 @@ def worker_invocation(request, profile_path, result_path):
                  "--dry-run" if dry_run else "--real"]
         if request.get("reason"):
             args += ["--reason", str(request["reason"])]
-        designs = (request.get("request_data") or {}).get("designs")
+        selection = request.get("request_data") or {}
+        designs = selection.get("designs")
         if designs is not None:
             args += ["--copyright-designs-json" if automation == "copyright_cancel" else "--emb-designs-json",
                      json.dumps(designs)]
+        if selection.get("print_method") is not None:
+            args += ["--emb-print-method", selection["print_method"]]
         return "crm_copyright_cancel.py", args
     if automation == "product_separator":
         args += ["--action", "product_separator_order", "--dry-run" if dry_run else "--real"]

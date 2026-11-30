@@ -1632,7 +1632,6 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   const asksFeedback = automation.key === "complicated_emb_to_hdd";
   const isOversizeEmb = automation.key === "oversize_emb_to_hdd";
   const selectsPrintAreas = asksFeedback || isOversizeEmb;
-  const selectsDesigns = asksFeedback || selectsPrintAreas;
   const requiresReason = automation.requiresReason === true;
   const overlay = document.createElement("div");
   overlay.id = "crm-order-automation-confirmation";
@@ -1655,9 +1654,8 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   Object.assign(title.style, { font: "700 17px system-ui, sans-serif", marginBottom: "8px" });
   dialog.append(title);
   let embroideryDesigns = null;
+  let printMethod = 'hd_digital';
   const selectedDesigns = () => {
-    if (!selectsPrintAreas) return Array.from(dialog.querySelectorAll('input[data-emb-tab]:checked'))
-      .map(input => embroideryDesigns.find(design => design.tab_number === Number(input.dataset.embTab)));
     return (embroideryDesigns || []).map(design => ({
       ...design,
       print_areas: Array.from(dialog.querySelectorAll(`input[data-emb-tab="${design.tab_number}"][data-emb-area]:checked`))
@@ -1665,7 +1663,7 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
     })).filter(design => design.print_areas.length);
   };
   const designPicker = document.createElement('div');
-  if (selectsDesigns) {
+  if (selectsPrintAreas) {
     title.textContent = automation.label;
     designPicker.textContent = 'Scanning order designs...';
     dialog.append(designPicker);
@@ -1702,7 +1700,7 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   });
   const refreshContinueButtonState = () => {
     const enabled = (!requiresReason || Boolean(String(reasonInput?.value || "").trim())) &&
-      (!selectsDesigns || (embroideryDesigns !== null && selectedDesigns().length > 0));
+      (!selectsPrintAreas || selectedDesigns().length > 0);
     continueButton.disabled = !enabled;
     const noButton = actions.querySelector('[data-emb-no]');
     if (noButton) noButton.disabled = !enabled;
@@ -1716,13 +1714,14 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   continueButton.addEventListener("click", () => {
     const reason = String(reasonInput?.value || "").trim();
     if (requiresReason && !reason) return;
-    if (selectsDesigns && (!embroideryDesigns || !selectedDesigns().length)) return;
-    const designs = selectsDesigns ? selectedDesigns() : null;
+    const designs = selectedDesigns();
+    if (selectsPrintAreas && !designs.length) return;
     overlay.remove();
     const selectedAutomation = asksFeedback
       ? { key: "complicated_emb_feedback", label: "Complicated EMB (Feedback)" }
       : automation;
-    queueManualOrderAutomation(selectedAutomation, triggerButton, statusButton, reason, designs ? { designs } : {});
+    queueManualOrderAutomation(selectedAutomation, triggerButton, statusButton, reason,
+      selectsPrintAreas ? { designs, print_method: printMethod } : {});
   });
   reasonInput?.addEventListener("input", refreshContinueButtonState);
   // Keep the confirmation open until the user clicks Back or queues the task.
@@ -1735,43 +1734,65 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
     no.disabled = true;
     Object.assign(no.style, { padding: "7px 11px", cursor: "pointer" });
     no.addEventListener("click", () => {
-      if (!embroideryDesigns || !selectedDesigns().length) return;
       const designs = selectedDesigns();
+      if (!designs.length) return;
       overlay.remove();
-      queueManualOrderAutomation(automation, triggerButton, statusButton, '', { designs });
+      queueManualOrderAutomation(automation, triggerButton, statusButton, '', { designs, print_method: printMethod });
     });
     actions.append(no);
   }
   dialog.append(actions);
   overlay.append(dialog);
   document.body.append(overlay);
-  if (selectsDesigns) {
+  if (selectsPrintAreas) {
     const scan = asksFeedback ? scanComplicatedEmbPrintDesigns : scanOversizeEmbDesigns;
     scan(message => { designPicker.textContent = message; }).then(designs => {
       if (!overlay.isConnected) return;
       embroideryDesigns = designs;
       designPicker.replaceChildren();
+      const methods = document.createElement('fieldset');
+      Object.assign(methods.style, { margin: '12px 0', padding: '8px 10px', border: '1px solid #94a3b8' });
+      const legend = document.createElement('legend');
+      legend.textContent = 'Change selected areas to';
+      methods.append(legend);
+      for (const [value, name] of [['hd_digital', 'HD Digital'], ['screen_printing', 'Screen Printing']]) {
+        const label = document.createElement('label');
+        label.style.marginRight = '14px';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'crm-emb-print-method';
+        input.value = value;
+        input.checked = printMethod === value;
+        input.addEventListener('change', () => { if (input.checked) printMethod = value; });
+        label.append(input, document.createTextNode(` ${name}`));
+        methods.append(label);
+      }
+      designPicker.append(methods);
       for (const design of designs) {
-        if (selectsPrintAreas) {
-          const heading = document.createElement('div');
-          heading.textContent = `Tab ${design.tab_number}: ${design.design_name}`;
-          Object.assign(heading.style, { marginTop: '12px', fontWeight: '700' });
-          designPicker.append(heading);
-        }
-        for (const [areaIndex, area] of (selectsPrintAreas ? design.print_areas.entries() : [[null, null]])) {
+        const heading = document.createElement('div');
+        heading.textContent = `Tab ${design.tab_number}: ${design.design_name}`;
+        Object.assign(heading.style, { marginTop: '12px', fontWeight: '700' });
+        designPicker.append(heading);
+        for (const [areaIndex, area] of design.print_areas.entries()) {
           const label = document.createElement('label');
           Object.assign(label.style, { display: 'block', marginTop: '8px' });
           const input = document.createElement('input');
           input.type = 'checkbox';
           input.dataset.embTab = String(design.tab_number);
-          if (selectsPrintAreas) input.dataset.embArea = String(areaIndex);
+          input.dataset.embArea = String(areaIndex);
           input.checked = isOversizeEmb
             ? /^(front|back)$/i.test(area.trim())
-            : designs.length === 1 && (!selectsPrintAreas || design.print_areas.length === 1);
+            : designs.length === 1 && design.print_areas.length === 1;
           input.addEventListener('change', refreshContinueButtonState);
-          label.append(input, document.createTextNode(selectsPrintAreas ? ` ${area}` : ` Tab ${design.tab_number}: ${design.design_name}`));
+          label.append(input, document.createTextNode(` ${area}`));
           designPicker.append(label);
         }
+      }
+      if (asksFeedback) {
+        const question = document.createElement('div');
+        question.textContent = 'Feedback required?';
+        Object.assign(question.style, { marginTop: '16px', fontWeight: '700' });
+        designPicker.append(question);
       }
       refreshContinueButtonState();
     }).catch(error => { designPicker.textContent = error.message; });
