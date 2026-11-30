@@ -5749,6 +5749,8 @@ def _crm_order_goods_outcome_label(outcome, success):
         return "Shipping bypass needs attention"
     if key == "push_back_no_purchase_plan_due_date_reached":
         return "No purchase plan"
+    if key == "push_back_stock_issue_skipped":
+        return "Stock issue · Push Back skipped"
     if key in {"push_back_ready", "push_back_ready_stock_ready"}:
         return "Ready"
     if key == "push_back_ready_stock_failed":
@@ -6832,6 +6834,8 @@ def _normalize_crm_processing_step_results(items):
                 "stage_timings": _normalize_stage_timings(item.get("stage_timings")),
                 "message": str(item.get("message") or ""),
                 "errors": _normalize_crm_processing_error_details(item.get("errors")),
+                **({"stock_issues": _normalize_crm_processing_error_details(item.get("stock_issues"))}
+                   if step_key == "push_back" and item.get("stock_issues") else {}),
                 "split_orders": _normalize_crm_auto_split_orders(item) if step_key == "auto_splitter" else [],
                 "screenprinting_orders": _normalize_crm_auto_split_orders({"split_orders": item.get("screenprinting_orders")}) if step_key == "product_separator" else [],
             }
@@ -9780,6 +9784,7 @@ def _build_crm_push_back_order_results(payload):
                 "stock_order_attempted": bool(item.get("stock_order_attempted")),
                 "stock_order_success": item.get("stock_order_success") if item.get("stock_order_attempted") else None,
                 "stock_order_results": item.get("stock_order_results") if isinstance(item.get("stock_order_results"), list) else None,
+                **({"stock_issues": list(item["stock_issues"])} if isinstance(item.get("stock_issues"), list) else {}),
             }
         )
     if rows:
@@ -11694,6 +11699,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
     order_results = []
     split_orders = []
     screenprinting_orders = []
+    stock_issues = []
     started_at = time.monotonic()
     for order_id in normalized_order_ids:
         try:
@@ -11732,6 +11738,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
         )
         split_orders.extend(result.get("split_orders") if isinstance(result.get("split_orders"), list) else [])
         screenprinting_orders.extend(result.get("screenprinting_orders") if isinstance(result.get("screenprinting_orders"), list) else [])
+        stock_issues.extend(result.get("stock_issues") or [])
         if _automation_stop_is_blocking():
             break
     errors = [error for row in order_results for error in row.get("errors", [])]
@@ -11750,6 +11757,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
         "duration_seconds": _normalize_duration_seconds(time.monotonic() - started_at),
         "message": message,
         "errors": errors,
+        **({"stock_issues": stock_issues} if stock_issues else {}),
         "split_orders": split_orders,
         "screenprinting_orders": screenprinting_orders,
         "retry_order_ids" if retry else "order_ids": normalized_order_ids,
@@ -12161,6 +12169,11 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
             payload["state"] = push_back_state
             _finish_crm_push_back_runtime(ok, message, payload, release_lock=False)
+        stock_issues = [
+            {"order_id": row["order_id"], "status": "Stock issue · Push Back skipped", "message": issue}
+            for row in _build_crm_push_back_order_results(payload)
+            for issue in row.get("stock_issues") or []
+        ]
         return {
             "key": step_key,
             "label": _crm_processing_step_label(step_key),
@@ -12169,6 +12182,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             "stage_timings": _normalize_stage_timings(payload.get("stage_timings") if isinstance(payload, dict) else []),
             "message": str(message),
             "errors": _crm_processing_step_error_details(step_key, payload, ok, message),
+            **({"stock_issues": stock_issues} if stock_issues else {}),
         }
 
     if step_key == "stock_unlocker":

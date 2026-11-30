@@ -20,6 +20,7 @@ for path in (ROOT, ROOT / "workers"):
 import crm_order_goods as worker  # noqa: E402
 import crm_order_goods_native as native  # noqa: E402
 import crm_order_goods_only as only  # noqa: E402
+import crm_push_back_813 as report_813  # noqa: E402
 
 
 class StockOrderingBrowserTests(unittest.TestCase):
@@ -95,6 +96,52 @@ class StockOrderingBrowserTests(unittest.TestCase):
         self.assertEqual(sum(row["outcome"] == "order_goods_ready" for row in results), 3)
         self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [])
         self.assertEqual(list(native.RECEIPT_DIR.iterdir()), [])
+
+    def test_report_813_opens_sales_automated_notes_and_orders_only_the_matched_delay_tab(self):
+        self.driver.execute_script("""
+          orderScope.copyOrder = () => {};
+          orderScope.activeDesignIndex = 0;
+          resource.designs.forEach((design, i) => {
+            design.PO = ['H-Fixture1', 'H-Fixture2', 'H-SameLabel', 'H-Fixture4'][i];
+            Object.assign(design.designItems[0], {style:'PC54', colorName:'Olive Drab Green'});
+            design.designItems[0].sizes[0].sizeCode = 'YS';
+            const button = document.querySelectorAll('#main-header-design-tabs button')[i];
+            if (i === 3) button.textContent = 'H-Fixture4 4 - QTY: 2 View Proofs';
+            button.addEventListener('click', () => { orderScope.activeDesignIndex = i; });
+          });
+          const panel = document.createElement('div');
+          panel.id = 'order-notes-sales-notes';
+          document.body.append(panel);
+          function showNotes(automated) {
+            panel.innerHTML = '<a href="#" ng-click="toggleAutomatedSalesNotes(' + !automated + ');">' +
+              (automated ? 'Sales Notes' : 'Automated Notes (3)') + '</a>';
+            panel.querySelector('a').onclick = event => { event.preventDefault(); showNotes(!automated); };
+            if (automated) {
+              const cards = [
+                ['H-Fixture2', 'are unable to be delivered on time', 'Nov 24, 2026 @ 07:00 AM'],
+                ['H-Fixture2', 'do not have available inventory', 'Nov 30, 2026 @ 07:00 AM'],
+                ['H-SameLabel', 'are unable to be delivered on time', 'Nov 30, 2026 @ 07:00 AM'],
+              ];
+              panel.innerHTML += '<span ng-bind-html="order.getResource().automatedSalesNotes">' +
+                cards.map(([po, reason, date]) => '<div class="notes-envelope"><div class="notes-user">' +
+                  'Auto Ordering &nbsp;<span class="notes-date">' + date + '</span></div>' +
+                  '<div class="notes-body">Unable to order stock for ' + po + ' - The following products ' +
+                  reason + ': PC54 - Olive Drab Grn - YS</div></div>').join('') + '</span>';
+              panel.querySelector('a').onclick = event => { event.preventDefault(); showNotes(false); };
+            }
+          }
+          showNotes(false);
+        """)
+        plan = report_813.read_plan(self.driver, "5000001")
+        self.assertEqual(list(plan["delivery"]), ["103"])
+        self.assertEqual([row["id"] for row in plan["issues"]], ["102"])
+        self.assertEqual(self.driver.execute_script("return document.querySelector('#order-notes-sales-notes a').textContent"),
+                         "Automated Notes (3)")
+        with mock.patch.object(worker, "_dismiss_visible_auto_order_feedback"), \
+             mock.patch.object(worker, "_wait_for_auto_order_feedback", return_value={"kind": "ordered"}):
+            result = report_813.order_delivery_tabs(self.driver, "5000001", plan["delivery"])
+        self.assertTrue(result[0]["success"], result)
+        self.assertEqual(self.driver.execute_script("return stockFixtureState().clicks"), [3])
 
     def test_ordering_only_supports_one_product_without_legacy_button_clicks(self):
         self.driver.execute_script("""

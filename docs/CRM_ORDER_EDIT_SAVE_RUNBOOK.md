@@ -125,6 +125,16 @@ Push Back reads the saved order page before evaluating the deadline, including
 for the 813 report. It skips orders with a populated or unreadable **Absolute
 Latest Date** and reports the order ID and reason in **Queue > View Report**.
 
+For free-shipping orders on report 813, Push Back opens the Sales **Automated
+Notes** and matches the latest applicable Auto Ordering attempt to the design
+PO and its current style, color, and size. Inventory-only shortages are linked
+as **Stock issue · Push Back skipped**. Delivery-only tabs can still advance.
+Tabs with both reasons, locked controls, or unclear stock evidence are reported
+for review. After a **No purchase plan** response, a later date requires a new
+delivery note for the same stock. The scoped check verifies saved purchases per
+design and limits order-wide Shipping Bypasser to orders whose remaining tabs
+all qualify.
+
 An overdue in-house or Mach6 order qualifies when CRM shows free shipping and
 the **Absolute Latest Date** under Sales Notes is confirmed blank. The proposed
 production date is the first business day after the saved production date

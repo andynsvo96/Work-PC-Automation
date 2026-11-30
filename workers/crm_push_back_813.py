@@ -1,0 +1,228 @@
+"""Read CRM's Sales Automated Notes for currently unfilled report 813 designs."""
+
+import re
+from collections import defaultdict
+from datetime import datetime
+
+from selenium.common.exceptions import WebDriverException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+
+import crm_order_goods as goods
+from crm_product_separator import _order_scope
+from crm_shipping_bypasser import _po_from_tab_label
+
+
+NOTES_TOGGLE = "#order-notes-sales-notes a[ng-click*='toggleAutomatedSalesNotes']"
+NOTES_SCRIPT = r"""
+const panel = document.querySelector('#order-notes-sales-notes');
+const notes = panel?.querySelector('[ng-bind-html*="automatedSalesNotes"]');
+if (!notes) return null;
+return Array.from(notes.querySelectorAll('.notes-envelope'), card => ({
+  author: (card.querySelector('.notes-user')?.firstChild?.textContent || '').trim(),
+  date: (card.querySelector('.notes-date')?.textContent || '').trim(),
+  text: (card.querySelector('.notes-body')?.textContent || '').trim()
+}));
+"""
+DESIGNS_SCRIPT = r"""
+if (String(r.id) !== arguments[0] || s.editMode || s.savingOrder || !Array.isArray(r.designs)) return null;
+const clean = value => String(value ?? '').trim();
+const active = entry => entry && clean(entry.crudAction).toLowerCase() !== 'd';
+return r.designs.flatMap((design, index) => active(design) ? [{
+  id: clean(design.id), po: clean(design.PO), number: index + 1,
+  selected: Number(s.activeDesignIndex) === index,
+  variants: (design.designItems || []).filter(active).flatMap(item =>
+    (item.sizes || []).filter(size => active(size) && Number(size.quantity) > 0).map(size => [
+      clean(item.style), clean(item.colorName || item.color),
+      clean(size.sizeCode || size.size?.name || size.size || size.label || size.sizeType)
+    ]))
+}] : []);
+"""
+NOTE_HEADER = re.compile(r"^unable to order stock for (.+?)\s+-\s+", re.I)
+NOTE_SECTION = re.compile(
+    rf"({goods.AUTOMATED_NOTES_STOCK_ISSUE_TEXT}|{goods.AUTOMATED_NOTES_PUSH_BACK_TEXT})\s*:\s*", re.I,
+)
+NOTE_DATE = re.compile(r"(?<=\d)(?:st|nd|rd|th)\b", re.I)
+
+
+def _visible_toggle(driver, text):
+    return next((link for link in driver.find_elements(By.CSS_SELECTOR, NOTES_TOGGLE)
+                 if link.is_displayed() and link.text.lower().startswith(text)), None)
+
+
+def read_notes(driver):
+    cards = driver.execute_script(NOTES_SCRIPT)
+    if cards is not None:
+        return cards
+    link = _visible_toggle(driver, "automated notes")
+    if link is None:
+        return []
+    goods._click_with_fallback(driver, link)
+    try:
+        return WebDriverWait(driver, 8).until(lambda page: page.execute_script(NOTES_SCRIPT))
+    finally:
+        sales = _visible_toggle(driver, "sales notes")
+        if sales is not None:
+            goods._click_with_fallback(driver, sales)
+
+
+def read_designs(driver, order_id):
+    return _order_scope(driver, DESIGNS_SCRIPT, order_id)
+
+
+def _item_key(style, color, size):
+    color = re.sub(r"\bgrn\b", "green", color.casefold())
+    return style.casefold(), re.sub(r"\s*/\s*", "/", " ".join(color.split())), size.casefold().replace(" ", "")
+
+
+def classify_notes(cards, designs):
+    """Use the latest matching attempt per PO, including cards with the same CRM timestamp."""
+    by_po = {design["po"].casefold(): design for design in designs}
+    newest = {}
+    details = defaultdict(dict)
+    for card in cards:
+        if card["author"].casefold() != "auto ordering":
+            continue
+        text = " ".join(card["text"].split())
+        header = NOTE_HEADER.match(text)
+        if not header or header[1].casefold() not in by_po:
+            continue
+        design = by_po[header[1].casefold()]
+        variants = {_item_key(*variant) for variant in design["variants"] if all(variant)}
+        parts = NOTE_SECTION.split(text[header.end():])
+        matches, unmatched = defaultdict(set), False
+        for reason, items in zip(parts[1::2], parts[2::2]):
+            kind = "shortage" if reason.lower() == goods.AUTOMATED_NOTES_STOCK_ISSUE_TEXT else "delay"
+            for label in items.strip(" .,;").split(","):
+                pieces = re.split(r"\s+-\s+", label.strip())
+                if len(pieces) == 3 and _item_key(*pieces) in variants:
+                    matches[kind].add(label.strip())
+                else:
+                    unmatched = True
+        key = design["id"]
+        if not matches:
+            continue
+        try:
+            stamp = datetime.strptime(NOTE_DATE.sub("", card["date"]), "%b %d, %Y @ %I:%M %p")
+        except ValueError:
+            continue
+        if key not in newest or stamp > newest[key]:
+            newest[key] = stamp
+            details[key] = {"shortage": set(), "delay": set(), "unmatched": False, "card_count": 0}
+        if stamp == newest[key]:
+            for kind, labels in matches.items():
+                details[key][kind].update(labels)
+            details[key]["unmatched"] |= unmatched
+            details[key]["card_count"] += 1
+    return {
+        key: {"shortage": sorted(match["shortage"]), "delay": sorted(match["delay"]),
+              "unmatched": match["unmatched"], "timestamp": newest[key].isoformat(timespec="minutes"),
+              "card_count": match["card_count"]}
+        for key, match in details.items()
+    }
+
+
+def _inventory_states(driver, order_id):
+    snapshot = driver.execute_script(goods.native_stock._script(), "inspect", order_id,
+                                     {"submissionOnly": True, "allowIncomplete": True, "verifySavedStock": True})
+    if not isinstance(snapshot, dict) or not snapshot.get("ready"):
+        raise ValueError("CRM stock tabs could not be verified.")
+    return {row["id"]: row for row in snapshot["designs"]}
+
+
+def read_plan(driver, order_id):
+    """Read the same native design controls that Order All uses, without submitting."""
+    designs = read_designs(driver, order_id)
+    if not designs or any(not row["po"] for row in designs) or len({row["po"].casefold() for row in designs}) != len(designs):
+        raise ValueError("CRM stock design identities could not be verified.")
+    states = _inventory_states(driver, order_id)
+    if states.keys() != {row["id"] for row in designs}:
+        raise ValueError("CRM stock tabs could not be verified.")
+    candidates = [row for row in designs if states[row["id"]]["kind"] in {"eligible", "locked"}]
+    notes = classify_notes(read_notes(driver), candidates) if candidates else {}
+    plan = {"delivery": {}, "issues": [], "review": [], "ordered": {},
+            "can_bypass": all(state["kind"] in {"eligible", "ordered"} for state in states.values())}
+    for row in designs:
+        state = states[row["id"]]
+        match = notes.get(row["id"], {})
+        tab = {**row, **match, "fingerprint": state["fingerprint"]}
+        if state["kind"] == "ordered" and state["stockRecorded"]:
+            plan["ordered"][row["id"]] = tab
+        elif match.get("shortage"):
+            plan["issues"].append(tab)
+            if match["delay"] or match["unmatched"]:
+                plan["review"].append(f"Tab {row['number']} has a shortage and other unresolved stock. Review the tab together.")
+        elif match.get("delay") and not match["unmatched"] and state["kind"] == "eligible":
+            plan["delivery"][row["id"]] = tab
+        elif match.get("delay") and state["kind"] == "locked":
+            plan["review"].append(f"Tab {row['number']} has a delivery delay and is locked for auto ordering.")
+        elif state["kind"] not in {"ordered", "manual", "empty"}:
+            plan["review"].append(f"Tab {row['number']} has no verified delivery or inventory note for its current stock.")
+    return plan
+
+
+def issue_messages(plan):
+    return [f"Tab {tab['number']} · {', '.join(tab['shortage'])} · CRM reports no available inventory"
+            for tab in plan["issues"]]
+
+
+def recovery_block(driver, order_id):
+    """Reconcile confirmed Order Goods receipts with the same saved CRM designs."""
+    native = goods.native_stock
+    blocked = native.recovery_block(order_id)
+    if not blocked or native.recovery_block(order_id, submission_only=True):
+        return blocked
+    try:
+        receipt = native._load(order_id)
+        states = _inventory_states(driver, order_id)
+    except (OSError, ValueError, WebDriverException):
+        return blocked
+    if not receipt or not receipt.get("submissionOnly"):
+        return blocked
+    for entry in receipt["entries"]:
+        if entry["state"] in {"prepared", "submitted"} or (
+            entry["state"] == "review" and entry.get("failureConfirmed") is not True
+        ):
+            return blocked
+        if entry["state"] == "confirmed" and entry.get("verified") is not True:
+            saved = states.get(entry["id"], {})
+            if saved.get("kind") != "ordered" or saved.get("fingerprint") != entry["fingerprint"]:
+                return blocked
+    return None
+
+
+def _matches_selected_stock(driver, order_id, target):
+    designs = read_designs(driver, order_id) or []
+    selected = [tab for tab in designs if tab["selected"]]
+    if len(selected) != 1 or (selected[0]["id"], selected[0]["po"]) != (target["id"], target["po"]):
+        return False
+    state = _inventory_states(driver, order_id).get(target["id"], {})
+    return state.get("eligible") and state["fingerprint"] == target["fingerprint"]
+
+
+def order_delivery_tabs(driver, order_id, targets, dry_run=False):
+    blocked = recovery_block(driver, order_id)
+    if blocked:
+        return [{"success": False, "outcome": "native_stock_uncertain", "message": blocked}]
+    results = []
+    for target in targets.values():
+        indexes = [index for index, tab in enumerate(goods._find_stock_tabs(driver))
+                   if _po_from_tab_label(tab["label"]) == target["po"]]
+        try:
+            def verify_stock_tab():
+                return _matches_selected_stock(driver, order_id, target)
+
+            if len(indexes) != 1 or not goods._activate_stock_tab(driver, indexes[0]) or not verify_stock_tab():
+                raise ValueError("CRM stock tab or quantities changed before submission.")
+            result = goods._order_goods_for_open_order(
+                driver, order_id, dry_run=dry_run, allow_unlock_retry=False,
+                stock_tab_index=indexes[0], ignore_already_ordered=True,
+                wait_for_auto_order_result=not dry_run, verify_stock_tab=verify_stock_tab,
+            )
+        except (WebDriverException, ValueError):
+            result = {"success": False, "outcome": "stock_tab_unverified",
+                      "message": "CRM could not verify the stock tab or request. Review before retrying."}
+        results.append({**result, "design_id": target["id"], "stock_tab_index": target["number"]})
+        if not result["success"] and result["outcome"] != "auto_order_no_purchase_plan":
+            break
+    return results

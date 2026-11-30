@@ -150,6 +150,28 @@ test('successful main runs show completed tools and zero errors', () => {
   assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /✓ Completed/);
 });
 
+test('report 813 stock issues remain linked and visible in a completed run', () => {
+  const task = mainTask({ status: 'completed', success: true });
+  const report = task.result_context.report;
+  report.success = true;
+  report.processing_filter = '813';
+  report.selected_steps = ['push_back'];
+  report.step_results = [{
+    key: 'push_back', success: true, order_count: 1, error_count: 0,
+    stock_issues: [{
+      order_id: '5663532', status: 'Stock issue · Push Back skipped',
+      message: 'Tab 7 · PC90YH - Olive Drab Grn - YS',
+    }],
+  }];
+  const { context, elements } = dashboard([task]);
+  context.openQueueTaskReport(task.id);
+  const html = elements.crmProcessingErrorsDialogBody.innerHTML;
+  assert.match(html, /Errors<\/div><b class=''>0<\/b>/);
+  assert.match(html, /✓ Completed/);
+  assert.match(html, /order\/5663532/);
+  assert.match(html, /Stock issue · Push Back skipped.*PC90YH/);
+});
+
 test('idle repeats use their finished run time and duration after task times are cleared', () => {
   const task = mainTask({ status: 'idle', queue_mode: 'repeat', started_at: null, completed_at: null,
     duration_seconds: null, run_history: [{ completed_at: '2026-11-20T15:17:27', duration_seconds: 743 }] });

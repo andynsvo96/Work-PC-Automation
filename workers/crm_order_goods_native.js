@@ -107,7 +107,7 @@ return (() => {
     }
     const automatic = owner.providers.filter(provider => provider.id === null);
     state.stockRecorded = automatic.some(provider => provider.goodsPreviouslyOrdered || provider.stockOrdered || provider.allStockOrdered) ||
-      (!options.submissionOnly && savedStock(node));
+      ((!options.submissionOnly || options.verifySavedStock) && savedStock(node));
     state.kind = state.stockRecorded ? 'ordered' : automatic.length ? 'unavailable' : 'manual';
     if (owner.placingOrder) { state.kind = 'busy'; return state; }
     for (const button of node.querySelectorAll('button[ng-click="orderGoods(provider);"]')) {

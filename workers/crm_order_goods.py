@@ -1993,6 +1993,7 @@ def _order_goods_for_open_order(
     stock_tab_index=None,
     ignore_already_ordered=False,
     wait_for_auto_order_result=False,
+    verify_stock_tab=None,
 ):
     button = None
     if _stock_tab_has_ordered_stock(driver, ignore_order_status=ignore_already_ordered):
@@ -2037,7 +2038,7 @@ def _order_goods_for_open_order(
         return _mark_result_stock_unlocked(result, unlock_result)
     if button is None:
         button = _find_sanmar_order_goods_button(driver)
-    if button is None:
+    if button is None and verify_stock_tab is None:
         button = _recover_missing_order_goods_button_once(driver, order_id, stock_tab_index=stock_tab_index)
     if button is None:
         if _stock_tab_has_ordered_stock(driver, ignore_order_status=ignore_already_ordered):
@@ -2138,13 +2139,19 @@ def _order_goods_for_open_order(
     if wait_for_auto_order_result:
         _dismiss_visible_auto_order_feedback(driver)
         time.sleep(0.2)
+    if verify_stock_tab is not None and not verify_stock_tab():
+        return {
+            "order_id": order_id, "success": False, "outcome": "stock_tab_changed",
+            "message": "CRM stock tab or quantities changed before submission.",
+            "manual_review_required": True,
+        }
     _click_with_fallback(driver, button)
     time.sleep(0.5)
     if wait_for_auto_order_result:
         feedback_kwargs = {"stock_tab_index": stock_tab_index} if stock_tab_index is not None else {}
         feedback = _wait_for_auto_order_feedback(driver, **feedback_kwargs)
         feedback_kind = str(feedback.get("kind") or "")
-        if feedback_kind == "no_purchase_plan":
+        if feedback_kind == "no_purchase_plan" and verify_stock_tab is None:
             feedback["automated_notes"] = _read_automated_notes_after_no_purchase_plan(driver, order_id)
         outcomes = {
             "ordered": (True, "auto_order_succeeded"),

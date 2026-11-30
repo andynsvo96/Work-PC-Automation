@@ -2611,12 +2611,16 @@ function openCrmProcessingRunReport(runRef = 'latest') {
       const hasErrors = Boolean(result && (!result.success || Number(result.error_count || 0) > 0));
       const stateText = !result ? (row.running ? 'Queued' : 'Included') : hasErrors ? 'Needs attention' : 'Completed';
       const errors = result && Array.isArray(result.errors) ? result.errors : [];
+      const stockIssues = result && Array.isArray(result.stock_issues) ? result.stock_issues : [];
       const errorHtml = errors.length ? `<ol style='margin:8px 0 0;padding-left:22px'>${errors.map((error) => {
         const orderId = String(error && error.order_id || '').trim();
         const message = String(error && error.message || 'Failure reason was not recorded.');
         return `<li style='margin-bottom:5px'>${orderId ? `<strong>Order ${crmOrderLinkHtml(orderId)}</strong> — ` : ''}<span class='bad'>${crmOrderTextHtml(message)}</span></li>`;
       }).join('')}</ol>` : '';
-      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div><div class='muted' style='margin-top:4px'>${crmOrderTextHtml(result && result.message ? result.message : 'No result message recorded.')} • ${esc(fmtDuration(result && result.duration_seconds))}</div>${errorHtml}</section>`;
+      const stockIssueHtml = stockIssues.length ? `<ul style='margin:8px 0 0;padding-left:22px'>${stockIssues.map((issue) =>
+        `<li><strong>Order ${crmOrderLinkHtml(issue.order_id)}</strong> <span style='color:var(--rough-amber)'>${esc(issue.status)} — ${crmOrderTextHtml(issue.message)}</span></li>`
+      ).join('')}</ul>` : '';
+      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div><div class='muted' style='margin-top:4px'>${crmOrderTextHtml(result && result.message ? result.message : 'No result message recorded.')} • ${esc(fmtDuration(result && result.duration_seconds))}</div>${errorHtml}${stockIssueHtml}</section>`;
     }).join('');
     body.innerHTML = `${metrics}${row.message ? `<div class='notice' style='margin-top:12px'>${crmOrderTextHtml(row.message)}</div>` : ''}${stepReports || "<div class='muted' style='margin-top:12px'>No tool results recorded.</div>"}`;
   }
@@ -3558,8 +3562,9 @@ function renderQueue(payload) {
     const isReorder = ['crm.reorder', 'crm.reorder_batch'].includes(task.task_type);
     const hasProcessingReport = task.task_type === 'crm.processing'
       && (status === 'completed' || (['failed', 'canceled', 'idle'].includes(status) && Array.isArray(taskReport.step_results)));
+    const hasStockIssues = taskReportRows.some((row) => Array.isArray(row?.stock_issues) && row.stock_issues.length);
     const viewReportLabel = isReorder ? 'View orders' : 'View Report';
-    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
+    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || hasStockIssues || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
       ? `<button class='secondary tiny' style='margin-left:8px' onclick="event.stopPropagation();openQueueTaskReport('${esc(task.id || '')}')">${esc(viewReportLabel)}</button>`
       : '';
     const draggable = status === 'queued';
@@ -3712,7 +3717,8 @@ function openQueueTaskReport(taskId) {
       message: String(task && task.message || 'No error message recorded.'),
     }];
   }
-  const rows = isRetryReport || isReorder ? allRows : allRows.filter((row) => !Boolean(row && row.success));
+  const hasStockIssue = (row) => Array.isArray(row?.stock_issues) && row.stock_issues.length > 0;
+  const rows = isRetryReport || isReorder ? allRows : allRows.filter((row) => !row?.success || hasStockIssue(row));
   const dialog = document.getElementById('queueTaskReportDialog');
   const title = document.getElementById('queueTaskReportDialogTitle');
   const summary = document.getElementById('queueTaskReportDialogSummary');
@@ -3721,9 +3727,10 @@ function openQueueTaskReport(taskId) {
   dialog.dataset.taskId = String(taskId || '');
   title.innerHTML = crmOrderTextHtml(isReorder ? `${task.label || 'Reorder Stock'} — Orders` : isRetryReport ? `${task.label || 'Automation'} Retry Report` : `${task.label || 'Automation'} Report`);
   const failureCount = allRows.filter((row) => !Boolean(row && row.success)).length;
+  const stockIssueCount = allRows.filter(hasStockIssue).length;
   summary.textContent = isReorder ? String(report.message || task.message || '') : isRetryReport
     ? `${allRows.length} original order result${allRows.length === 1 ? '' : 's'} retained; ${failureCount} currently failed.`
-    : `${failureCount} failed order${failureCount === 1 ? '' : 's'} in this session.`;
+    : `${failureCount} failed order${failureCount === 1 ? '' : 's'} in this session.${stockIssueCount ? ` ${stockIssueCount} with stock issues.` : ''}`;
   body.innerHTML = rows.length
     ? rows.map((row) => {
         const orderId = String(row && row.order_id || '').trim();
