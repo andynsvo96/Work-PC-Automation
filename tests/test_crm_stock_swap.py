@@ -17,8 +17,9 @@ def item(style="5000", color="Black", quantity=3, sizes=None, description="Cotto
                                       for size, count in (sizes or {"M": quantity}).items()]}
 
 
-def design(*items, identity="tab-1", artwork="art-1", name="Team Logo"):
-    return {"id": identity, "artwork_id": artwork, "name": name, "items": list(items)}
+def design(*items, identity="tab-1", artwork="art-1", name="Team Logo", design_name=""):
+    return {"id": identity, "artwork_id": artwork, "name": name,
+            "design_name": design_name, "items": list(items)}
 
 
 def snapshot(*designs):
@@ -139,9 +140,11 @@ class StockSwapComparisonTests(unittest.TestCase):
             stock.find_swaps(before, after)
 
     def test_one_email_covers_all_swaps_with_matching_list_numbers(self):
-        before = snapshot(design(item()), design(item("DM130", quantity=2), identity="tab-2", artwork="art-1", name="Team Logo"))
-        after = snapshot(design(item("DM130", color="Navy", quantity=2), identity="tab-2", artwork="art-1", name="Team Logo"),
-                         design(item("PC54")))
+        first = {"name": "TEAM001", "design_name": "Team Logo"}
+        second = {"identity": "tab-2", "name": "TEAM002", "design_name": "Team Logo"}
+        before = snapshot(design(item(), **first), design(item("DM130", quantity=2), **second))
+        after = snapshot(design(item("DM130", color="Navy", quantity=2), **second),
+                         design(item("PC54"), **first))
         result = stock.find_swaps(before, after)
         values = stock.placeholder_values("1234567", result)
         self.assertEqual(len(result), 2)
@@ -167,6 +170,28 @@ class StockSwapComparisonTests(unittest.TestCase):
     def test_designs_can_match_by_unique_artwork_when_quote_tab_ids_differ(self):
         result = stock.find_swaps(snapshot(design(item())), snapshot(design(item("PC54"), identity="quote-tab")))
         self.assertEqual(result[0]["product"]["style"], "PC54")
+
+    def test_separator_layout_requires_a_swap_without_extra_quantities(self):
+        before = snapshot(design(item(), item("HAT"), name="TEAM001", design_name="Team Logo"))
+        after = snapshot(design(item(), name="TEAM001", design_name="Team Logo"),
+                         design(item("HAT"), identity="tab-2", name="TEAM002", design_name="Team Logo"))
+        with self.assertRaisesRegex(stock.StockSwapError, "No saved stock swaps"):
+            stock.find_swaps(before, after)
+        after["designs"][0]["items"].append(item("HAT"))
+        with self.assertRaisesRegex(stock.StockSwapError, "quantities changed"):
+            stock.find_swaps(before, after)
+
+    def test_separator_extra_tab_requires_one_exact_nonblank_design_name_match(self):
+        before = snapshot(design(item(), item("HAT"), name="TEAM001", design_name="Team Logo"))
+        source = design(item("PC54"), name="TEAM001", design_name="Team Logo")
+        for name in ("", "team logo", "Team Logo ", "Other Logo"):
+            extra = design(item("HAT"), identity="tab-2", name="TEAM002", design_name=name)
+            with self.subTest(name=name), self.assertRaisesRegex(stock.StockSwapError, "uniquely match an extra"):
+                stock.find_swaps(before, snapshot(source, extra))
+        other = design(item("TOTE"), identity="tab-3", name="TEAM003", design_name="Team Logo")
+        extra = design(item("HAT"), identity="tab-2", name="TEAM002", design_name="Team Logo")
+        with self.assertRaisesRegex(stock.StockSwapError, "uniquely match an extra"):
+            stock.find_swaps(snapshot(*before["designs"], other), snapshot(source, extra, other))
 
     def test_quantity_changes_unknown_products_and_ambiguous_pairs_stop(self):
         invalid = [
@@ -389,9 +414,11 @@ class StockSwapSalesNoteTests(unittest.TestCase):
 
 
 class StockSwapExecutionTests(unittest.TestCase):
-    def test_one_email_uses_every_swap_then_the_note_is_saved(self):
-        before = snapshot(design(item()))
-        after = snapshot(design(item("PC54")))
+    def test_one_email_uses_swaps_from_separated_tabs_then_the_note_is_saved(self):
+        before = snapshot(design(item(), item("HAT"), design_name="Team Logo"))
+        after = snapshot(design(item("HAT"), design_name="Team Logo"),
+                         design(item("PC54"), identity="tab-2", artwork="art-2",
+                                name="Separate PO", design_name="Team Logo"))
         sequence = []
         with ExitStack() as stack:
             driver = stack.enter_context(mock.patch.object(stock.shared, "_open_driver")).return_value

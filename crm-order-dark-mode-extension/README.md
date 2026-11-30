@@ -1222,9 +1222,12 @@ confirmed email receipts and earlier Sales Notes are retained; a changed draft
 after an unconfirmed attempt still stops for review. This wording update loads
 with the next queued worker; no app restart or extension reload is needed.
 
-The scanner matches design tabs by unique saved IDs, artwork/name, or name,
-then compares style/color and quantities by size. Saved product IDs distinguish
-multiple equal-quantity swaps when available. A missing or wrong quote,
+The scanner matches design tabs by unique saved IDs, artwork and PO, artwork,
+or PO. After Product Separator, it includes products from an extra order tab
+when its saved Design Name exactly matches one order tab already matched to the
+quote, even when their PO labels differ. It then compares style/color and
+quantities by size. Saved product IDs distinguish multiple equal-quantity swaps
+when available. A missing or wrong quote,
 multiple quote options, unmatched designs, added/removed quantities, or
 ambiguous replacement pairs stop for review before sending. A single original
 and replacement with equal total quantities can have different size labels;

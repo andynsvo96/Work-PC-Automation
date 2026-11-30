@@ -49,6 +49,7 @@ return {
   editing: !!s.editMode,
   designs: active(r.designs).map(d => ({
     id: clean(d.id), artwork_id: clean(d.designId), name: clean(d.PO) || clean(d.po),
+    design_name: typeof d.name === 'string' && d.name.trim() ? d.name : '',
     items_loaded: Array.isArray(d.designItems) || Array.isArray(d.items),
     items: active(Array.isArray(d.designItems) ? d.designItems : d.items).map(item => {
       const sc = blocks.map(el => angular.element(el).scope()).find(sc => sc && sc.item === item);
@@ -152,7 +153,7 @@ def _inventory(design):
 
 def _match_designs(original, current):
     before, after = original.get("designs", []), current.get("designs", [])
-    if not before or len(before) != len(after):
+    if not before or len(before) > len(after):
         raise StockSwapError("The quote and order have different design tabs; review the stock swaps manually.")
     key_functions = (
         lambda d: d.get("id"),
@@ -175,6 +176,23 @@ def _match_designs(original, current):
             raise StockSwapError("Could not uniquely match quote and order design tabs; review before sending.")
         used.add(match)
         matches.append((design, after[match]))
+    if len(used) == len(after):
+        return matches
+
+    # Separator keeps the saved design name while assigning a new PO/tab label.
+    matches_by_name = {}
+    for index, (_, order_tab) in enumerate(matches):
+        if name := order_tab.get("design_name"):
+            matches_by_name.setdefault(name, []).append(index)
+    for index, extra_tab in enumerate(after):
+        if index in used:
+            continue
+        candidates = matches_by_name.get(extra_tab.get("design_name"), [])
+        if len(candidates) != 1:
+            raise StockSwapError("Could not uniquely match an extra order tab by its saved design name; review before sending.")
+        match = candidates[0]
+        quote_tab, order_tab = matches[match]
+        matches[match] = (quote_tab, {**order_tab, "items": order_tab["items"] + extra_tab["items"]})
     return matches
 
 

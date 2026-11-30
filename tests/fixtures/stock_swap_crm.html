@@ -5,6 +5,7 @@
 <script>
 window.events = [];
 const quotePage = location.hash.includes('/quotes/');
+const separated = new URLSearchParams(location.search).has('separated');
 const shirt = {
   id: 'shirt-1', style: '5000', color: 'Black', label: 'Heavy Cotton T-Shirts',
   splitIntoSizes: 1, quantity: 5,
@@ -14,12 +15,22 @@ if (!quotePage) {
   shirt.isStyleSub = 1;
   shirt.styleSubs = [{style: 'PC54', color: 'Navy', description: 'Core Cotton T-Shirts'}];
 }
-const designs = [{id: 'tab-1', designId: 'art-1', PO: 'Team Logo', designItems: [shirt]},
-  {id: 'tab-2', designId: 'art-1', PO: 'Cap Logo', designItems: [{
+const designs = [{id: 'tab-1', designId: 'art-1', name: 'Team Logo', PO: 'TEAM001', designItems: [shirt]},
+  {id: 'tab-2', designId: 'art-1', name: 'Cap Logo', PO: 'TEAM002', designItems: [{
     id: 'cap-1', style: 'CAP', color: 'White', label: 'Classic Caps', splitIntoSizes: 0, quantity: 2,
   }]},
   {id: 'deleted-tab', crudAction: 'd', designItems: [shirt]}];
 designs[0].designItems.push({...shirt, id: 'removed-product', crudAction: 'd'});
+if (separated) {
+  designs[0].designItems.push({
+    id: 'tote-1', style: 'TOTE', color: 'White', label: 'Canvas Tote', splitIntoSizes: 0, quantity: 5,
+  });
+  if (!quotePage) {
+    const moved = designs[0].designItems.shift();
+    designs.push({id: 'tab-3', designId: 'art-3', name: 'Team Logo', PO: 'TEAM003',
+      designItems: [{...moved, id: 'moved-shirt-1'}]});
+  }
+}
 if (!quotePage) designs.reverse();
 function forbidden(name) { return () => { events.push(name); throw Error('Read-only fixture: ' + name); }; }
 const scope = window.fixtureScope = {
