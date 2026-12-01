@@ -33,6 +33,24 @@ test("item suggestions retain CRM stock and the literal required replacement pro
   assert.equal(request.mock.callCount(), 1);
 });
 
+test("stock issue preview and queue carry the complete selected issues and bind the approval", async (t) => {
+  const issues = [{ kind: "extension", days: 5, products: [{ style: "5040", affected_sizes: ["L"] }] },
+    { kind: "size", sizes: ["M"], products: [{ style: "5040", affected_sizes: ["S"] }] }];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push([url, JSON.parse(options.body)]);
+    return { ok: true, json: async () => ({ success: true, preview_id: "reviewed" }) };
+  });
+  const preview = await bridge.readLocalStockIssue("1234567", "preview", { issues });
+  await bridge.startLocalManualOrderProcessing(
+    "1234567", "stock_issue_reachout", "", { issues, preview_id: preview.preview_id });
+  assert.deepEqual(requests, [
+    [bridge.LOCAL_STOCK_ISSUE_ENDPOINT, { order_id: "1234567", operation: "preview", issues }],
+    [bridge.LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT,
+      { order_id: "1234567", automation: "stock_issue_reachout", reason: "", issues, preview_id: "reviewed" }]
+  ]);
+});
+
 test("item suggestions preserve each selected stock item's own replacement", async (t) => {
   const products = [
     { style: "DM130", color: "Red", design_item_ids: ["design-item-101"], replacement_product: "5000 Black, Soft & Light" },

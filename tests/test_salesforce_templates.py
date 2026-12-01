@@ -12,7 +12,8 @@ from routes.salesforce_template_routes import register_salesforce_template_route
 from salesforce_templates import (
     SalesforceTemplateStore, TemplateConflict, TemplateLibraryError, TemplateNotFound,
     STOCK_SWAP_TEMPLATE_NAME,
-    ORDER_EMAIL_TEMPLATES, STOCK_ISSUE_ITEM_TEMPLATE_NAME, UNRESPONSIVE_CANCEL_TEMPLATE_NAME,
+    ORDER_EMAIL_TEMPLATES, STOCK_ISSUE_COMBINED_TEMPLATE_NAME, STOCK_ISSUE_ITEM_TEMPLATE_NAME,
+    UNRESPONSIVE_CANCEL_TEMPLATE_NAME,
 )
 
 
@@ -335,19 +336,22 @@ class OrderEmailTemplateInitializationTests(TemplateFixtures, unittest.TestCase)
     def enabled_store(self):
         return SalesforceTemplateStore(self.path, self.root / "captures", include_order_email_templates=True)
 
-    def test_adds_both_templates_once_and_preserves_the_previous_library(self):
+    def test_adds_workflow_templates_once_and_preserves_the_previous_library(self):
         original = self.store.list_templates()
         before = self.path.read_bytes()
         store = self.enabled_store()
         rows = store.list_templates()
-        self.assertEqual(len(rows), len(original) + 2)
+        self.assertEqual(len(rows), len(original) + len(ORDER_EMAIL_TEMPLATES))
         self.assertTrue(all(row in rows for row in original))
         self.assertEqual(self.path.with_suffix(".json.bak").read_bytes(), before)
-        for name in (STOCK_ISSUE_ITEM_TEMPLATE_NAME, UNRESPONSIVE_CANCEL_TEMPLATE_NAME):
+        for name in (STOCK_ISSUE_COMBINED_TEMPLATE_NAME, STOCK_ISSUE_ITEM_TEMPLATE_NAME, UNRESPONSIVE_CANCEL_TEMPLATE_NAME):
             self.assertIn("[ORDER-NUMBER]", store.get_template(name)["subject"])
         body = store.get_template(STOCK_ISSUE_ITEM_TEMPLATE_NAME)["body_html"]
         self.assertIn("[STOCK]", body)
         self.assertIn("[PRODUCT]", body)
+        combined = store.get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)["body_html"]
+        self.assertIn("[STOCK-ISSUES]", combined)
+        self.assertIn("[CUSTOMER-REPLY]", combined)
         with mock.patch.object(store, "_write") as write:
             self.assertEqual(store.list_templates(), rows)
         write.assert_not_called()
@@ -368,7 +372,7 @@ class OrderEmailTemplateInitializationTests(TemplateFixtures, unittest.TestCase)
             with self.assertRaises(TemplateNotFound):
                 self.enabled_store().get_template(name)
 
-    def test_default_store_enables_both_new_templates_on_a_new_computer(self):
+    def test_default_store_enables_workflow_templates_on_a_new_computer(self):
         import salesforce_templates
         with mock.patch.object(salesforce_templates, "STATE_DIR", self.root):
             store = salesforce_templates.default_template_store()

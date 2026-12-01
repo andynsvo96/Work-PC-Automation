@@ -47,7 +47,47 @@
   html.crm-order-dark-mode #view-orders-index .crm-order-section-hide:hover { background: #572b2e !important; }
   @media (max-width: 480px) { .crm-edit-previews-grid { gap: 8px; } }
 }
+@media screen {
+  #crm-stock-issue-dialog .crm-stock-reachout { width: min(640px, 100%) !important; line-height: 1.45; }
+  .crm-stock-reachout [hidden] { display: none !important; }
+  .crm-stock-reachout h2 { margin: 0 0 16px; font: 700 19px system-ui, sans-serif; }
+  .crm-stock-reachout h3 { margin: 0 0 10px; font: 700 15px system-ui, sans-serif; }
+  .crm-stock-reachout fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+  .crm-stock-reachout legend { width: auto; margin: 0; padding: 0; border: none; color: inherit; font: inherit; }
+  .crm-stock-reachout-issues > fieldset + fieldset { margin-top: 12px; }
+  .crm-stock-reachout-issues > fieldset > legend { font-weight: 650; }
+  .crm-stock-reachout label { margin: 0; font-weight: inherit; }
+  .crm-stock-reachout input[type="checkbox"] { margin: 0 4px 2px 0; vertical-align: middle; }
+  .crm-stock-reachout-section { padding: 9px 0 0 18px; }
+  .crm-stock-reachout-section > label:not(.crm-stock-reachout-detail) { display: block; margin-bottom: 7px; }
+  .crm-stock-reachout fieldset.crm-stock-reachout-product {
+    margin: 9px 0 0;
+    padding: 5px 10px 9px;
+    border: 1px solid #94a3b8;
+    border-radius: 5px;
+  }
+  .crm-stock-reachout-product legend { padding: 0 4px; font-weight: 600; }
+  .crm-stock-reachout-sizes { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .crm-stock-reachout label.crm-stock-reachout-detail { display: grid; gap: 4px; margin: 4px 0 9px; }
+  .crm-stock-reachout-detail input { width: min(100%, 360px); padding: 5px 8px; }
+  .crm-stock-reachout-detail input[type="number"] { width: 110px; }
+  .crm-stock-reachout-assigned { opacity: .55; cursor: not-allowed; }
+  .crm-stock-reachout-status { margin: 10px 0 0; color: inherit; }
+  .crm-stock-reachout-status:empty { display: none; }
+  .crm-stock-reachout-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .crm-stock-reachout button { padding: 6px 10px; border: 1px solid #94a3b8; border-radius: 4px; font: inherit; }
+  .crm-stock-reachout button:disabled { opacity: .6; }
+  .crm-stock-reachout button.crm-stock-reachout-primary { background: #166534; color: #fff; border-color: #166534; }
+  .crm-stock-reachout iframe {
+    display: block;
+    width: 100%;
+    height: min(40vh, 360px);
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    background: white;
+  }
+}
 @media print {
   .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
-  .crm-order-picker-toolbar, .crm-order-picker-outline { display: none !important; }
+  .crm-order-picker-toolbar, .crm-order-picker-outline, #crm-stock-issue-dialog { display: none !important; }
 }

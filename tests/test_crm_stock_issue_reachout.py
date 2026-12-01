@@ -1,0 +1,173 @@
+from itertools import combinations
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import server
+from salesforce_templates import STOCK_ISSUE_COMBINED_TEMPLATE_NAME, STOCK_ISSUE_COMBINED_TEMPLATE
+from workers import crm_stock_issue_reachout as reachout
+
+
+ORDER = "1234567"
+
+
+def product(sizes, *, ordered=("S", "M", "L", "XL", "XXL"), color="Black"):
+    return {"style": "5040", "description": "Performance Tee", "color": color,
+            "available_sizes": list(ordered), "affected_sizes": list(sizes),
+            "design_item_ids": ["design-item-101"], "total_quantity": 10}
+
+
+def saved_swap(selection=1, size="XXL"):
+    return {"selection": selection, "design": "PO 103",
+            "stock": {"style": "5040", "description": "Performance Tee", "color": "Black",
+                      "quantities": {size: 2}, "ordered_sizes": ["S", "M", "L", "XL", "XXL"]},
+            "product": {"style": "5000", "description": "Cotton Tee", "color": "Navy",
+                        "quantities": {size: 2}, "ordered_sizes": [size]}}
+
+
+class StockIssueReachoutTests(unittest.TestCase):
+    def setUp(self):
+        self.sections = [
+            {"kind": "extension", "days": 5, "products": [product(["XL"])]},
+            {"kind": "color", "colors": ["Red"], "products": [product(["M"])]},
+            {"kind": "size", "sizes": ["M"], "products": [product(["S"])]},
+            {"kind": "item", "products": [{**product(["L"]), "replacement_product": "Royal Cotton Tee"}]},
+            {"kind": "swap", "swaps": [saved_swap()]},
+        ]
+        self.store = Mock()
+        single_bodies = {
+            "extension": "<p>The [STOCK] needs a [DAYS]-business day(s) extension.</p>",
+            "color": "<p>The <b>[STOCK]</b> is currently out of stock. We can offer [COLOR].</p>",
+            "size": "<p>The [STOCK] is currently out of stock. We can offer [SIZE].</p>",
+            "item": "<p>Please consider [PRODUCT] for [STOCK].</p>",
+            "swap": "<p>We replaced [STOCK] with [PRODUCT].</p>",
+        }
+        bodies = {reachout.TEMPLATE_NAMES[key]: value for key, value in single_bodies.items()}
+        self.store.get_template.side_effect = lambda name: {
+            **(STOCK_ISSUE_COMBINED_TEMPLATE if name == STOCK_ISSUE_COMBINED_TEMPLATE_NAME
+               else {"name": name, "subject": "Order #[ORDER-NUMBER]", "body_html": bodies[name]}),
+            "revision": "test",
+        }
+
+    def test_all_twenty_six_combinations_use_one_template(self):
+        count = 0
+        for length in range(2, 6):
+            for issues in combinations(self.sections, length):
+                with self.subTest(kinds=[entry["kind"] for entry in issues]):
+                    request = reachout.normalize_request({"issues": list(issues)})
+                    draft = reachout.render_preview(ORDER, request, store=self.store)
+                    self.store.get_template.assert_called_with(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
+                    self.assertEqual(draft["body_html"].count("<li>"), length)
+                    self.assertEqual(draft["body_html"].count("Please reply"), 1)
+                    self.assertEqual(draft["body_html"].count("Hello,"), 1)
+                    self.assertIn(ORDER, draft["subject"])
+                    count += 1
+        self.assertEqual(count, 26)
+
+    def test_single_issue_keeps_its_template_and_business_day_grammar(self):
+        for issue in self.sections:
+            kind = issue["kind"]
+            with self.subTest(kind=kind):
+                request = reachout.normalize_request({"issues": [issue]})
+                draft = reachout.render_preview(ORDER, request, store=self.store)
+                self.assertEqual(draft["name"], reachout.TEMPLATE_NAMES[kind])
+                self.assertNotIn("[STOCK]", draft["body_html"])
+                if kind == "extension":
+                    self.assertIn("an extension of 5 business days", draft["body_html"])
+                    self.assertIn("in size x-large", draft["body_html"])
+
+    def test_extension_names_exact_scope_and_only_uses_other_when_all_remaining_are_selected(self):
+        for delayed, blocked, ordered, expected in (
+            (["M"], ["S"], ["S", "M", "L"], "in size medium"),
+            (["M", "L"], ["S"], ["S", "M", "L"], "in all other ordered sizes"),
+            (["L"], ["S"], ["S", "L"], "in the remaining size, large"),
+        ):
+            with self.subTest(delayed=delayed, blocked=blocked, ordered=ordered):
+                request = reachout.normalize_request({"issues": [
+                    {"kind": "extension", "days": 1, "products": [product(delayed, ordered=ordered)]},
+                    {"kind": "size", "sizes": ["XL"], "products": [product(blocked, ordered=ordered)]},
+                ]})
+                draft = reachout.render_preview(ORDER, request, store=self.store)
+                self.assertIn(f"1 additional business day to fulfill this item {expected}.", draft["body_html"])
+                self.assertNotIn("in in", draft["body_html"])
+
+    def test_rejects_overlapping_size_aliases_and_allows_different_colors(self):
+        issue = {"kind": "extension", "days": 1,
+                 "products": [product(["2XL"], ordered=("S", "2XL"))]}
+        with self.assertRaisesRegex(ValueError, "assigned to both"):
+            reachout.normalize_request({"issues": [issue, self.sections[-1]]})
+        issue["products"][0]["color"] = "White"
+        reachout.normalize_request({"issues": [issue, self.sections[-1]]})
+
+    def test_preview_fingerprint_changes_when_selection_or_template_changes(self):
+        first = reachout.normalize_request({"issues": self.sections[:2]})
+        second = reachout.normalize_request({"issues": [{**self.sections[0], "days": 6}, self.sections[1]]})
+        original = reachout.render_preview(ORDER, first, store=self.store)
+        updated = reachout.render_preview(ORDER, second, store=self.store)
+        self.assertNotEqual(original["preview_id"], updated["preview_id"])
+        self.assertNotEqual(original["preview_id"], reachout.render_preview("7654321", first, store=self.store)["preview_id"])
+
+    def test_bridge_rejects_web_origins_and_requires_approval_before_enqueuing(self):
+        root = "/api/extension/bridge/process-order/manual"
+        headers = {"Origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop"}
+        client = server.app.test_client()
+        data = {"order_id": ORDER, "issues": self.sections[:2]}
+        with patch.object(reachout, "default_template_store", return_value=self.store), \
+                patch.object(server, "APP_PIN_REQUIRED", True), \
+                patch.object(server, "initialize_app_security"), \
+                patch.object(server, "enqueue_automation",
+                             return_value=(True, "Queued.", {"id": "task-id", "status": "queued"})) as enqueue:
+            rejected = client.post(root + "/stock-issue", json={**data, "operation": "preview"},
+                                   headers={"Origin": "https://example.com"})
+            self.assertEqual(rejected.status_code, 403)
+            preview = client.post(root + "/stock-issue", json={**data, "operation": "preview"}, headers=headers)
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.headers["Cache-Control"], "no-store")
+            self.assertIn("5 additional business days", preview.get_json()["body_html"])
+            altered = {**data, "issues": [{**self.sections[0], "days": 7}, self.sections[1]]}
+            blocked = client.post(root, json={
+                **altered, "automation": reachout.AUTOMATION_KEY, "preview_id": preview.get_json()["preview_id"],
+            }, headers=headers)
+            self.assertEqual(blocked.status_code, 409)
+            enqueue.assert_not_called()
+            queued = client.post(root, json={
+                **data, "automation": reachout.AUTOMATION_KEY, "preview_id": preview.get_json()["preview_id"],
+            }, headers=headers)
+            self.assertEqual(queued.status_code, 202)
+            descriptor = enqueue.call_args.kwargs["execution_descriptor"]
+            self.assertEqual(descriptor["arguments"]["request_data"]["issues"], reachout.normalize_request(data)["issues"])
+
+    def test_retry_reuses_confirmed_activity_and_blocks_overlapping_new_email(self):
+        request = reachout.normalize_request({"issues": self.sections[:2]})
+        approved = reachout.render_preview(ORDER, request, store=self.store)
+        driver = Mock()
+        recipient = "customer@example.test"
+
+        def finish(_driver, order_id, subject, to, _click, *, receipt_scope, **kwargs):
+            path = reachout.confirmation._receipt_path(order_id, subject, to, receipt_scope)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            result = {"order_id": order_id, "activity_verified": True}
+            reachout.confirmation._write_receipt(path, result)
+            return result
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(reachout, "STATE_DIR", folder), \
+                patch.object(reachout.confirmation, "STATE_DIR", folder), \
+                patch.object(reachout, "default_template_store", return_value=self.store), \
+                patch.object(reachout, "_prepare_email", return_value={"subject": approved["subject"], "body": "draft"}) as prepare, \
+                patch.object(reachout.confirmation, "send_and_confirm", side_effect=finish) as send:
+            first = reachout._send_email(driver, "crm", ORDER, recipient, request, approved["preview_id"])
+            second = reachout._send_email(driver, "crm", ORDER, recipient, request, approved["preview_id"])
+            self.assertTrue(first["activity_verified"])
+            self.assertTrue(second["skipped"])
+            overlap = reachout.normalize_request({"issues": [{**self.sections[0], "days": 6}]})
+            with self.assertRaisesRegex(ValueError, "previous stock email covers"):
+                reachout._send_email(driver, "crm", ORDER, recipient, overlap, "unused")
+            prepare.assert_called_once()
+            send.assert_called_once()
+            self.assertEqual(len(list((Path(folder) / "stock_issue_reachouts" / ORDER).glob("*.json"))), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

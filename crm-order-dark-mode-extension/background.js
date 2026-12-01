@@ -1,6 +1,7 @@
 import {
   getLocalBridgeStatus,
   getLocalOrderProcessingStatus,
+  readLocalStockIssue,
   startLocalManualOrderProcessing
 } from "./bridge.js";
 import { isCRMOrderUrl, isSalesforceUrl, rankSalesforceTabs } from "./salesforce-tabs.mjs";
@@ -168,10 +169,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sleeves: message.sleeves,
         ink_price: message.ink_price,
         embroidery_price: message.embroidery_price,
-        reverse_price: message.reverse_price
+        reverse_price: message.reverse_price,
+        issues: message.issues,
+        preview_id: message.preview_id
       })
       .then(sendResponse)
       .catch((error) => sendResponse({ success: false, message: error.message || "Could not queue manual processing." }));
+    return true;
+  }
+  if (message.type === "crm-order-automation:stock-issue") {
+    readLocalStockIssue(message.orderId, message.operation, message)
+      .then(sendResponse)
+      .catch(error => sendResponse({ success: false, message: error.message || "Could not load Stock Issue." }));
     return true;
   }
   if (message.type === "crm-order-automation:status") {

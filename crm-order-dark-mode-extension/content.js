@@ -88,7 +88,8 @@ const STOCK_ISSUE_AUTOMATIONS = [
   { key: "stock_issue_extension", label: "Extension Required" },
   { key: "stock_issue_color", label: "Suggest Different Color" },
   { key: "stock_issue_size", label: "Suggest Different Size" },
-  { key: "stock_issue_item", label: "Suggest Different Item" }
+  { key: "stock_issue_item", label: "Suggest Different Item" },
+  { key: "stock_swap", label: "Stock Swap" }
 ];
 
 function currentOrderId() {
@@ -848,9 +849,10 @@ function deduplicateStockIssueProducts(products) {
   return Array.from(unique.values());
 }
 
-async function scanAllStockIssueProducts(onProgress = () => {}) {
+async function scanAllStockIssueProducts(onProgress = () => {}, current = () => true) {
   onProgress('Reading loaded order products…');
   const loaded = await readStockIssueProductSnapshot();
+  if (!current()) return [];
   if (loaded !== null) {
     const orderId = `${location.pathname}${location.hash}`.match(/\/order\/(\d{7})\b/)?.[1];
     const tabs = visibleStockIssueDesignTabs();
@@ -861,6 +863,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}) {
       throw new Error('The order tabs or quantities are still updating. Wait for the order to finish loading and try again.');
     }
     const after = await readStockIssueProductSnapshot();
+    if (!current()) return [];
     if (JSON.stringify(after) !== JSON.stringify(loaded)) {
       throw new Error('The order products changed during the scan. Refresh the order and try again.');
     }
@@ -880,6 +883,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}) {
   let restoreError = null;
   try {
     for (let index = 0; index < tabs.length; index += 1) {
+      if (!current()) return [];
       const tabNumber = tabs[index].tabNumber;
       onProgress(`Scanning design tab ${index + 1} of ${tabs.length}…`);
       if (initialTabs.length) {
@@ -894,7 +898,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}) {
   } catch (error) {
     scanError = error;
   } finally {
-    if (originalTabNumber !== null && initialTabs.length) {
+    if (current() && originalTabNumber !== null && initialTabs.length) {
       try {
         clickStockIssueDesignTab(originalTabNumber);
         await stockIssueDelay(500);
@@ -999,366 +1003,6 @@ function validateStockIssueSuggestedProduct(value) {
     return { valid: false, product: "", message: "The replacement product must be plain text, at most 500 characters, without template placeholders." };
   }
   return { valid: true, product: stockIssueCleanText(text), message: "" };
-}
-
-function showStockIssueProductDialog(products, automation, triggerButton, statusButton) {
-  const isColorSuggestion = automation.key === "stock_issue_color";
-  const isSizeSuggestion = automation.key === "stock_issue_size";
-  const isItemSuggestion = automation.key === "stock_issue_item";
-  const isSuggestion = isColorSuggestion || isSizeSuggestion || isItemSuggestion;
-  const isExtension = automation.key === "stock_issue_extension";
-  const allSizesInitiallySelected = isExtension || isItemSuggestion;
-  const selectsSizes = isSizeSuggestion || allSizesInitiallySelected;
-  const suggestionLabel = isItemSuggestion ? "item" : isSizeSuggestion ? "size" : "color";
-  const dialogName = isSuggestion ? `Suggest Different ${suggestionLabel[0].toUpperCase()}${suggestionLabel.slice(1)}` : "Extension Required";
-  const { overlay, dialog } = createStockIssueDialogShell(`Configure Stock Issue ${dialogName}`);
-  const title = document.createElement("div");
-  title.textContent = dialogName;
-  Object.assign(title.style, { font: "700 17px system-ui, sans-serif", marginBottom: "12px" });
-  dialog.append(title);
-
-  const table = document.createElement("table");
-  Object.assign(table.style, { width: "100%", borderCollapse: "collapse", marginBottom: "16px" });
-  const head = document.createElement("thead");
-  const headRow = document.createElement("tr");
-  for (const label of ["", "Product ID", "Description", "Color"]) {
-    const cell = document.createElement("th");
-    cell.textContent = label;
-    Object.assign(cell.style, { padding: "7px", borderBottom: "1px solid #94a3b8", textAlign: "left", fontWeight: "700" });
-    headRow.append(cell);
-  }
-  head.append(headRow);
-  table.append(head);
-  const body = document.createElement("tbody");
-  const checkboxes = [];
-  const sizeCheckboxesByProduct = new Map();
-  const replacementInputsByProduct = new Map();
-  const clearSizeButtons = [];
-  products.forEach((product, index) => {
-    const row = document.createElement("tr");
-    const checkCell = document.createElement("td");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.value = String(index);
-    checkbox.checked = products.length === 1;
-    checkbox.setAttribute("aria-label", `Select ${product.style} in ${product.color}`);
-    checkCell.append(checkbox);
-    const styleCell = document.createElement("td");
-    styleCell.textContent = product.style;
-    const descriptionCell = document.createElement("td");
-    descriptionCell.textContent = product.description;
-    const colorCell = document.createElement("td");
-    colorCell.textContent = product.color;
-    for (const cell of [checkCell, styleCell, descriptionCell, colorCell]) {
-      Object.assign(cell.style, { padding: "8px 7px", borderBottom: "1px solid #e2e8f0" });
-    }
-    Object.assign(styleCell.style, { whiteSpace: "nowrap" });
-    row.append(checkCell, styleCell, descriptionCell, colorCell);
-    body.append(row);
-    checkboxes.push(checkbox);
-    if (isItemSuggestion) {
-      const replacementRow = document.createElement("tr");
-      replacementRow.id = `crm-stock-issue-replacement-row-${index}`;
-      const cell = document.createElement("td");
-      cell.colSpan = 4;
-      Object.assign(cell.style, { padding: "7px 7px 11px 38px", borderBottom: "1px solid #e2e8f0" });
-      const label = document.createElement("label");
-      label.textContent = "Suggested replacement product (required)";
-      label.htmlFor = `crm-stock-issue-product-${index}`;
-      Object.assign(label.style, { display: "block", marginBottom: "5px", fontWeight: "700" });
-      const input = document.createElement("input");
-      input.id = label.htmlFor;
-      input.type = "text";
-      input.maxLength = 500;
-      input.autocomplete = "off";
-      input.placeholder = "Example: 5000 black Gildan Heavy Cotton T-Shirt";
-      input.setAttribute("aria-label", `Replacement for ${product.style} in ${product.color}`);
-      input.setAttribute("aria-describedby", "crm-stock-issue-validation");
-      Object.assign(input.style, { width: "min(100%, 420px)", boxSizing: "border-box", padding: "8px",
-        border: "1px solid #64748b", borderRadius: "3px" });
-      cell.append(label, input);
-      replacementRow.append(cell);
-      body.append(replacementRow);
-      replacementInputsByProduct.set(checkbox, { input, row: replacementRow, product });
-    }
-    if (selectsSizes) {
-      const sizeRow = document.createElement("tr");
-      sizeRow.hidden = !checkbox.checked;
-      const sizeCell = document.createElement("td");
-      sizeCell.colSpan = 4;
-      Object.assign(sizeCell.style, { padding: "7px 7px 11px 38px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" });
-      const sizePrompt = document.createElement("div");
-      sizePrompt.textContent = "Affected sizes (select at least one)";
-      Object.assign(sizePrompt.style, { marginBottom: "6px", fontWeight: "700" });
-      const sizes = Array.isArray(product.available_sizes) ? product.available_sizes : [];
-      const sizeChoices = [];
-      if (sizes.length) {
-        const choices = document.createElement("div");
-        Object.assign(choices.style, { display: "flex", flexWrap: "wrap", gap: "8px 12px" });
-        sizes.forEach((size, sizeIndex) => {
-          const label = document.createElement("label");
-          const sizeCheckbox = document.createElement("input");
-          sizeCheckbox.type = "checkbox";
-          sizeCheckbox.value = size;
-          sizeCheckbox.checked = allSizesInitiallySelected || (checkbox.checked && sizes.length === 1);
-          sizeCheckbox.id = `crm-stock-issue-size-${index}-${sizeIndex}`;
-          sizeCheckbox.setAttribute("aria-label", `Select ${size} for ${product.style} in ${product.color}`);
-          label.htmlFor = sizeCheckbox.id;
-          label.append(sizeCheckbox, document.createTextNode(` ${size}`));
-          choices.append(label);
-          sizeChoices.push(sizeCheckbox);
-        });
-        sizeCell.append(sizePrompt, choices);
-        if (allSizesInitiallySelected) {
-          if (isItemSuggestion) {
-            const selectAll = document.createElement("button");
-            selectAll.type = "button";
-            selectAll.textContent = "Select all";
-            selectAll.setAttribute("aria-label", `Select all sizes for ${product.style} in ${product.color}`);
-            Object.assign(selectAll.style, { marginTop: "8px", marginRight: "8px", padding: "4px 9px", cursor: "pointer" });
-            selectAll.addEventListener("click", () => {
-              if (submitting) return;
-              sizeChoices.forEach((choice) => { choice.checked = true; });
-              refreshAfterEdit();
-            });
-            sizeCell.append(selectAll);
-            clearSizeButtons.push(selectAll);
-          }
-          const clear = document.createElement("button");
-          clear.type = "button";
-          clear.textContent = "Clear";
-          clear.setAttribute("aria-label", `Clear sizes for ${product.style} in ${product.color}`);
-          Object.assign(clear.style, { marginTop: "8px", padding: "4px 9px", cursor: "pointer" });
-          clear.addEventListener("click", () => {
-            if (submitting) return;
-            sizeChoices.forEach((choice) => { choice.checked = false; });
-            refreshAfterEdit();
-          });
-          sizeCell.append(clear);
-          clearSizeButtons.push(clear);
-        }
-      } else {
-        const unavailable = document.createElement("div");
-        unavailable.textContent = "No order sizes could be detected for this product. It cannot be selected for this workflow.";
-        unavailable.style.color = "var(--crm-stock-error-color, #b91c1c)";
-        sizeCell.append(sizePrompt, unavailable);
-      }
-      sizeRow.append(sizeCell);
-      body.insertBefore(sizeRow, replacementInputsByProduct.get(checkbox)?.row || null);
-      sizeCheckboxesByProduct.set(checkbox, sizeChoices);
-      checkbox.addEventListener("change", () => {
-        sizeRow.hidden = !checkbox.checked;
-        if (isSizeSuggestion) {
-          if (!checkbox.checked) sizeChoices.forEach((choice) => { choice.checked = false; });
-          else if (sizeChoices.length === 1) sizeChoices[0].checked = true;
-        }
-      });
-    }
-  });
-  table.append(body);
-  dialog.append(table);
-
-  let detailInput = null;
-  if (!isItemSuggestion) {
-    const inputLabel = document.createElement("label");
-    inputLabel.textContent = isSuggestion ? `Suggested ${suggestionLabel}s (required)` : "Extension days (required)";
-    inputLabel.htmlFor = isSuggestion ? `crm-stock-issue-${suggestionLabel}s` : "crm-stock-issue-days";
-    Object.assign(inputLabel.style, { display: "block", marginBottom: "5px", fontWeight: "700" });
-    detailInput = document.createElement("input");
-    detailInput.id = inputLabel.htmlFor;
-    detailInput.type = isSuggestion ? "text" : "number";
-    if (isSuggestion) {
-      detailInput.placeholder = isSizeSuggestion ? "Example: Small, Medium, Large" : "Example: Navy, Black, White";
-      detailInput.autocomplete = "off";
-    } else {
-      detailInput.min = "1";
-      detailInput.max = "365";
-      detailInput.step = "1";
-      detailInput.inputMode = "numeric";
-    }
-    detailInput.required = true;
-    Object.assign(detailInput.style, {
-      width: isSuggestion ? "min(100%, 420px)" : "120px",
-      boxSizing: "border-box", padding: "8px", border: "1px solid #64748b", borderRadius: "3px"
-    });
-    dialog.append(inputLabel, detailInput);
-  }
-
-  const validation = document.createElement("div");
-  validation.id = "crm-stock-issue-validation";
-  validation.setAttribute("role", "status");
-  validation.setAttribute("aria-live", "polite");
-  detailInput?.setAttribute("aria-describedby", validation.id);
-  Object.assign(validation.style, { minHeight: "18px", marginTop: "8px", color: "#b91c1c", fontWeight: "600" });
-  dialog.append(validation);
-  const actions = document.createElement("div");
-  Object.assign(actions.style, { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "12px" });
-  const back = document.createElement("button");
-  back.type = "button";
-  back.textContent = "Back";
-  const queue = document.createElement("button");
-  queue.type = "button";
-  queue.textContent = "Queue task";
-  Object.assign(back.style, { padding: "7px 11px", cursor: "pointer" });
-  Object.assign(queue.style, { padding: "7px 11px", borderRadius: "3px", color: "#fff" });
-  let submitting = false;
-  let submissionError = "";
-
-  const validateDetails = () => {
-    if (isItemSuggestion) {
-      for (const [checkbox, entry] of replacementInputsByProduct) {
-        if (!checkbox.checked) continue;
-        const result = validateStockIssueSuggestedProduct(entry.input.value);
-        if (!result.valid) return { ...result, message: `${entry.product.style} in ${entry.product.color}: ${result.message}` };
-      }
-      return { valid: true, message: "" };
-    }
-    return isColorSuggestion ? validateStockIssueSuggestedColors(detailInput.value)
-      : isSizeSuggestion ? validateStockIssueSuggestedSizes(detailInput.value)
-      : validateStockIssueExtensionDays(detailInput.value);
-  };
-  const focusDetails = () => {
-    if (detailInput) return detailInput.focus();
-    const selected = Array.from(replacementInputsByProduct).filter(([checkbox]) => checkbox.checked);
-    const incomplete = selected.find(([, entry]) => !validateStockIssueSuggestedProduct(entry.input.value).valid);
-    const target = incomplete || selected[0];
-    (target ? target[1].input : checkboxes[0])?.focus();
-  };
-
-  const refresh = () => {
-    const selectedCheckboxes = checkboxes.filter((checkbox) => checkbox.checked);
-    const selected = selectedCheckboxes.length;
-    const inputValidation = validateDetails();
-    const errors = [];
-    if (!selected) errors.push("Select at least one product.");
-    const productsMissingSizes = selectsSizes && selectedCheckboxes.some(
-      (checkbox) => !(sizeCheckboxesByProduct.get(checkbox) || []).some((choice) => choice.checked)
-    );
-    if (productsMissingSizes) errors.push("Select at least one affected size for every selected product.");
-    if (!inputValidation.valid) errors.push(inputValidation.message);
-    if (submissionError) errors.push(submissionError);
-    const enabled = !submitting && selected > 0 && !productsMissingSizes && inputValidation.valid;
-    validation.textContent = submitting ? `Sending ${automation.label} to the Automation queue…` : errors.join(" ");
-    validation.style.color = submitting
-      ? "var(--crm-stock-progress-color, #334155)"
-      : "var(--crm-stock-error-color, #b91c1c)";
-    if (detailInput) {
-      detailInput.setAttribute("aria-invalid", String(!inputValidation.valid));
-      detailInput.disabled = submitting;
-    }
-    replacementInputsByProduct.forEach(({ input, row }, checkbox) => {
-      row.hidden = !checkbox.checked;
-      input.required = checkbox.checked;
-      input.disabled = submitting || !checkbox.checked;
-      input.setAttribute("aria-invalid", String(checkbox.checked && !validateStockIssueSuggestedProduct(input.value).valid));
-    });
-    checkboxes.forEach((checkbox) => { checkbox.disabled = submitting; });
-    sizeCheckboxesByProduct.forEach((choices, checkbox) => choices.forEach((choice) => {
-      choice.disabled = submitting || (isItemSuggestion && !checkbox.checked);
-    }));
-    clearSizeButtons.forEach((button) => { button.disabled = submitting; });
-    back.disabled = submitting;
-    queue.disabled = !enabled;
-    queue.setAttribute("aria-disabled", String(!enabled));
-    queue.textContent = submitting ? "Queuing…" : "Queue task";
-    queue.style.setProperty("background", enabled ? "#15803d" : "#9ca3af", "important");
-    queue.style.setProperty("border", `1px solid ${enabled ? "#166534" : "#6b7280"}`, "important");
-    queue.style.setProperty("cursor", enabled ? "pointer" : "not-allowed", "important");
-  };
-  const refreshAfterEdit = () => {
-    submissionError = "";
-    refresh();
-  };
-  checkboxes.forEach((checkbox) => checkbox.addEventListener("change", refreshAfterEdit));
-  sizeCheckboxesByProduct.forEach((choices) => choices.forEach((choice) => choice.addEventListener("change", refreshAfterEdit)));
-  detailInput?.addEventListener("input", refreshAfterEdit);
-  replacementInputsByProduct.forEach(({ input }) => input.addEventListener("input", refreshAfterEdit));
-  back.addEventListener("click", () => { if (!submitting) overlay.remove(); });
-  queue.addEventListener("click", () => {
-    if (submitting) return;
-    const selectedProducts = checkboxes
-      .filter((checkbox) => checkbox.checked)
-      .map((checkbox) => {
-        const product = products[Number(checkbox.value)];
-        if (isItemSuggestion) return {
-          ...product,
-          affected_sizes: (sizeCheckboxesByProduct.get(checkbox) || [])
-            .filter((choice) => choice.checked).map((choice) => choice.value),
-          replacement_product: validateStockIssueSuggestedProduct(replacementInputsByProduct.get(checkbox).input.value).product
-        };
-        if (!selectsSizes) return product;
-        return {
-          ...product,
-          affected_sizes: (sizeCheckboxesByProduct.get(checkbox) || [])
-            .filter((choice) => choice.checked)
-            .map((choice) => choice.value)
-        };
-      });
-    const inputValidation = validateDetails();
-    const missingSelectedSizes = selectsSizes && selectedProducts.some((product) => !product.affected_sizes.length);
-    if (!selectedProducts.length || missingSelectedSizes || !inputValidation.valid) {
-      refresh();
-      return;
-    }
-    const structuredData = isItemSuggestion
-      ? { products: selectedProducts }
-      : isColorSuggestion
-      ? { colors: inputValidation.colors, products: selectedProducts }
-      : isSizeSuggestion
-      ? { sizes: inputValidation.sizes, products: selectedProducts }
-      : { days: inputValidation.days, products: selectedProducts };
-    submissionError = "";
-    submitting = true;
-    refresh();
-    queueManualOrderAutomation(
-      isItemSuggestion ? { ...automation, key: "stock_issue_item_sizes" } : automation,
-      triggerButton,
-      statusButton,
-      "",
-      structuredData,
-      { surfacePageErrors: false }
-    ).then((response) => {
-      if (response && response.success) {
-        overlay.remove();
-        return;
-      }
-      submitting = false;
-      submissionError = (response && response.message) || "Could not queue the selected automation.";
-      refresh();
-      focusDetails();
-    });
-  });
-  // This dialog is intentionally non-dismissible via the backdrop or Escape.
-  // Back is the explicit way to abandon the configured request.
-  actions.append(back, queue);
-  dialog.append(actions);
-  refresh();
-  focusDetails();
-}
-
-async function startStockIssueExtensionSelection(automation, triggerButton, statusButton) {
-  const { overlay, dialog } = createStockIssueDialogShell("Scanning Stock Issue products");
-  const title = document.createElement("div");
-  title.textContent = "Scanning products…";
-  Object.assign(title.style, { font: "700 17px system-ui, sans-serif", marginBottom: "8px" });
-  const progress = document.createElement("p");
-  progress.textContent = "Reading the order's design tabs.";
-  Object.assign(progress.style, { margin: "0", lineHeight: "1.45" });
-  dialog.append(title, progress);
-  setOrderProcessorControlsDisabled(true);
-  try {
-    const products = await scanAllStockIssueProducts((message) => { progress.textContent = message; });
-    overlay.remove();
-    setOrderProcessorControlsDisabled(false);
-    if (!products.length) throw new Error("No positive-quantity products were found on this order.");
-    showStockIssueProductDialog(products, automation, triggerButton, statusButton);
-  } catch (error) {
-    overlay.remove();
-    setOrderProcessorControlsDisabled(false);
-    const message = error && error.message ? error.message : "The order products could not be scanned.";
-    triggerButton.title = message;
-    setOrderProcessorResult(triggerButton, message, "error");
-  }
 }
 
 function readCopyrightDesignMetadata() {
@@ -1800,10 +1444,10 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   if (reasonInput) reasonInput.focus(); else continueButton.focus();
 }
 
-function createOrderProcessMenuControl({ controlId, buttonId, label, title, color, border, automations, needsConfirmation, onSelect }) {
+function createOrderProcessMenuControl({ controlId, buttonId, label, title, color, border, automations, needsConfirmation, onSelect, onOpen }) {
   const control = document.createElement("span");
   control.id = controlId;
-  control.dataset.crmOrderMenuControl = "true";
+  if (!onOpen) control.dataset.crmOrderMenuControl = "true";
   Object.assign(control.style, { position: "relative", display: "inline-block", height: "32px", verticalAlign: "top" });
   const button = document.createElement("button");
   button.type = "button";
@@ -1811,12 +1455,20 @@ function createOrderProcessMenuControl({ controlId, buttonId, label, title, colo
   button.dataset.crmOrderProcessTrigger = "true";
   button.textContent = label;
   button.title = title;
-  button.setAttribute("aria-haspopup", "menu");
-  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-haspopup", onOpen ? "dialog" : "menu");
+  if (!onOpen) button.setAttribute("aria-expanded", "false");
   Object.assign(button.style, {
     display: "block", boxSizing: "border-box", height: "32px", padding: "6px 12px", borderRadius: "2px", cursor: "pointer",
     font: "600 12px/18px system-ui, sans-serif", color: "#fff", background: color, border: `1px solid ${border}`
   });
+  if (onOpen) {
+    button.addEventListener("click", () => {
+      closeAllOrderProcessMenus();
+      onOpen(button, manualOrderProcessorButton());
+    });
+    control.append(button);
+    return control;
+  }
   const menu = document.createElement("div");
   menu.hidden = true;
   menu.setAttribute("role", "menu");
@@ -1889,14 +1541,14 @@ function findAddAccountButton() {
     .find((button) => crmControlLabel(button) === "add account");
 }
 
-function ensureConfirmedOrderControl({ controlId, buttonId, label, title, color, border, automations, anchor, onSelect }) {
+function ensureConfirmedOrderControl({ controlId, buttonId, label, title, color, border, automations, anchor, onSelect, onOpen }) {
   let control = document.getElementById(controlId);
   if (!anchor) {
     control?.remove();
     return null;
   }
   if (!control) {
-    control = createOrderProcessMenuControl({ controlId, buttonId, label, title, color, border, automations, needsConfirmation: true, onSelect });
+    control = createOrderProcessMenuControl({ controlId, buttonId, label, title, color, border, automations, needsConfirmation: true, onSelect, onOpen });
     control.style.marginRight = "4px";
   }
   if (anchor.previousElementSibling !== control) anchor.insertAdjacentElement("beforebegin", control);
@@ -1912,20 +1564,23 @@ function ensureSingleOrderSheetScannerControls() {
   ensureConfirmedOrderControl({
     controlId: "crm-order-reachout-control", buttonId: "crm-order-reachout-button", label: "Reachout",
     title: "Choose a customer-reachout workflow for this order.", color: "#15803d", border: "#166534",
-    automations: REACHOUT_ORDER_AUTOMATIONS, anchor: findAddAccountButton()
+    automations: REACHOUT_ORDER_AUTOMATIONS, anchor: findAddAccountButton(),
+    onSelect: (automation, triggerButton, statusButton) => {
+      if (automation.key === "stock_swap") showStockIssueReachout(triggerButton, statusButton, "swap");
+      else showOrderAutomationConfirmation(automation, triggerButton, statusButton);
+    }
   });
   ensureConfirmedOrderControl({
     controlId: "crm-order-stock-issue-control", buttonId: "crm-order-stock-issue-button", label: "Stock Issue",
-    title: "Choose a stock-issue workflow for this order.", color: "#a16207", border: "#854d0e",
-    automations: STOCK_ISSUE_AUTOMATIONS, anchor: reachoutControl,
-    onSelect: (automation, triggerButton, statusButton) => {
-      void startStockIssueExtensionSelection(automation, triggerButton, statusButton);
-    }
+    title: "Choose stock issues to include in one reachout.", color: "#a16207", border: "#854d0e",
+    anchor: reachoutControl, onOpen: showStockIssueReachout
   });
 }
 
 function ensureOrderProcessorControls() {
   if (!document.body) return;
+  const stockDialog = document.getElementById("crm-stock-issue-dialog");
+  if (stockDialog?.dataset.orderId && stockDialog.dataset.orderId !== currentOrderId()) stockDialog.remove();
   const sendInvoiceButton = isOrderDocument() ? findSendInvoiceButton() : null;
   if (!sendInvoiceButton) {
     document.getElementById("crm-order-manual-process-control")?.remove();

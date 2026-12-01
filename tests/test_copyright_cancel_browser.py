@@ -46,7 +46,7 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         source = (ROOT / "crm-order-dark-mode-extension/content.js").read_text(encoding="utf-8")
         cls.ui = (
             source[source.index("function stockIssueCleanText"):source.index("const EXTRA_PRINT_AREAS")]
-            + source[source.index("function createStockIssueDialogShell"):source.index("function showStockIssueProductDialog")]
+            + source[source.index("function createStockIssueDialogShell"):source.index("function readCopyrightDesignMetadata")]
             + source[source.index("function readCopyrightDesignMetadata"):source.index("function readComplicatedEmbMethods")]
         )
 

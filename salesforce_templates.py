@@ -31,6 +31,19 @@ STOCK_SWAP_TEMPLATE = {
 }
 UNRESPONSIVE_CANCEL_TEMPLATE_NAME = "[AUTO] CANCEL - Unresponsive"
 STOCK_ISSUE_ITEM_TEMPLATE_NAME = "[AUTO] STOCK - Item"
+STOCK_ISSUE_COMBINED_TEMPLATE_NAME = "[AUTO] STOCK - Combined Reachout"
+STOCK_ISSUE_COMBINED_TEMPLATE = {
+    "id": "builtin_stock_issue_combined",
+    "name": STOCK_ISSUE_COMBINED_TEMPLATE_NAME,
+    "subject": "RushOrderTees Order #[ORDER-NUMBER] - Stock Update",
+    "body_html": (
+        "<p>Hello,</p>"
+        "<p>We’re reaching out with a stock update for your RushOrderTees order.</p>"
+        "<p>[STOCK-ISSUES]</p>"
+        "<p>[CUSTOMER-REPLY]</p>"
+        "<p>Thank you,<br>The RushOrderTees Team</p>"
+    ),
+}
 ORDER_EMAIL_TEMPLATES = {
     "unresponsive_cancel": {
         "id": "builtin_unresponsive_cancel",
@@ -47,6 +60,7 @@ ORDER_EMAIL_TEMPLATES = {
             "<p>Suggested replacement: [PRODUCT]</p><p>Placeholder closing.</p>"
         ),
     },
+    "stock_issue_combined": STOCK_ISSUE_COMBINED_TEMPLATE,
 }
 
 

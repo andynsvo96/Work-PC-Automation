@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from flask import Flask, Response, g, jsonify, redirect, request, session, url_for
@@ -157,6 +158,7 @@ CRM_STOCK_ISSUE_EXTENSION_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_ex
 CRM_STOCK_ISSUE_COLOR_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_color.py")
 CRM_STOCK_ISSUE_SIZE_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_size.py")
 CRM_STOCK_SWAP_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_swap.py")
+CRM_STOCK_ISSUE_REACHOUT_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_reachout.py")
 CRM_STOCK_ISSUE_ITEM_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_item.py")
 CRM_SLEEVE_PRINTS_SCRIPT = os.path.join(WORKERS_DIR, "crm_sleeve_prints.py")
 SLACK_SCRIPT_TIMEOUT_SECONDS = 150
@@ -179,6 +181,7 @@ BROWSER_WORKER_FILENAMES = frozenset(
         os.path.basename(CRM_STOCK_ISSUE_COLOR_SCRIPT),
         os.path.basename(CRM_STOCK_ISSUE_SIZE_SCRIPT),
         os.path.basename(CRM_STOCK_SWAP_SCRIPT),
+        os.path.basename(CRM_STOCK_ISSUE_REACHOUT_SCRIPT),
         os.path.basename(CRM_STOCK_ISSUE_ITEM_SCRIPT),
         os.path.basename(CRM_SLEEVE_PRINTS_SCRIPT),
     }
@@ -2601,6 +2604,7 @@ _RETRYABLE_SINGLE_ORDER_TASK_TYPES = frozenset(
         "crm.stock_issue_size",
         "crm.stock_issue_item",
         "crm.stock_swap",
+        "crm.stock_issue_reachout",
     }
 )
 _QUEUE_ORDER_LABEL_RE = re.compile(r"\border\s+\d{7}\b", re.IGNORECASE)
@@ -13371,6 +13375,110 @@ CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["stock_swap"] = {
 }
 
 
+def _normalize_stock_issue_reachout_request(data):
+    from workers.crm_stock_issue_reachout import normalize_request, render_preview
+
+    order_id = _normalize_crm_single_order_id(data.get("order_id"))
+    request_data = normalize_request(data)
+    preview = render_preview(order_id, request_data)
+    if preview["preview_id"] != data.get("preview_id"):
+        raise ValueError("Review the current email preview before queueing this stock reachout.")
+    return {**request_data, "preview_id": preview["preview_id"]}
+
+
+def _run_stock_issue_reachout_worker(order_id, *, request_data=None, profile=None):
+    root = Path(result_file("stock_issue_reachout.json")).parent
+    with TemporaryDirectory(prefix="stock-reachout-", dir=root) as folder:
+        directory = Path(folder)
+        result_path = str(directory / "result.json")
+        status_path = str(directory / "status.json")
+        args = ["--order-id", order_id]
+        task_id = None
+        if request_data is None:
+            args.append("--scan")
+        else:
+            request_path = directory / "request.json"
+            request_path.write_text(json.dumps(request_data), encoding="utf-8")
+            args.extend(["--request-file", str(request_path)])
+            with automation_queue_lock:
+                task = next((task for task in automation_queue_tasks
+                             if task.get("id") == automation_queue_current_task_id
+                             and task.get("task_type") == "crm.stock_issue_reachout"
+                             and _automation_queue_order_id(task) == order_id), None)
+                if task:
+                    task_id = task["id"]
+                    task["worker_status_file"] = status_path
+        environment = {"AUTOMATION_RESULT_FILE": result_path}
+        if profile:
+            environment["COPYRIGHT_CANCEL_PROFILE_DIR"] = profile
+        return _run_script(CRM_STOCK_ISSUE_REACHOUT_SCRIPT, args,
+                           "Stock Swap Scan" if request_data is None else "Stock Issue Reachout",
+                           timeout=150 if request_data is None else 900, require_result=True,
+                           result_path=result_path, status_path=status_path,
+                           env_overrides=environment, task_id=task_id)
+
+
+def run_crm_stock_issue_reachout_queued(order_id, request_data, progress_callback=None):
+    if not crm_lock.acquire(blocking=False):
+        return False, "A CRM automation run is already in progress.", {}
+    try:
+        if callable(progress_callback):
+            progress_callback("stock_issue_reachout", f"Verifying the selected issues for order {order_id}.")
+        return _report_salesforce_email_result(*_run_stock_issue_reachout_worker(
+            order_id, request_data=request_data))
+    finally:
+        crm_lock.release()
+
+
+CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["stock_issue_reachout"] = {
+    "label": "Stock Issue Reachout",
+    "task_type": "crm.stock_issue_reachout",
+    "status_fn": get_crm_extension_order_status_payload,
+    "structured_request": True,
+    "request_validator": _normalize_stock_issue_reachout_request,
+    "task_arguments": lambda order_id, _reason="", request_data=None: {
+        "order_id": order_id, "dry_run": False, **(request_data or {}),
+    },
+    "runner": lambda order_id, _reason="", request_data=None, progress_callback=None:
+        run_crm_stock_issue_reachout_queued(order_id, request_data, progress_callback),
+}
+
+
+_stock_swap_scan_lock = threading.Lock()
+_stock_swap_scan = {}
+
+
+def _scan_stock_swaps_for_extension(order_id):
+    try:
+        from workers import crm_stock_swap
+        from workers.crm_validate_address import _clone_profile_for_worker
+
+        base = resolve_existing_automation_profile_path(crm_stock_swap.shared._profile_path())
+        _root, profile = _clone_profile_for_worker(base, "stock_swap_scan", worker_slot=1, pool_name="stock_swap_scan")
+        ok, message, payload = _run_stock_issue_reachout_worker(order_id, profile=profile)
+        response = {"success": ok, "message": message, "swaps": payload.get("swaps", [])}
+    except Exception as exc:
+        response = {"success": False, "message": str(exc)}
+    with _stock_swap_scan_lock:
+        _stock_swap_scan.update(response, pending=False, finished=time.monotonic())
+
+
+def _stock_swap_scan_response(order_id, scan_id):
+    with _stock_swap_scan_lock:
+        if scan_id is not None:
+            if (_stock_swap_scan.get("order_id") != order_id or _stock_swap_scan.get("scan_id") != scan_id
+                    or time.monotonic() - _stock_swap_scan.get("finished", time.monotonic()) > 180):
+                return {"success": False, "message": "This Stock Swap scan expired. Scan the order again."}
+        elif _stock_swap_scan.get("pending"):
+            if _stock_swap_scan["order_id"] != order_id:
+                return {"success": False, "message": "A Stock Swap scan is running for another order. Try again shortly."}
+        else:
+            _stock_swap_scan.clear()
+            _stock_swap_scan.update(order_id=order_id, scan_id=uuid.uuid4().hex, pending=True, success=True)
+            threading.Thread(target=_scan_stock_swaps_for_extension, args=(order_id,), daemon=True).start()
+        return {key: value for key, value in _stock_swap_scan.items() if key != "finished"}
+
+
 def _normalize_stock_issue_item_request(data):
     from workers.crm_stock_issue_item import normalize_request
 
@@ -15025,6 +15133,7 @@ def enforce_app_access_security():
         "/api/extension/bridge/process-order/manual",
         "/api/extension/bridge/process-order/manual/copyright-designs",
         "/api/extension/bridge/process-order/manual/embroidery-print-method",
+        "/api/extension/bridge/process-order/manual/stock-issue",
     }
     if request.path in public_paths:
         return None
@@ -15277,6 +15386,32 @@ def api_chrome_extension_bridge_manual_process_order():
         }
     )
     return _extension_bridge_response(payload, 202 if ok else 409)
+
+
+@app.route("/api/extension/bridge/process-order/manual/stock-issue", methods=["POST", "OPTIONS"])
+def api_chrome_extension_stock_issue():
+    if request.method == "OPTIONS":
+        return _extension_bridge_response({"success": True})
+    if not _extension_bridge_request_is_local_extension():
+        return _extension_bridge_response({"success": False, "message": "Chrome extension requests must use loopback."}, 403)
+    data = request.get_json(silent=True)
+    order_id = _normalize_crm_single_order_id(data.get("order_id")) if isinstance(data, dict) else None
+    if not order_id:
+        return _extension_bridge_response({"success": False, "message": "A seven-digit order ID is required."}, 409)
+    operation = data.get("operation")
+    if operation in ("scan", "scan-status"):
+        scan_id = str(data.get("scan_id") or "") if operation == "scan-status" else None
+        response = _stock_swap_scan_response(order_id, scan_id)
+        return _extension_bridge_response(response, 200 if response["success"] else 409)
+    if operation != "preview":
+        return _extension_bridge_response({"success": False, "message": "Choose a Stock Issue preview or scan."}, 409)
+    from workers.crm_stock_issue_reachout import normalize_request, render_preview
+    try:
+        preview = render_preview(order_id, normalize_request(data))
+    except (ValueError, RuntimeError, OSError) as exc:
+        return _extension_bridge_response({"success": False, "message": str(exc)}, 409)
+    return _extension_bridge_response({"success": True, "subject": preview["subject"],
+                                       "body_html": preview["body_html"], "preview_id": preview["preview_id"]})
 
 
 @app.route("/service-worker.js", methods=["GET"])

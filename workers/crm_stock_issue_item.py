@@ -213,10 +213,10 @@ def _append_sales_note(driver, order_id, note, *, dry_run=False):
     raise StockIssueItemError('The Sales Note did not persist after save and reload. Both save attempts failed verification; retry the original task to recover it.')
 
 
-def _send_required_slack(order_id, *, dry_run=False):
+def _send_required_slack(order_id, *, dry_run=False, delivery_key=None):
     order_id = shared._normalize_order_id(order_id)
     message = format_slack_message(order_id)
-    delivery_key = f'{AUTOMATION_KEY}:{order_id}'
+    delivery_key = delivery_key or f'{AUTOMATION_KEY}:{order_id}'
     result = {'message': message, 'channel_url': RUSH_ORDER_SLACK_CHANNEL_URL, 'delivery_key': delivery_key,
               'sent': False, 'confirmed': False, 'dry_run': bool(dry_run)}
     skipped = skipped_post_result(RUSH_ORDER_SLACK_CHANNEL_URL)

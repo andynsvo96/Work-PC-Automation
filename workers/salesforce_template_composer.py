@@ -261,7 +261,18 @@ def fill_template(driver, reference, *, store=None, timeout=15, replacements=Non
         template["subject"] = pattern.sub(lambda match: str(replacements[match[0]]), template["subject"])
         template["body_html"] = pattern.sub(
             lambda match: escape(str(replacements[match[0]]), quote=True), template["body_html"])
-    _EmailHtml().feed(template["body_html"])
+    return fill_rendered_template(driver, template, timeout=timeout)
+
+
+def validate_email_html(body_html):
+    parser = _EmailHtml()
+    parser.feed(body_html)
+    parser.close()
+
+
+def fill_rendered_template(driver, template, *, timeout=15):
+    """Paste and verify a previously rendered template."""
+    validate_email_html(template["body_html"])
     try:
         driver.switch_to.default_content()
         composer = driver.execute_script(COMPOSER_SCRIPT, template["subject"]) or {}

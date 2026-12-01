@@ -11,13 +11,14 @@ export const LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT = `${LOCAL_ORDER_PROCESS_BASE}/
 // as the legacy whole-order cancellation action.
 export const LOCAL_COPYRIGHT_DESIGNS_ENDPOINT = `${LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT}/copyright-designs`;
 export const LOCAL_EMBROIDERY_PRINT_METHOD_ENDPOINT = `${LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT}/embroidery-print-method`;
+export const LOCAL_STOCK_ISSUE_ENDPOINT = LOCAL_MANUAL_ORDER_PROCESS_ENDPOINT + "/stock-issue";
 const EMBROIDERY_REACHOUTS = new Set(["oversize_emb_to_hdd", "complicated_emb_to_hdd", "complicated_emb_feedback"]);
 const REQUEST_TIMEOUT_MS = 2500;
 const QUEUE_REQUEST_TIMEOUT_MS = 20000;
 
-async function bridgeFetch(endpoint, options = {}) {
+async function bridgeFetch(endpoint, options = {}, readOnly = false) {
   const controller = new AbortController();
-  const isQueueRequest = options.method === "POST";
+  const isQueueRequest = options.method === "POST" && !readOnly;
   const timeout = setTimeout(
     () => controller.abort(),
     isQueueRequest ? QUEUE_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
@@ -99,7 +100,9 @@ export async function startLocalManualOrderProcessing(orderId, automation, reaso
         sleeves: structuredData.sleeves,
         ink_price: structuredData.ink_price,
         embroidery_price: structuredData.embroidery_price,
-        reverse_price: structuredData.reverse_price
+        reverse_price: structuredData.reverse_price,
+        issues: structuredData.issues,
+        preview_id: structuredData.preview_id
       })
     });
   } catch (error) {
@@ -108,6 +111,21 @@ export async function startLocalManualOrderProcessing(orderId, automation, reaso
     }
     if (copyright && [401, 404, 405, 503].includes(error.status)) {
       throw new Error("Restart the local Automation app to load copyright design selection, then try again. No copyright task was queued.");
+    }
+    throw error;
+  }
+}
+
+export async function readLocalStockIssue(orderId, operation, { issues, scan_id } = {}) {
+  try {
+    return await bridgeFetch(LOCAL_STOCK_ISSUE_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ order_id: String(orderId || ""), operation, issues, scan_id })
+    }, true);
+  } catch (error) {
+    if ([401, 404, 405, 503].includes(error.status)) {
+      throw new Error("Restart the local Automation app to load the Stock Issue popup.");
     }
     throw error;
   }

@@ -67,6 +67,12 @@ Keep placeholders such as [ORDER-NUMBER], [ORDER_NUMBER], [DESIGN], [PRINT], [ST
 remain in the source. The two captured embroidery-guide anchors without href
 remain unchanged until they are explicitly edited.
 
+**[AUTO] STOCK - Combined Reachout** provides the greeting and sign-off for
+emails with multiple Stock Issue selections. Keep **[ORDER-NUMBER]** in the
+title and put **[STOCK-ISSUES]** in its own paragraph. Keep **[CUSTOMER-REPLY]**
+for the sentence that asks about the selected proposals. CRM Order Assistant
+previews the combined subject and body before the task is queued.
+
 Pasted editor metadata such as `data-pm-slice`, `data-start`, and `data-end`
 is removed from HTML tags when a template is created, duplicated, or saved.
 This applies to both formatted editing and HTML source. It prevents the

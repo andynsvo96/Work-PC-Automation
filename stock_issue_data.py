@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 
 from process_locks import exclusive_process_lock
 from runtime_paths import write_json_atomically
@@ -27,6 +28,83 @@ def affected_stock(product, suggestion, *, sizes=None):
         "sizes": [_text(size) for size in sizes if _text(size)],
         "suggestion": _text(suggestion),
     }
+
+
+def _size_key(label):
+    key = label.casefold().strip()
+    short = {"s": "small", "m": "medium", "l": "large", "os": "one size", "osfa": "one size fits all"}
+    match = re.fullmatch(r"(x+|[1-9]\d*x)(s|l)", key)
+    if match:
+        prefix, base = match.groups()
+        number = len(prefix) if prefix.startswith("x") else int(prefix[:-1])
+        return f"{'x' if number == 1 else str(number) + 'x'}-{short[base]}"
+    return short.get(key, key)
+
+
+def find_reachout_conflict(state_dir, order_id, items, *, current=None, combined_only=False):
+    """Protect selected stock already covered by a confirmed or uncertain send."""
+    root = Path(state_dir)
+    confirmations = root / EMAIL_CONFIRMATION_DIRECTORY
+
+    def read(path):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(record, dict):
+                return record
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            pass
+        raise ValueError("A previous stock email receipt is unreadable. Review Salesforce Activity.")
+
+    def overlaps(previous):
+        for first in items:
+            for second in previous:
+                if any(first[key].casefold() != second[key].casefold() for key in ("style", "color")):
+                    continue
+                if (not first["sizes"] or not second["sizes"]
+                        or {_size_key(label) for label in first["sizes"]} & {_size_key(label) for label in second["sizes"]}):
+                    return True
+        return False
+
+    review = "A previous stock email covers one or more selected sizes. Review Salesforce Activity before sending."
+    for path in (root / "stock_issue_reachouts" / order_id).glob("*.json"):
+        if path == current:
+            continue
+        record = read(path)
+        if record and overlaps(record["items"]) and read(confirmations / record["confirmation_file"]):
+            raise ValueError(review)
+    if combined_only:
+        return
+
+    latest = _read_history(root / HISTORY_FILENAME)["reachouts"]
+    combined_scope = "stock_issue_reachout:"
+    uncertain = False
+    for path in confirmations.glob("*.json"):
+        if path.name.endswith(".reviewed-unsent.json"):
+            continue
+        try:
+            record = read(path)
+        except ValueError:
+            # Earlier hashed receipts have no order identifier in their filename.
+            continue
+        if not record or record.get("order_id") != order_id or str(record.get("receipt_scope", "")).startswith(combined_scope):
+            continue
+        stock = record.get(REACHOUT_RECEIPT_FIELD) or latest.get(path.name)
+        if stock:
+            if overlaps(stock["items"]):
+                raise ValueError(review)
+        elif record.get("activity_verified") is False and re.search(
+                r"\bstock\b|\bextension required\b", record.get("subject", ""), flags=re.I):
+            reviewed = read(path.with_suffix(".reviewed-retry.json"))
+            if not reviewed or reviewed.get("activity_verified") is not True:
+                uncertain = True
+    for folder in ("stock_swap_emails", "stock_issue_item_emails"):
+        receipt = read(root / folder / f"{order_id}.json")
+        if receipt and receipt.get("confirmed") is not True:
+            uncertain = True
+    if uncertain:
+        raise ValueError("An earlier stock email attempt needs Salesforce Activity review before sending this reachout.")
 
 
 def _history_lock(path):
@@ -90,7 +168,7 @@ def _add_sizes(target, sizes):
 def _group_rows(reachouts):
     rows = {}
     for reachout in sorted(reachouts, key=lambda event: event["confirmed_at"], reverse=True):
-        order = {key: reachout[key] for key in ("order_id", "solution", "confirmed_at")}
+        order = {key: reachout[key] for key in ("order_id", "confirmed_at")}
         by_stock = {}
         for item in reachout["items"]:
             key = (item["style"].casefold(), item["color"].casefold())
@@ -99,12 +177,14 @@ def _group_rows(reachouts):
                 "sizes": {}, "solutions": set(), "suggestions": {}, "reachouts": [],
             })
             _add_sizes(row["sizes"], item["sizes"])
-            row["solutions"].add(order["solution"])
+            solution = item.get("solution", reachout["solution"])
+            row["solutions"].add(solution)
             suggestion = item["suggestion"]
             suggestion_key = suggestion.casefold()
             row["suggestions"].setdefault(suggestion_key, suggestion)
 
-            details = by_stock.setdefault(key, {}).setdefault(suggestion_key, {"suggestion": suggestion, "sizes": {}})
+            details = by_stock.setdefault(key, {}).setdefault((solution, suggestion_key),
+                {"solution": solution, "suggestion": suggestion, "sizes": {}})
             _add_sizes(details["sizes"], item["sizes"])
 
         for key, suggestions in by_stock.items():
@@ -112,7 +192,9 @@ def _group_rows(reachouts):
             sizes = {}
             for detail in details:
                 _add_sizes(sizes, detail["sizes"])
-            rows[key]["reachouts"].append({**order, "sizes": list(sizes.values()), "details": details})
+            solutions = {detail.pop("solution") for detail in details}
+            solution = next(iter(solutions)) if len(solutions) == 1 else reachout["solution"]
+            rows[key]["reachouts"].append({**order, "solution": solution, "sizes": list(sizes.values()), "details": details})
 
     for row in rows.values():
         solutions = row.pop("solutions")

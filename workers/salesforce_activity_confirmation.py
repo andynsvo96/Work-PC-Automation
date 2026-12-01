@@ -10,6 +10,7 @@ import time
 
 from runtime_paths import STATE_DIR, write_json_atomically as _write_receipt
 from stock_issue_data import EMAIL_CONFIRMATION_DIRECTORY, REACHOUT_RECEIPT_FIELD, record_reachout
+from stock_issue_data import find_reachout_conflict
 
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,8 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
     previous = _check_previous_receipt(saved, order_id)
     if previous is not None:
         return previous
+    if stock_issue is not None and not str(receipt_scope).startswith("stock_issue_reachout:"):
+        find_reachout_conflict(STATE_DIR, str(order_id), stock_issue["items"], combined_only=True)
     check_started = time.perf_counter()
     baseline = driver.execute_script(ACTIVITY_SCRIPT, subject) or []
     baseline_seconds = time.perf_counter() - check_started
@@ -155,6 +158,8 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
         )
     receipt = {'order_id': str(order_id), 'subject': subject, 'activity_verified': False,
                'send_attempts': 1, 'refreshes': 0, 'refresh_used': False, 'baseline_count': len(baseline)}
+    if stock_issue is not None:
+        receipt.update({'receipt_scope': receipt_scope, REACHOUT_RECEIPT_FIELD: stock_issue})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         # Write the first reservation once, before Send. Exclusive creation also

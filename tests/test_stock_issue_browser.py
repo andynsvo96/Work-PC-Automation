@@ -55,235 +55,108 @@ class StockIssueBrowserTests(unittest.TestCase):
             source[source.index("function stockIssueCleanText"):source.index("const EXTRA_PRINT_AREAS")]
             + source[source.index("function stockIssueDetectedSizes"):source.index("function readComplicatedEmbMethods")]
         )
+        cls.reachout = (ROOT / "crm-order-dark-mode-extension/stock-issue-reachout.js").read_text(encoding="utf-8")
+        cls.options = source[source.index("const STOCK_ISSUE_AUTOMATIONS"):source.index("function currentOrderId")]
 
-    def show_dialog(self, products=None, workflow="stock_issue_extension", pending=False):
+    def show_reachout(self, products=None, swaps=None):
         self.driver.get("about:blank")
         self.driver.execute_script("""
+            window.calls = [];
             window.queued = [];
-            window.queueManualOrderAutomation = (...args) => {
+            const products = arguments[0], swaps = arguments[1];
+            const currentOrderId = () => "1234567";
+            const scanAllStockIssueProducts = async () => products;
+            window.chrome = { runtime: { sendMessage: async message => {
+                window.calls.push(message);
+                if (message.operation === "scan") return { success: true, pending: true, scan_id: "scan1" };
+                if (message.operation === "scan-status") return { success: true, swaps };
+                return { success: true, preview_id: "reviewed", subject: "Order #1234567",
+                         body_html: "<p>Stock update</p>" };
+            }}};
+            const queueManualOrderAutomation = async (...args) => {
                 window.queued.push({key: args[0].key, data: args[4]});
-                if (arguments[2]) return new Promise(resolve => window.finishQueue = resolve);
-                return Promise.resolve({success: true});
+                return {success: true};
             };
-        """ + self.functions + """
-            showStockIssueProductDialog(arguments[0], {key: arguments[1], label: 'Stock Issue'}, null, null);
-        """, [product()] if products is None else products, workflow, pending)
+        """ + self.options + self.functions[
+            self.functions.index("function createStockIssueDialogShell"):
+            self.functions.index("function readCopyrightDesignMetadata")
+        ] + """
+            function stockIssueCleanText(value) { return String(value || "").trim(); }
+        """ + self.reachout + """
+            showStockIssueReachout(null, null);
+        """, products or [product()], swaps or [])
 
-    def queue_button(self):
-        return self.driver.find_element(By.XPATH, '//button[text()="Queue task" or text()="Queuing…"]')
+    def issue(self, text):
+        label = self.driver.find_element(By.XPATH, f'//legend/label[normalize-space()="{text}"]')
+        label.click()
+        return label.find_element(By.XPATH, "../following-sibling::div")
 
-    def size(self, product_index, size_index):
-        return self.driver.find_element(By.ID, f"crm-stock-issue-size-{product_index}-{size_index}")
+    @staticmethod
+    def choice(section, label):
+        return section.find_element(By.XPATH, f'.//label[normalize-space()="{label}"]/input')
 
-    def select_product(self, index):
-        self.driver.find_element(By.CSS_SELECTOR, f'tbody > tr > td > input[value="{index}"]').click()
+    def press(self, text):
+        self.driver.find_element(By.XPATH, f'//button[normalize-space()="{text}"]').click()
 
-    def enter_days(self, days="5"):
-        self.driver.find_element(By.ID, "crm-stock-issue-days").send_keys(days)
-
-    def queued_data(self):
-        return self.driver.execute_script("return window.queued[0].data")
-
-    def test_all_sizes_start_selected_and_are_sent_to_the_queue(self):
-        self.show_dialog()
-        self.assertTrue(all(self.size(0, index).is_selected() for index in range(4)))
-        self.assertFalse(self.queue_button().is_enabled())
-        self.enter_days()
-        self.assertTrue(self.queue_button().is_enabled())
-        self.queue_button().click()
-        self.assertEqual(self.queued_data()["products"][0]["affected_sizes"], ["S", "M", "L", "XL"])
-        self.assertEqual(self.queued_data()["days"], 5)
-        self.assertFalse(self.driver.find_elements(By.ID, "crm-stock-issue-dialog"))
-
-    def test_clear_requires_a_new_size_selection_and_queues_only_that_size(self):
-        self.show_dialog()
-        self.enter_days()
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear sizes for 5040 in Black"]').click()
-        self.assertFalse(any(self.size(0, index).is_selected() for index in range(4)))
-        self.assertFalse(self.queue_button().is_enabled())
-        self.assertIn("Select at least one affected size", self.driver.find_element(By.ID, "crm-stock-issue-validation").text)
-        self.size(0, 3).click()
-        self.assertTrue(self.queue_button().is_enabled())
-        self.queue_button().click()
-        self.assertEqual(self.queued_data()["products"][0]["affected_sizes"], ["XL"])
-
-    def test_multiple_products_keep_independent_sizes_when_toggled(self):
-        self.show_dialog([product(), product(color="Navy", sizes=["M", "L"])])
-        self.enter_days()
-        self.assertFalse(self.queue_button().is_enabled())
-        self.select_product(0)
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear sizes for 5040 in Black"]').click()
-        self.size(0, 3).click()
-        self.select_product(1)
-        self.assertTrue(all(self.size(1, index).is_selected() for index in range(2)))
-        self.size(1, 1).click()
-        self.select_product(0)
-        self.select_product(0)
-        self.assertTrue(self.size(0, 3).is_selected())
-        self.assertFalse(self.size(0, 0).is_selected())
-        self.queue_button().click()
-        selected = self.queued_data()["products"]
-        self.assertEqual([(item["color"], item["affected_sizes"]) for item in selected], [("Black", ["XL"]), ("Navy", ["M"])])
-
-    def test_unselected_product_is_excluded_and_missing_sizes_block_selection(self):
-        self.show_dialog([product(), product(color="Navy", sizes=[])])
-        self.enter_days()
-        self.select_product(0)
-        self.assertTrue(self.queue_button().is_enabled())
-        self.select_product(1)
-        self.assertFalse(self.queue_button().is_enabled())
-        self.assertIn("No order sizes could be detected", self.driver.find_element(By.ID, "crm-stock-issue-dialog").text)
-        self.select_product(1)
-        self.queue_button().click()
-        self.assertEqual(len(self.queued_data()["products"]), 1)
-        self.assertEqual(self.queued_data()["products"][0]["color"], "Black")
-
-    def test_selections_are_frozen_while_queuing_and_restored_on_failure(self):
-        self.show_dialog(pending=True)
-        self.enter_days()
-        self.queue_button().click()
-        self.assertTrue(all(not element.is_enabled() for element in self.driver.find_elements(By.TAG_NAME, "input")))
-        clear = self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear sizes for 5040 in Black"]')
-        self.assertFalse(clear.is_enabled())
-        self.driver.execute_script("window.finishQueue({success: false, message: 'Local test failure'});")
-        WebDriverWait(self.driver, 5).until(lambda _: self.queue_button().is_enabled())
-        self.assertTrue(clear.is_enabled())
-        self.assertTrue(all(self.size(0, index).is_selected() for index in range(4)))
-        self.assertIn("Local test failure", self.driver.find_element(By.ID, "crm-stock-issue-validation").text)
-        self.assertEqual(len(self.driver.execute_script("return window.queued")), 1)
-
-    def test_other_stock_dialogs_keep_their_existing_selection_defaults(self):
-        self.show_dialog(workflow="stock_issue_size")
-        self.assertFalse(any(self.size(0, index).is_selected() for index in range(4)))
-        self.assertFalse(self.driver.find_elements(By.XPATH, '//button[text()="Clear"]'))
-        self.show_dialog([product(sizes=["XL"])], workflow="stock_issue_size")
-        self.assertTrue(self.size(0, 0).is_selected())
-        self.show_dialog(workflow="stock_issue_color")
-        self.assertFalse(self.driver.find_elements(By.CSS_SELECTOR, '[id^="crm-stock-issue-size-"]'))
-
-    def test_item_suggestion_requires_replacement_and_selected_crm_stock(self):
-        self.show_dialog([product(), product(color="Navy")], workflow="stock_issue_item")
-        self.assertFalse(self.queue_button().is_enabled())
-        first = self.driver.find_element(By.ID, 'crm-stock-issue-product-0')
-        replacement = self.driver.find_element(By.ID, 'crm-stock-issue-product-1')
-        self.assertFalse(first.is_displayed())
-        self.assertFalse(replacement.is_displayed())
-        self.assertFalse(self.driver.find_elements(By.ID, 'crm-stock-issue-product'))
-        self.select_product(1)
-        self.assertTrue(replacement.is_displayed())
-        self.assertFalse(self.queue_button().is_enabled())
-        replacement.send_keys("5000 Black, Soft & Light")
-        self.assertTrue(self.queue_button().is_enabled())
-        replacement.clear()
-        replacement.send_keys(" ")
-        self.assertFalse(self.queue_button().is_enabled())
-        replacement.clear()
-        replacement.send_keys("5000 Black, Soft & Light")
-        self.queue_button().click()
-        self.assertNotIn('product', self.queued_data())
-        self.assertEqual(self.queued_data()['products'][0]['replacement_product'], "5000 Black, Soft & Light")
-        self.assertEqual(self.queued_data()['products'][0]['affected_sizes'], ['S', 'M', 'L', 'XL'])
-        self.assertEqual(self.driver.execute_script('return window.queued[0].key'), 'stock_issue_item_sizes')
-        self.assertEqual([row["color"] for row in self.queued_data()["products"]], ["Navy"])
-        self.assertFalse(self.driver.find_elements(By.ID, "crm-stock-issue-dialog"))
-
-    def test_item_suggestion_rejects_html_and_unfilled_template_tokens(self):
-        self.show_dialog(workflow="stock_issue_item")
-        replacement = self.driver.find_element(By.ID, "crm-stock-issue-product-0")
-        for value in ("<b>Tee</b>", "[PRODUCT]"):
-            replacement.clear()
-            replacement.send_keys(value)
-            self.assertFalse(self.queue_button().is_enabled())
+    def test_mixed_reachout_disables_only_matching_sizes_and_requires_preview(self):
+        self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}])
+        size = self.issue("Suggest Different Size")
+        self.choice(size, "S").click()
+        size.find_element(By.CSS_SELECTOR, "input[type=text]").send_keys("Medium")
+        extension = self.issue("Extension Required")
+        small = extension.find_elements(By.XPATH, './/label[normalize-space()="S"]/input')
+        self.assertFalse(small[0].is_enabled())
+        self.assertTrue(small[1].is_enabled())
+        self.choice(extension, "L").click()
+        extension.find_element(By.CSS_SELECTOR, "input[type=number]").send_keys("5")
+        self.assertFalse(self.choice(size, "L").is_enabled())
+        self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Queue reachout"]').is_displayed())
+        self.press("Preview email")
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-preview h3").text, "Order #1234567")
         self.assertEqual(self.driver.execute_script("return window.queued"), [])
+        self.press("Queue reachout")
+        queued, = self.driver.execute_script("return window.queued")
+        self.assertEqual(queued["key"], "stock_issue_reachout")
+        self.assertEqual(queued["data"]["preview_id"], "reviewed")
+        self.assertEqual([(entry["kind"], entry["products"][0]["affected_sizes"]) for entry in queued["data"]["issues"]],
+                         [("extension", ["L"]), ("size", ["S"])])
 
-    def test_item_suggestion_requires_all_three_checked_rows_to_have_replacements(self):
-        self.show_dialog([product(), product(color='Navy'), product(color='White')], workflow='stock_issue_item')
-        replacements = ['Performance Tee', 'Zip Hoodie', 'Trucker Cap']
-        for index in range(3):
-            self.select_product(index)
-            field = self.driver.find_element(By.ID, f'crm-stock-issue-product-{index}')
-            self.assertTrue(field.is_displayed())
-            self.assertEqual(field.get_attribute('required'), 'true')
-            self.assertFalse(self.queue_button().is_enabled())
-            field.send_keys(replacements[index])
-            self.assertTrue(self.queue_button().is_enabled())
-        self.driver.save_screenshot(str(ROOT / 'runtime/debug/stock_issue_tests/per_item_replacements.png'))
-        self.queue_button().click()
-        self.assertEqual([(row['color'], row['replacement_product']) for row in self.queued_data()['products']],
-                         [('Black', 'Performance Tee'), ('Navy', 'Zip Hoodie'), ('White', 'Trucker Cap')])
+    def test_unchecking_releases_size_and_replacement_validation_prevents_preview(self):
+        self.show_reachout()
+        color = self.issue("Suggest Different Color")
+        self.choice(color, "M").click()
+        replacement = self.issue("Suggest Different Item")
+        medium = self.choice(replacement, "M")
+        self.assertFalse(medium.is_enabled())
+        self.issue("Suggest Different Color")
+        self.assertTrue(medium.is_enabled())
+        medium.click()
+        self.press("Preview email")
+        self.assertIn("Enter a suggested replacement",
+                      self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-status").text)
+        self.assertEqual(self.driver.execute_script("return window.calls"), [])
 
-    def test_unchecking_hides_its_input_preserves_text_and_excludes_the_item(self):
-        self.show_dialog([product(), product(color='Navy')], workflow='stock_issue_item')
-        for index, replacement in enumerate(['First replacement', 'Second replacement']):
-            self.select_product(index)
-            self.driver.find_element(By.ID, f'crm-stock-issue-product-{index}').send_keys(replacement)
-        second = self.driver.find_element(By.ID, 'crm-stock-issue-product-1')
-        self.select_product(1)
-        self.assertFalse(second.is_displayed())
-        self.assertFalse(second.is_enabled())
-        self.assertTrue(self.queue_button().is_enabled())
-        self.select_product(1)
-        self.assertTrue(second.is_displayed())
-        self.assertEqual(second.get_attribute('value'), 'Second replacement')
-        self.select_product(1)
-        self.queue_button().click()
-        self.assertEqual([(row['color'], row['replacement_product']) for row in self.queued_data()['products']],
-                         [('Black', 'First replacement')])
-
-    def test_item_pairings_are_frozen_while_queuing_and_retained_on_failure(self):
-        self.show_dialog([product(), product(color='Navy')], workflow='stock_issue_item', pending=True)
-        for index, replacement in enumerate(['First replacement', 'Second replacement']):
-            self.select_product(index)
-            self.driver.find_element(By.ID, f'crm-stock-issue-product-{index}').send_keys(replacement)
-        self.queue_button().click()
-        self.assertTrue(all(not field.is_enabled() for field in self.driver.find_elements(By.TAG_NAME, 'input')))
-        self.driver.execute_script("window.finishQueue({success: false, message: 'Fixture queue error'});")
-        WebDriverWait(self.driver, 5).until(lambda _: self.queue_button().is_enabled())
-        self.assertIn('Fixture queue error', self.driver.find_element(By.ID, 'crm-stock-issue-validation').text)
-        self.assertEqual([self.driver.find_element(By.ID, f'crm-stock-issue-product-{index}').get_attribute('value')
-                          for index in range(2)], ['First replacement', 'Second replacement'])
-        self.assertEqual(len(self.driver.execute_script('return window.queued')), 1)
-
-    def test_item_sizes_start_checked_and_clear_requires_a_new_selection(self):
-        self.show_dialog(workflow='stock_issue_item')
-        self.driver.find_element(By.ID, 'crm-stock-issue-product-0').send_keys('Replacement Tee')
-        self.assertTrue(all(self.size(0, index).is_selected() for index in range(4)))
-        self.assertTrue(self.queue_button().is_enabled())
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear sizes for 5040 in Black"]').click()
-        self.assertFalse(self.queue_button().is_enabled())
-        self.assertIn('Select at least one affected size', self.driver.find_element(By.ID, 'crm-stock-issue-validation').text)
-        self.size(0, 1).click()
-        self.size(0, 3).click()
-        self.assertTrue(self.queue_button().is_enabled())
-        self.driver.save_screenshot(str(ROOT / 'runtime/debug/stock_issue_tests/per_item_sizes.png'))
-        self.queue_button().click()
-        self.assertEqual(self.queued_data()['products'][0]['affected_sizes'], ['M', 'XL'])
-        self.assertEqual(self.queued_data()['products'][0]['replacement_product'], 'Replacement Tee')
-
-    def test_item_sizes_keep_separate_selections_and_can_be_selected_all_again(self):
-        self.show_dialog([product(), product(color='Navy', sizes=['M', 'L'])], workflow='stock_issue_item')
-        for index, replacement in enumerate(['First replacement', 'Second replacement']):
-            self.select_product(index)
-            self.driver.find_element(By.ID, f'crm-stock-issue-product-{index}').send_keys(replacement)
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear sizes for 5040 in Black"]').click()
-        self.size(0, 1).click()
-        self.size(1, 0).click()
-        self.select_product(0)
-        self.select_product(0)
-        self.assertTrue(self.size(0, 1).is_selected())
-        self.assertFalse(self.size(0, 0).is_selected())
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Select all sizes for 5040 in Black"]').click()
-        self.assertTrue(all(self.size(0, index).is_selected() for index in range(4)))
-        self.queue_button().click()
-        self.assertEqual([(row['color'], row['affected_sizes']) for row in self.queued_data()['products']],
-                         [('Black', ['S', 'M', 'L', 'XL']), ('Navy', ['L'])])
-
-    def test_item_with_unreadable_sizes_cannot_be_queued(self):
-        self.show_dialog([product(sizes=[])], workflow='stock_issue_item')
-        self.driver.find_element(By.ID, 'crm-stock-issue-product-0').send_keys('Replacement Tee')
-        self.assertFalse(self.queue_button().is_enabled())
-        self.assertIn('No order sizes could be detected', self.driver.find_element(By.ID, 'crm-stock-issue-dialog').text)
-        self.assertEqual(self.driver.execute_script('return window.queued'), [])
+    def test_swap_picker_sends_only_the_chosen_verified_swap_and_reserves_its_sizes(self):
+        saved = [
+            {"selection": index, "design": label, "stock": {**product(), "quantities": {size: 2}},
+             "product": {**product("Navy"), "quantities": {size: 2}}}
+            for index, (label, size) in enumerate((("PO-1", "S"), ("PO-2", "L")), 1)
+        ]
+        self.show_reachout(swaps=saved)
+        swaps = self.issue("Stock Swap")
+        options = WebDriverWait(self.driver, 5).until(
+            lambda _: swaps.find_elements(By.CSS_SELECTOR, "input[type=checkbox]"))
+        self.assertEqual(len(options), 2)
+        self.assertTrue(all(not option.is_selected() for option in options))
+        options[1].click()
+        extension = self.issue("Extension Required")
+        self.assertFalse(self.choice(extension, "L").is_enabled())
+        self.assertTrue(self.choice(extension, "S").is_enabled())
+        self.issue("Extension Required")
+        self.press("Preview email")
+        self.press("Queue reachout")
+        queued, = self.driver.execute_script("return window.queued")
+        self.assertEqual(queued["data"]["issues"], [{"kind": "swap", "swaps": [saved[1]]}])
 
     def test_scanner_detects_ordered_sizes_and_unions_matching_products(self):
         self.driver.get((ROOT / "tests/fixtures/stock_issue_crm.html").as_uri())

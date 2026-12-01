@@ -1068,6 +1068,43 @@ artwork IDs identify tabs uniquely. Ambiguous older requests stop for review.
 For dialog appearance updates only, reload CRM Order Assistant and refresh the
 CRM order page; the local Automation app does not need a restart.
 
+## Stock Issue Reachout - 1.8.36
+
+**Stock Issue** opens a popup on the current order. Check any combination of
+**Extension Required**, **Suggest Different Color**, **Suggest Different Size**,
+**Suggest Different Item**, and **Stock Swap**. Select the affected order sizes
+for each product and color and enter the proposed resolution. A size assigned
+to one issue is disabled in the other sections for that product and color.
+Clear its assignment to make it selectable again.
+
+Check **Stock Swap** to compare the saved CRM order with its original quote.
+Choose the individual verified replacements to mention. **Reachout > Stock
+Swap** opens the same popup with that section selected. Save any actual stock
+replacement in CRM before scanning for it.
+
+An extension names the affected sizes. It uses **in all other ordered sizes**
+when the extension includes every remaining size and the other selected issues
+cover the rest, and **in all ordered sizes** when every ordered size is delayed.
+
+Select **Preview email**, review the subject and body, then choose **Queue
+reachout**. A single selection uses its existing Salesforce template. All 26
+multi-issue combinations use **[AUTO] STOCK - Combined Reachout**, with one
+email grouped by product. The combined email distinguishes saved swaps from
+proposed size, color, item, or timing changes. The worker rechecks saved stock,
+the reviewed draft, the recipient, and the Orders sender before sending.
+
+After Salesforce Activity confirms the email, the worker saves and verifies one
+Sales Note. Extension and suggestion requests also apply the existing stock
+issue Slack and CRM status steps. Use **Retry** on the original task to recover
+a later step after a confirmed send. Uncertain sends stop for Activity review.
+
+Restart the local Automation app, refresh the dashboard, reload the extension
+at `chrome://extensions`, and refresh open CRM orders.
+
+### Earlier Stock Issue requests
+
+The following sections describe the previous dialog and its queued requests.
+
 ## Stock Issue: Extension Required
 
 Choose **Stock Issue → Extension Required** on an order page, select the affected
@@ -1305,9 +1342,10 @@ The worker prefers one warehouse, but checks a closer split before stopping when
 
 ## Stock Swap reachout
 
-Version **1.6.7** adds **Reachout > Stock Swap**. Save the replacement products
-in CRM first, then queue the action from that order. It sends one Salesforce
-email covering every detected swap on that order. It reads the original items
+Save the replacement products in CRM first, then use **Stock Issue > Stock
+Swap** to choose the verified swaps to mention. The earlier **Reachout > Stock
+Swap** action sent one email covering every detected swap and queued requests
+retain that scope. The comparison reads the original items
 from `https://crm2.legacy.printfly.com/app#/quotes/<linked-quote-id>` and the
 replacement items from the saved current order, including **Style Sub** fields.
 The product comparison reads both pages; the workflow records the confirmed

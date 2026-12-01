@@ -270,7 +270,6 @@ process.stdout.write(JSON.stringify(sleevePrintSelectionSummary(selections,tabs,
 
         dialog_sections = [
             content[content.index("function showSleevePrintsDialog"):content.index("function stockIssueDetectedSizes")],
-            content[content.index("function showStockIssueProductDialog"):content.index("async function startStockIssueExtensionSelection")],
             content[content.index("function showOrderAutomationConfirmation"):content.index("function createOrderProcessMenuControl")],
         ]
 
