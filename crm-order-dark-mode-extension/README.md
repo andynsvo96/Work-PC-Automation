@@ -15,6 +15,16 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Supplier links in Edit Order - 1.8.35
+
+In **Edit Order**, **Check Stock** shows **S&S / Sanmar** for the selected
+product. Each link opens a new tab using the same style mappings as the
+supplier links in view mode. The links follow CRM's selected product and
+appear when its stock check is available.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local app can stay running.
+
 ## Eyedropper in Order visibility - 1.8.34
 
 Click the eyedropper beside the lock at the top of **Order visibility** to

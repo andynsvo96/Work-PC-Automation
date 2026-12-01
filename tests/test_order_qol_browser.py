@@ -205,6 +205,61 @@ class OrderQolBrowserTests(unittest.TestCase):
           return performance.getEntriesByType('resource').some(({name}) => /ssactivewear|sanmar|alphabroder/i.test(name));
         """))
 
+    def test_edit_supplier_links_follow_the_native_stock_check(self):
+        self.show('/order/1234567?edit=1')
+        for name in ('vendor-stock-styles.js', 'vendor-stock-links.js'):
+            self.driver.execute_script((EXTENSION / name).read_text(encoding='utf-8'))
+        self.driver.execute_script("""
+          window.editStockUrl = id => `https://www.alphabroder.com/cgi-bin/online/webshr/prod-detail.w?sr=${encodeURIComponent(id)}&currentColor=9k`;
+          window.addEditStockProduct = (style, description) => {
+            const row = document.createElement('div');
+            row.className = 'info edit-mode-on';
+            row.innerHTML = `<div class="style col-md-12">
+              <span ng-if="!user.isAny('vendor')">Check Stock:
+                <a ng-show="formItem.selectedColor.code &amp;&amp; formItem.selectedCatalogItemStyle" target="_blank">Alpha</a>
+              </span>
+              <div ng-if="formItem.selectedCatalogItem.label || formItem.selectedCatalogItem.ourLabel"></div>
+            </div><div class="style"><input ng-model="formItem.selectedCatalogItemStyle"></div>`;
+            row.querySelector('[ng-if^="formItem.selectedCatalogItem.label"]').textContent = description;
+            row.querySelector('input').value = style;
+            row.querySelector('a').href = editStockUrl(style);
+            document.querySelector('#order-design-details .tab-pane.active').append(row);
+            return row;
+          };
+          window.editStockProduct = addEditStockProduct('TT41Y', 'Team 365 Kids Zone Performance Hoodie');
+          window.editAlpha = editStockProduct.querySelector('a');
+          window.editProductLabel = editStockProduct.querySelector('[ng-if^="formItem.selectedCatalogItem.label"]');
+          window.otherEditProduct = addEditStockProduct('G500', 'Gildan Heavy Cotton T-Shirt');
+        """)
+        wait = WebDriverWait(self.driver, 5)
+        selector = '.info.edit-mode-on [data-crm-vendor-stock-links] a'
+        links = wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector))
+        self.assertEqual([link.text for link in links], ['S&S', 'Sanmar', 'S&S', 'Sanmar'])
+        self.assertEqual([link.get_attribute('href') for link in links], [
+            'https://www.ssactivewear.com/ps/?q=TT41Y', 'https://www.sanmar.com/search?text=TT41Y',
+            'https://www.ssactivewear.com/ps/?q=5000', 'https://www.sanmar.com/search?text=5000',
+        ])
+        self.assertTrue(all(link.get_attribute('target') == '_blank' for link in links))
+        native = self.driver.find_element(By.CSS_SELECTOR, '.info.edit-mode-on [data-crm-native-stock-link]')
+        self.assertFalse(native.is_displayed())
+
+        self.driver.execute_script("editAlpha.classList.add('ng-hide'); editStockProduct.querySelector('input').value = '3600';")
+        self.assertFalse(links[0].is_displayed())
+        self.assertTrue(links[2].is_displayed())
+        self.driver.execute_script("editAlpha.href = editStockUrl('3600'); editAlpha.classList.remove('ng-hide');")
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=3600"]'))
+        self.driver.execute_script("editProductLabel.firstChild.nodeValue = 'Next Level Tee';")
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=NL3600"]'))
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, selector)), 4)
+
+        self.driver.execute_script("editAlpha.href = editStockUrl(''); editAlpha.classList.add('ng-hide');")
+        wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, selector)) == 2)
+        self.assertFalse(native.get_property('hidden'))
+        self.assertFalse(native.is_displayed())
+        self.driver.execute_script("orderScope.saveOrder();")
+        self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, selector), [])
+        self.assertEqual(self.driver.execute_script("return [nativeCalls, queueCalls];"), [[], []])
+
     def test_window_adapter_rechecks_edit_mode_and_stock_fingerprints_before_any_submission(self):
         for change in ("orderScope.editMode=true", "resource.designs[2].designItems[0].quantity=2",
                        "resource.addSalesNotes='Keep this pending note'", "inventoryScopes[0].placingOrder=true",

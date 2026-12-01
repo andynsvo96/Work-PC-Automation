@@ -1,3 +1,5 @@
+#order-design-details .info.edit-mode-on a.ng-hide + [data-crm-vendor-stock-links] { display: none !important; }
+
 @media screen {
   .crm-edit-previews { clear: both; margin: 22px 0; padding: 16px; box-sizing: border-box; background: #f4f5f7; color: #263244; }
   .crm-edit-previews h4 { text-align: center; margin: 0 0 7px; font-size: 19px; }

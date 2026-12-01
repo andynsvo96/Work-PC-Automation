@@ -49,6 +49,11 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Supplier links in Edit Order:** CRM Order Assistant **1.8.35** shows
+  **S&S / Sanmar** under **Check Stock** for the selected product. Reload the
+  extension at `chrome://extensions` and refresh open CRM orders after saving
+  edits. See the [supplier links guide](crm-order-dark-mode-extension/README.md#supplier-links-in-edit-order---1835).
+
 - **Pick elements across the order page:** CRM Order Assistant **1.8.31**
   extends **Pick an element** to the order header, main content, and side
   panels. Picks apply to matching elements across orders in your Chrome

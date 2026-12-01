@@ -1,6 +1,10 @@
 (() => {
   const detailsSelector = "#order-design-details";
-  const stockSelector = '.info.edit-mode-off .style a:is([href*="alphabroder.com/product/" i], [data-crm-native-stock-link])';
+  const viewStockSelector = '.info.edit-mode-off .style a:is([href*="alphabroder.com/product/" i], [data-crm-native-stock-link])';
+  const editHeadingSelector = ".info.edit-mode-on .style";
+  const editStockSelector = `${editHeadingSelector} > span > a:is([href*="alphabroder.com/cgi-bin/online/webshr/prod-detail.w" i], [data-crm-native-stock-link])`;
+  const editLabelSelector = `${editHeadingSelector} > div[ng-if^="formItem.selectedCatalogItem.label"]`;
+  const stockSelector = `${viewStockSelector}, ${editStockSelector}`;
   const orderRoute = /^\/order\/\d{7}\/?$/;
   const appRoute = /^\/app\/?$/;
   const styles = globalThis.CRMVendorStockStyles;
@@ -63,12 +67,24 @@
     return link;
   }
 
+  function readProduct(original) {
+    const label = original.textContent.trim();
+    const heading = original.closest(".style");
+    if (original.matches(editStockSelector)) {
+      if (label !== "Alpha" ||
+          !/^https?:\/\/(?:www\.)?alphabroder\.com\/cgi-bin\/online\/webshr\/prod-detail\.w\?/i.test(original.href)) return null;
+      const id = new URL(original.href).searchParams.get("sr")?.trim();
+      return id ? [id, heading.querySelector(editLabelSelector)?.textContent.trim() || ""] : null;
+    }
+
+    if (label !== "Alpha Stock" || !/^https?:\/\/(?:www\.)?alphabroder\.com\/product\/[^/?#]+/i.test(original.href)) return null;
+    const product = heading.querySelector(":scope > a")?.textContent.trim().match(/^([\w.+/-]+)(?:\s+([\s\S]+))?$/);
+    return product ? [product[1], product[2] || ""] : null;
+  }
+
   function updateLink(original) {
     const existing = linkGroups.get(original);
-    const isNativeLink = original.textContent.trim() === "Alpha Stock" &&
-      /^https?:\/\/(?:www\.)?alphabroder\.com\/product\/[^/?#]+/i.test(original.href);
-    const heading = isNativeLink && original.closest(".style").querySelector(":scope > a");
-    const product = heading && heading.textContent.trim().match(/^([\w.+/-]+)(?:\s+([\s\S]+))?$/);
+    const product = readProduct(original);
     if (!product) {
       existing?.group.remove();
       if (existing) {
@@ -79,7 +95,7 @@
       return;
     }
 
-    const style = supplierStyle(product[1], product[2] || "");
+    const style = supplierStyle(...product);
     if (existing?.style === style && existing.group.previousElementSibling === original) return;
     existing?.group.remove();
     const group = document.createElement("span");
@@ -109,7 +125,9 @@
   const observer = new MutationObserver(records => {
     if (!onOrderPage()) return;
     for (const record of records) {
-      if (record.type === "attributes" && record.target.matches(stockSelector) && record.target.closest(detailsSelector)) {
+      const target = record.type === "characterData" ? record.target.parentElement : record.target;
+      if (target?.closest(detailsSelector) && (target.matches(stockSelector) || target.closest(editLabelSelector) ||
+          (record.type === "childList" && target.matches(editHeadingSelector)))) {
         queueUpdate();
         return;
       }
@@ -123,7 +141,9 @@
       }
     }
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href"] });
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["href"]
+  });
   window.addEventListener("hashchange", queueUpdate);
   window.addEventListener("popstate", queueUpdate);
   queueUpdate();
