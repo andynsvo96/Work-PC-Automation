@@ -2402,9 +2402,9 @@ def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, 
 
 def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wait_seconds=0):
     records = plan.get("manual_order_records") or []
+    if not records:
+        return {"attempted": False, "records": []}
     actions = []
-    original_reopen = _shipping_bypasser._reopen_crm_manual_order_target
-    original_wait = _shipping_bypasser._wait_for_order_goods_page_ready
 
     def _separator_reopen(driver_arg, order_id_arg, order_url=None):
         try:
@@ -2412,50 +2412,44 @@ def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wai
         except Exception:
             pass
         target_url = order_url or PROCESSOR_ORDER_URL_TEMPLATE.format(order_id=order_id_arg)
-        safe_get_with_partial_load(driver_arg, target_url, f"Product Separator CRM order {order_id_arg} manual order retry")
+        safe_get_with_partial_load(driver_arg, target_url, f"Product Separator CRM order {order_id_arg} for Manual Order")
         _handle_login_if_needed(driver_arg, target_url, login_wait_seconds=login_wait_seconds)
-        _wait_for_crm_context(driver_arg)
+        _wait_for_crm_context(driver_arg, refresh_on_timeout=False)
 
     def _separator_wait(driver_arg, order_id_arg, timeout=None):
         try:
             _activate_crm_context(driver_arg)
         except Exception:
             pass
-        return original_wait(driver_arg, order_id_arg, timeout=timeout)
+        return _shipping_bypasser._wait_for_order_goods_page_ready(driver_arg, order_id_arg, timeout=timeout)
 
-    try:
-        _shipping_bypasser._reopen_crm_manual_order_target = _separator_reopen
-        _shipping_bypasser._wait_for_order_goods_page_ready = _separator_wait
-        for record in records:
-            target_tab_number = int(record.get("target_tab_number") or 0)
-            po = _clean_text(record.get("po"))
-            vendor = _clean_text(record.get("vendor"))
-            if not target_tab_number or not po or not vendor:
-                raise ProductSeparatorError(f"Manual Order record is incomplete: {record}")
-            try:
-                _separator_reopen(driver, order_id, order_url=order_url)
-            except Exception:
-                pass
-            state = _record_crm_stock_manual_order(
-                driver,
-                order_id,
-                po,
-                dry_run=False,
-                stock_tab_index=target_tab_number,
-                vendor_name=vendor,
-                order_url=order_url,
-            )
-            actions.append(
-                {
-                    "action": "manual_order_record",
-                    "state": state,
-                    **record,
-                }
-            )
-    finally:
-        _shipping_bypasser._reopen_crm_manual_order_target = original_reopen
-        _shipping_bypasser._wait_for_order_goods_page_ready = original_wait
-    return {"attempted": bool(records), "records": actions}
+    _separator_reopen(driver, order_id, order_url=order_url)
+    for record in records:
+        target_tab_number = int(record.get("target_tab_number") or 0)
+        po = _clean_text(record.get("po"))
+        vendor = _clean_text(record.get("vendor"))
+        if not target_tab_number or not po or not vendor:
+            raise ProductSeparatorError(f"Manual Order record is incomplete: {record}")
+        state = _record_crm_stock_manual_order(
+            driver,
+            order_id,
+            po,
+            dry_run=False,
+            stock_tab_index=target_tab_number,
+            vendor_name=vendor,
+            order_url=order_url,
+            order_already_open=True,
+            reopen_order=_separator_reopen,
+            wait_for_order_ready=_separator_wait,
+        )
+        actions.append(
+            {
+                "action": "manual_order_record",
+                "state": state,
+                **record,
+            }
+        )
+    return {"attempted": True, "records": actions}
 
 
 def _auto_order_local_inventory_tabs(driver, order_id, order_url, plan, login_wait_seconds=0):

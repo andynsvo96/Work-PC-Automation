@@ -21,8 +21,9 @@ from _bootstrap import ensure_project_root_on_path
 
 ensure_project_root_on_path()
 
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import JavascriptException, StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
 
 from automation_runtime import (
     held_crm_order_ids,
@@ -5618,12 +5619,19 @@ def _reopen_crm_manual_order_target(driver, order_id, order_url=None):
     _open_target_order(driver, order_id, shipping_filter=RUSH_FILTER, list_url_override=None)
 
 
-def _record_crm_manual_order(driver, order_id, po, dry_run=False, stock_tab_index=None, vendor_name=None, order_url=None, add_box=False):
+def _record_crm_manual_order(
+    driver, order_id, po, dry_run=False, stock_tab_index=None, vendor_name=None,
+    order_url=None, add_box=False, *, order_already_open=False,
+    reopen_order=None, wait_for_order_ready=None,
+):
     vendor_label = _manual_order_vendor_label(vendor_name)
     if dry_run:
         return "dry_run_manual_order_ready"
+    reopen_order = reopen_order or _reopen_crm_manual_order_target
+    wait_for_order_ready = wait_for_order_ready or _wait_for_order_goods_page_ready
     script = r"""
 const addBoxOnly = Boolean(arguments[0]);
+const requireManualOrder = Boolean(arguments[1]);
 function normalize(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
 function isVisible(node) {
   if (!node) return false;
@@ -5649,42 +5657,65 @@ for (const control of controls) {
       break;
     }
   }
+  if (requireManualOrder && (score === 999999 || control.disabled || control.getAttribute('aria-disabled') === 'true')) continue;
   if (!best || score < best.score) best = { control, score };
 }
 return best ? best.control : null;
 """
-    button = None
-    last_text = ""
-    for attempt in range(4):
-        if attempt == 0:
-            try:
-                driver.refresh()
-            except Exception:
-                pass
-        else:
-            try:
-                _reopen_crm_manual_order_target(driver, order_id, order_url=order_url)
-            except Exception:
-                safe_get_with_partial_load(driver, f"https://crm2.legacy.printfly.com/order/{order_id}", f"CRM order {order_id} manual order retry")
-        _wait_for_order_goods_page_ready(driver, order_id, timeout=max(10, CRM_ACTION_TIMEOUT))
+    timeout = max(10, CRM_ACTION_TIMEOUT)
+    if order_already_open:
+        if not wait_for_order_ready(driver, order_id, timeout=timeout):
+            raise RuntimeError(f"CRM order {order_id} did not become ready for Manual Order.")
+        wait = WebDriverWait(
+            driver, timeout, poll_frequency=0.3,
+            ignored_exceptions=(JavascriptException, StaleElementReferenceException),
+        )
         if stock_tab_index is not None:
-            _activate_stock_tab(driver, int(stock_tab_index) - 1)
-        time.sleep(0.8)
+            tab_number = int(stock_tab_index)
+            try:
+                tab = wait.until(lambda page: _activate_stock_tab(page, tab_number - 1))
+            except TimeoutException as exc:
+                raise RuntimeError(f"CRM stock tab {tab_number} did not become available for Manual Order.") from exc
+            if tab.get("tab_number") != tab_number:
+                raise RuntimeError(f"CRM could not select stock tab {tab_number} for Manual Order.")
         try:
-            button = driver.execute_script(script, True) if add_box else driver.execute_script(script)
-        except Exception:
+            button = wait.until(lambda page: page.execute_script(script, add_box, True))
+        except TimeoutException:
             button = None
-        if button is not None:
-            break
-        try:
-            last_text = _normalize_text(driver.execute_script("return String(document.body && (document.body.innerText || document.body.textContent) || '');"))
-        except Exception:
-            last_text = ""
-        time.sleep(1.0)
-    if button is None:
         if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
             return "already_recorded"
-        raise RuntimeError("CRM Manual Order order goods/add box button was not found after reopening the order.")
+        if button is None:
+            raise RuntimeError(
+                f"CRM Manual Order Order Goods/Add box button did not appear within {timeout} seconds on the selected tab."
+            )
+    else:
+        button = None
+        for attempt in range(4):
+            if attempt == 0:
+                try:
+                    driver.refresh()
+                except Exception:
+                    pass
+            else:
+                try:
+                    reopen_order(driver, order_id, order_url=order_url)
+                except Exception:
+                    safe_get_with_partial_load(driver, f"https://crm2.legacy.printfly.com/order/{order_id}", f"CRM order {order_id} manual order retry")
+            wait_for_order_ready(driver, order_id, timeout=timeout)
+            if stock_tab_index is not None:
+                _activate_stock_tab(driver, int(stock_tab_index) - 1)
+            time.sleep(0.8)
+            try:
+                button = driver.execute_script(script, True) if add_box else driver.execute_script(script)
+            except Exception:
+                button = None
+            if button is not None:
+                break
+            time.sleep(1.0)
+        if button is None:
+            if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
+                return "already_recorded"
+            raise RuntimeError("CRM Manual Order order goods/add box button was not found after reopening the order.")
     _click_with_fallback(driver, button)
     time.sleep(1.0)
     script = r"""
@@ -5809,14 +5840,14 @@ return { success: true };
         if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
             time.sleep(1.0)
             try:
-                _wait_for_order_goods_page_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
+                wait_for_order_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
             except Exception:
                 pass
             return "recorded"
         time.sleep(0.8)
     for _attempt in range(2):
-        _reopen_crm_manual_order_target(driver, order_id, order_url=order_url)
-        _wait_for_order_goods_page_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
+        reopen_order(driver, order_id, order_url=order_url)
+        wait_for_order_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
         if stock_tab_index is not None:
             _activate_stock_tab(driver, int(stock_tab_index) - 1)
         if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):

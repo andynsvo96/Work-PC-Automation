@@ -538,9 +538,12 @@ An interrupted run keeps a local checkpoint. Retry the original task to continue
 from the matching saved layout. While the source still holds all original
 products, the worker checks its current stock and saves any newly detected vendor
 PO in the checkpoint before trimming. It copies that PO to the destination as a
-CRM Manual Order and keeps the checkpoint until it verifies the record after
-reload. An existing matching record is reused on retry. A newly detected PO
-after the source has been trimmed requires review of the purchased quantities.
+CRM Manual Order. For the copy step, the worker reloads the order once and waits
+for the Manual Order control on each destination tab. After saving, it reloads
+to verify the records before clearing the checkpoint. An existing matching
+record is reused on retry. A newly detected PO after the source has been trimmed
+requires review of the purchased quantities. The next worker run loads the
+copy-step change.
 If the saved tabs differ from the checkpoint,
 review the order in CRM and restore either the original layout or the intended
 final layout before retrying. Keep the checkpoint so the worker can reconcile

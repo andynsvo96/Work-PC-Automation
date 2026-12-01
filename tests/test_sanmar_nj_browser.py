@@ -15,6 +15,7 @@ for path in (ROOT, ROOT / "workers"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 import crm_shipping_bypasser as worker
+import crm_product_separator as separator
 from shipping_bypasser_subcontractors import SUBCONTRACTOR_DESTINATIONS, subcontractor_order_type
 
 
@@ -304,6 +305,39 @@ document.body.innerHTML = `<div class="order-info row"><div class="header-row"><
             self.assertEqual(worker._append_crm_production_note(self.driver, "5000001", note), "already_present")
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_notes');"), note)
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_sales_notes');"), "Existing sales note")
+
+    def test_separator_waits_for_delayed_manual_order_control_after_one_reopen(self):
+        order_url = self.fixture + "?page=crm"
+        record = {"target_tab_number": 1, "po": "H-CJVillafra302", "vendor": "Sanmar"}
+
+        def open_fixture(driver, url, _label):
+            self.assertEqual(url, order_url)
+            driver.get(url)
+            driver.execute_script("""
+                window.angular = {};
+                const orderGoods = document.getElementById('order-goods');
+                orderGoods.hidden = true;
+                document.getElementById('add-box').hidden = true;
+                const tab = document.createElement('button');
+                tab.textContent = '1 - QTY: 18 Design Previews';
+                tab.onclick = () => setTimeout(() => { orderGoods.hidden = false; }, 1800);
+                document.body.prepend(tab);
+            """)
+
+        with (
+            mock.patch.object(separator, "safe_get_with_partial_load", side_effect=open_fixture) as reopen,
+            mock.patch.object(self.driver, "refresh", wraps=self.driver.refresh) as refresh,
+        ):
+            result = separator._record_separator_manual_orders(
+                self.driver, "5000001", order_url, {"manual_order_records": [record]},
+            )
+            reopen.assert_called_once()
+            refresh.assert_not_called()
+
+        self.assertEqual(result["records"][0]["state"], "recorded")
+        self.assertEqual(json.loads(self.driver.execute_script("return localStorage.getItem('fixture_clicks');")), ["order-goods"])
+        self.driver.refresh()
+        self.assertTrue(worker._crm_manual_order_row_exists(self.driver, record["po"], vendor_name=record["vendor"]))
 
     def test_note_retry_recovers_failed_save_and_preserves_existing_production_and_sales_notes(self):
         note = "Add box PO ADD-H-CJVillafra302 from TX."
