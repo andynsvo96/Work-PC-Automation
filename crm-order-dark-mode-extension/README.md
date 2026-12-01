@@ -1070,6 +1070,11 @@ CRM order page; the local Automation app does not need a restart.
 
 ## Stock Issue Reachout - 1.8.36
 
+Version **1.8.38** shows **Queue reachout** immediately for a single issue and
+keeps **Preview email** for combined reachouts. The dashboard’s combined
+template editor now shows fields for **[STOCK-ISSUES]** and **[CUSTOMER-REPLY]**
+below the body. Save them with **Save template**.
+
 Version **1.8.37** matches the existing stock emails more closely. The combined
 starter uses the existing RushOrderTees logo, offers a reply or call at
 **(800) 620-1233**, and explains the options in paragraphs. Edit it under
@@ -1094,8 +1099,9 @@ An extension names the affected sizes. It uses **in all other ordered sizes**
 when the extension includes every remaining size and the other selected issues
 cover the rest, and **in all ordered sizes** when every ordered size is delayed.
 
-Select **Preview email**, review the subject and body, then choose **Queue
-reachout**. A single selection uses its existing Salesforce template. All 26
+Choose **Queue reachout** to send a single issue using its existing Salesforce
+template. For two or more issues, select **Preview email**, review the subject
+and body, then choose **Queue reachout**. All 26
 multi-issue combinations use **[AUTO] STOCK - Combined Reachout**, with one
 email grouped by product. The combined email distinguishes saved swaps from
 proposed size, color, item, or timing changes. The worker rechecks saved stock,

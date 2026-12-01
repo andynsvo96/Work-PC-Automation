@@ -393,6 +393,23 @@ class OrderEmailTemplateInitializationTests(TemplateFixtures, unittest.TestCase)
         with self.assertRaises(TemplateNotFound):
             self.enabled_store().get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
 
+    def test_combined_copy_validates_order_tokens_and_uses_template_revision(self):
+        store = self.enabled_store()
+        original = store.get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
+        with self.assertRaisesRegex(TemplateLibraryError, r"must keep \[BUSINESS-DAYS\]"):
+            store.save_template(original["id"], {
+                **original, "stock_reachout_copy": {"extension": "Would more time work for you?"},
+            })
+        self.assertEqual(store.get_template(original["id"]), original)
+        saved = store.save_template(original["id"], {
+            **original, "stock_reachout_copy": {"reply_mixed": "Would the alternatives and timing work for you?"},
+        })
+        self.assertEqual(saved["body_html"], original["body_html"])
+        self.assertEqual(saved["stock_reachout_copy"]["size"], original["stock_reachout_copy"]["size"])
+        self.assertNotEqual(saved["revision"], original["revision"])
+        with self.assertRaises(TemplateConflict):
+            store.save_template(original["id"], original)
+
     def test_edits_renames_and_deletion_survive_reload(self):
         store = self.enabled_store()
         for name in (STOCK_ISSUE_ITEM_TEMPLATE_NAME, UNRESPONSIVE_CANCEL_TEMPLATE_NAME):

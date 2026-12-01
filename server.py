@@ -13381,7 +13381,8 @@ def _normalize_stock_issue_reachout_request(data):
     order_id = _normalize_crm_single_order_id(data.get("order_id"))
     request_data = normalize_request(data)
     preview = render_preview(order_id, request_data)
-    if preview["preview_id"] != data.get("preview_id"):
+    supplied = data.get("preview_id")
+    if (len(request_data["issues"]) > 1 or supplied is not None) and preview["preview_id"] != supplied:
         raise ValueError("Review the current email preview before queueing this stock reachout.")
     return {**request_data, "preview_id": preview["preview_id"]}
 
@@ -15407,7 +15408,10 @@ def api_chrome_extension_stock_issue():
         return _extension_bridge_response({"success": False, "message": "Choose a Stock Issue preview or scan."}, 409)
     from workers.crm_stock_issue_reachout import normalize_request, render_preview
     try:
-        preview = render_preview(order_id, normalize_request(data))
+        request_data = normalize_request(data)
+        if len(request_data["issues"]) == 1:
+            raise ValueError("Queue single stock issues directly. Email preview is available for combined reachouts.")
+        preview = render_preview(order_id, request_data)
     except (ValueError, RuntimeError, OSError) as exc:
         return _extension_bridge_response({"success": False, "message": str(exc)}, 409)
     return _extension_bridge_response({"success": True, "subject": preview["subject"],

@@ -20,6 +20,7 @@ from process_locks import exclusive_process_lock
 from runtime_paths import STATE_DIR
 from salesforce_email_html import clean_email_html
 from salesforce_templates import STOCK_ISSUE_COMBINED_TEMPLATE_NAME, default_template_store
+from salesforce_templates import fill_stock_reachout_copy
 from stock_issue_data import affected_stock, find_reachout_conflict
 from workers import crm_stock_issue_color as color
 from workers import crm_stock_issue_extension as extension
@@ -189,7 +190,8 @@ def _stock_name(product):
     return f"{product['style']} {product['color']} {product['description']}"
 
 
-def _combined_sections(issues, *, customer_facing=False):
+def _combined_sections(issues, *, customer_facing=False, copy=None):
+    copy = copy or {}
     groups = {}
     for issue in sorted(issues, key=lambda issue: issue["kind"] == "extension"):
         kind = issue["kind"]
@@ -200,30 +202,28 @@ def _combined_sections(issues, *, customer_facing=False):
                 units = "unit" if count == 1 else "units"
                 scope = _size_label(swap._affected_sizes(stock))
                 affected = f"{count} {units}" + (f" {scope}" if scope else "")
-                groups.setdefault(_stock_name(stock), []).append(
-                    f"We replaced {affected} with {swap._product_label(replacement)}.")
+                replacement_text = swap._product_label(replacement)
+                line = (fill_stock_reachout_copy(copy, kind, swapped_units=affected, replacement=replacement_text)
+                        if customer_facing else f"We replaced {affected} with {replacement_text}.")
+                groups.setdefault(_stock_name(stock), []).append(line)
             continue
         for product in issue["products"]:
             lines = groups.setdefault(_stock_name(product), [])
             if kind == "extension":
                 days = issue["days"]
                 unit = "day" if days == 1 else "days"
-                opening = "We’d like to ask for" if customer_facing else "We need"
-                lines.append(f"{opening} {days} additional business {unit} to fulfill this item "
-                             f"{_extension_scope(product, issues)}.")
+                business_days = f"{days} additional business {unit}"
+                scope = _extension_scope(product, issues)
+                lines.append(fill_stock_reachout_copy(copy, kind, business_days=business_days, affected_sizes=scope)
+                             if customer_facing else f"We need {business_days} to fulfill this item {scope}.")
             else:
                 affected = _size_label(product["affected_sizes"])
+                suggestion = product["replacement_product"] if kind == "item" else _options(issue)
                 if customer_facing:
-                    if kind == "item":
-                        offer = f"We can offer {product['replacement_product']} instead."
-                    elif kind == "color":
-                        offer = f"We can offer the same style in {_options(issue)}."
-                    else:
-                        offer = f"We can offer {_options(issue)} in the same style and color."
-                    lines.append(f"This item is currently out of stock {affected}. {offer}")
+                    lines.append(fill_stock_reachout_copy(copy, kind, affected_sizes=affected, suggestion=suggestion))
                     continue
-                action = (f"offer {product['replacement_product']} as a replacement" if kind == "item" else
-                          f"offer {_options(issue)} as an alternative {kind}")
+                action = (f"offer {suggestion} as a replacement" if kind == "item" else
+                          f"offer {suggestion} as an alternative {kind}")
                 lines.append(f"This item is unavailable {affected}. We can {action}.")
     return groups
 
@@ -249,6 +249,10 @@ def _single_values(order_id, issue):
     return {"[STOCK]": stock, f"[{kind.upper()}]": _options(issue)}
 
 
+def _email_text(value):
+    return escape(value).replace("\n", "<br>")
+
+
 def render_preview(order_id, request, *, store=None):
     issues = request["issues"]
     multiple = len(issues) > 1
@@ -261,9 +265,10 @@ def render_preview(order_id, request, *, store=None):
     subject = shared.LEGACY_PLACEHOLDER_RE.sub(order_id, shared.ORDER_NUMBER_PLACEHOLDER_RE.sub(order_id, subject))
     body = clean_email_html(template["body_html"])
     if multiple:
-        groups = _combined_sections(issues, customer_facing=True)
+        copy = template.get("stock_reachout_copy", {})
+        groups = _combined_sections(issues, customer_facing=True, copy=copy)
         section = "".join(f"<p><strong>{escape(product)}</strong></p>"
-                          + "".join(f"<p>{escape(line)}</p>" for line in lines)
+                          + "".join(f"<p>{_email_text(line)}</p>" for line in lines)
                           for product, lines in groups.items())
         if body.count("[STOCK-ISSUES]") != 1 or body.count("[CUSTOMER-REPLY]") != 1:
             raise ValueError("Keep [STOCK-ISSUES] and [CUSTOMER-REPLY] once in the combined template body.")
@@ -273,12 +278,12 @@ def render_preview(order_id, request, *, store=None):
             raise ValueError("Put [STOCK-ISSUES] in its own paragraph in the combined template.")
         kinds = {issue["kind"] for issue in issues}
         if "extension" not in kinds:
-            reply = "Please let us know if the suggested options work for you."
+            reply_key = "reply_suggestions"
         elif kinds & {"color", "size", "item"}:
-            reply = "Please let us know if the suggested options and the additional time work for you."
+            reply_key = "reply_mixed"
         else:
-            reply = "Please let us know if the additional time would work for you."
-        body = body.replace("[CUSTOMER-REPLY]", reply)
+            reply_key = "reply_extension"
+        body = body.replace("[CUSTOMER-REPLY]", _email_text(fill_stock_reachout_copy(copy, reply_key)))
     else:
         values = {key: value for key, value in _single_values(order_id, issues[0]).items()
                   if key != "[ORDER-NUMBER]"}
@@ -370,6 +375,8 @@ def _send_email(driver, crm_handle, order_id, recipient, request, preview_id):
         find_reachout_conflict(STATE_DIR, order_id, assignments, current=path)
         preview = render_preview(order_id, request)
         if preview["preview_id"] != preview_id:
+            if len(request["issues"]) == 1:
+                raise ValueError("The saved email template changed after queueing. Review it and queue the stock issue again.")
             raise ValueError("The reviewed email has changed. Preview it again before queueing another reachout.")
         if previous and previous.get("preview_id") != preview_id:
             raise ValueError("The previous stock reachout draft changed. Review Salesforce Activity.")
@@ -393,7 +400,7 @@ def run(order_id, *, mode, visible=False, request=None, preview_id=""):
     if mode == "send":
         request = normalize_request(request)
         if not re.fullmatch(r"[a-f0-9]{64}", preview_id):
-            raise ValueError("Preview the email before queueing a stock reachout.")
+            raise ValueError("The queued stock reachout is missing its email revision.")
     driver = shared._open_driver(visible=visible)
     result = {"order_id": order_id}
     stage = "stock_issue_reachout"

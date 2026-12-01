@@ -45,6 +45,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
   let swapsLoading = false;
 
   const validOrder = () => overlay.isConnected && currentOrderId() === orderId;
+  const issueCount = () => [...sections.values()].filter(section => section.toggle.checked).length;
   const addButton = (text, parent, click) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -68,7 +69,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     issuesPanel.querySelector("input:checked")?.focus();
   });
   const preview = addButton("Preview email", actions, async () => {
-    if (busy || !validOrder()) return;
+    if (busy || issueCount() < 2 || !validOrder()) return;
     let issues;
     try {
       issues = readSelections();
@@ -107,13 +108,22 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     }
   });
   const queue = addButton("Queue reachout", actions, async () => {
-    if (busy || !draft || !validOrder()) return;
+    if (busy || (!draft && issueCount() !== 1) || !validOrder()) return;
+    let request = draft;
+    if (!request) {
+      try {
+        request = { issues: readSelections() };
+      } catch (error) {
+        message.textContent = error.message;
+        return;
+      }
+    }
     busy = true;
     message.textContent = "Sending this reachout to the Automation queue…";
     refresh();
     try {
       const response = await queueManualOrderAutomation(
-        automation, triggerButton, statusButton, "", draft, { surfacePageErrors: false });
+        automation, triggerButton, statusButton, "", request, { surfacePageErrors: false });
       if (!validOrder()) return;
       if (!response?.success) throw new Error(response?.message || "Could not queue the stock reachout.");
       busy = false;
@@ -339,9 +349,11 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     }
     issuesPanel.hidden = Boolean(draft);
     previewPanel.hidden = !draft;
-    preview.hidden = Boolean(draft);
-    edit.hidden = queue.hidden = !draft;
-    preview.disabled = busy || ![...sections.values()].some(section => section.toggle.checked);
+    const selected = issueCount();
+    preview.hidden = Boolean(draft) || selected < 2;
+    edit.hidden = !draft;
+    queue.hidden = !draft && selected !== 1;
+    preview.disabled = busy || selected < 2;
     queue.disabled = edit.disabled = back.disabled = busy;
   }
 

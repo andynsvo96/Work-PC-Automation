@@ -132,7 +132,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertEqual([(entry["kind"], entry["products"][0]["affected_sizes"]) for entry in queued["data"]["issues"]],
                          [("extension", ["L"]), ("size", ["S"])])
 
-    def test_unchecking_releases_size_and_replacement_validation_prevents_preview(self):
+    def test_unchecking_releases_size_and_replacement_validation_prevents_queueing(self):
         self.show_reachout()
         color = self.issue("Suggest Different Color")
         self.choice(color, "M").click()
@@ -142,10 +142,12 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.issue("Suggest Different Color")
         self.assertTrue(medium.is_enabled())
         medium.click()
-        self.press("Preview email")
+        self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Preview email"]').is_displayed())
+        self.press("Queue reachout")
         self.assertIn("Enter a suggested replacement",
                       self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-status").text)
         self.assertEqual(self.driver.execute_script("return window.calls"), [])
+        self.assertEqual(self.driver.execute_script("return window.queued"), [])
 
     def test_swap_picker_sends_only_the_chosen_verified_swap_and_reserves_its_sizes(self):
         saved = [
@@ -164,10 +166,13 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertFalse(self.choice(extension, "L").is_enabled())
         self.assertTrue(self.choice(extension, "S").is_enabled())
         self.issue("Extension Required")
-        self.press("Preview email")
+        self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Preview email"]').is_displayed())
         self.press("Queue reachout")
         queued, = self.driver.execute_script("return window.queued")
         self.assertEqual(queued["data"]["issues"], [{"kind": "swap", "swaps": [saved[1]]}])
+        self.assertNotIn("preview_id", queued["data"])
+        self.assertEqual([call["operation"] for call in self.driver.execute_script("return window.calls")],
+                         ["scan", "scan-status"])
 
     def test_scanner_detects_ordered_sizes_and_unions_matching_products(self):
         self.driver.get((ROOT / "tests/fixtures/stock_issue_crm.html").as_uri())

@@ -32,6 +32,24 @@ STOCK_SWAP_TEMPLATE = {
 UNRESPONSIVE_CANCEL_TEMPLATE_NAME = "[AUTO] CANCEL - Unresponsive"
 STOCK_ISSUE_ITEM_TEMPLATE_NAME = "[AUTO] STOCK - Item"
 STOCK_ISSUE_COMBINED_TEMPLATE_NAME = "[AUTO] STOCK - Combined Reachout"
+STOCK_REACHOUT_COPY = {
+    "extension": ("Extension Required", "We’d like to ask for [BUSINESS-DAYS] to fulfill this item [AFFECTED-SIZES].",
+                  ("[BUSINESS-DAYS]", "[AFFECTED-SIZES]")),
+    "color": ("Suggest Different Color", "This item is currently out of stock [AFFECTED-SIZES]. "
+              "We can offer the same style in [SUGGESTION].", ("[AFFECTED-SIZES]", "[SUGGESTION]")),
+    "size": ("Suggest Different Size", "This item is currently out of stock [AFFECTED-SIZES]. "
+             "We can offer [SUGGESTION] in the same style and color.", ("[AFFECTED-SIZES]", "[SUGGESTION]")),
+    "item": ("Suggest Different Item", "This item is currently out of stock [AFFECTED-SIZES]. "
+             "We can offer [SUGGESTION] instead.", ("[AFFECTED-SIZES]", "[SUGGESTION]")),
+    "swap": ("Stock Swap", "We replaced [SWAPPED-UNITS] with [REPLACEMENT].",
+             ("[SWAPPED-UNITS]", "[REPLACEMENT]")),
+    "reply_suggestions": ("Suggestions", "Please let us know if the suggested options work for you.", ()),
+    "reply_mixed": ("Suggestions and an extension",
+                    "Please let us know if the suggested options and the additional time work for you.", ()),
+    "reply_extension": ("An extension and a saved swap",
+                        "Please let us know if the additional time would work for you.", ()),
+}
+_COPY_TOKEN = re.compile(r"\[[A-Z][A-Z0-9_-]*\]", re.IGNORECASE)
 _ORIGINAL_COMBINED_REACHOUT_BODY = (
     "<p>Hello,</p>"
     "<p>We’re reaching out with a stock update for your RushOrderTees order.</p>"
@@ -101,7 +119,37 @@ class TemplateNotFound(TemplateLibraryError):
 
 def _revision(template):
     values = {key: template[key] for key in ("id", *EDITABLE_FIELDS)}
+    if "stock_reachout_copy" in template:
+        values["stock_reachout_copy"] = template["stock_reachout_copy"]
     return sha256(json.dumps(values, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _stock_reachout_copy(values):
+    if not isinstance(values, dict) or values.keys() - STOCK_REACHOUT_COPY.keys():
+        raise TemplateLibraryError("The combined stock wording contains an unrecognized field.")
+    overrides = {}
+    for key, (label, default, required) in STOCK_REACHOUT_COPY.items():
+        if key not in values:
+            continue
+        value = values[key]
+        if (not isinstance(value, str) or not value.strip() or len(value) > 1200
+                or any(ord(char) < 32 and char != "\n" for char in value)):
+            raise TemplateLibraryError(f"{label} needs plain text under 1,200 characters.")
+        tokens = set(_COPY_TOKEN.findall(value))
+        if tokens - set(required):
+            raise TemplateLibraryError(f"{label} contains an unsupported placeholder.")
+        if set(required) - tokens:
+            raise TemplateLibraryError(f"{label} must keep {' and '.join(required)}.")
+        value = value.strip()
+        if value != default:
+            overrides[key] = value
+    return overrides
+
+
+def fill_stock_reachout_copy(overrides, key, **values):
+    """Substitute selected stock details into a plain-text sentence."""
+    source = overrides.get(key, STOCK_REACHOUT_COPY[key][1])
+    return _COPY_TOKEN.sub(lambda match: values[match[0][1:-1].lower().replace("-", "_")], source)
 
 
 def _validate_fields(values):
@@ -129,6 +177,8 @@ def _validate_fields(values):
     if body_size > MAX_BODY_BYTES:
         raise TemplateLibraryError("Email body must be smaller than 1 MB.")
     result["body_html"] = clean_email_html(body)
+    if "stock_reachout_copy" in values:
+        result["stock_reachout_copy"] = _stock_reachout_copy(values["stock_reachout_copy"])
     return result
 
 
@@ -278,7 +328,18 @@ class SalesforceTemplateStore:
 
     @staticmethod
     def _public(template):
-        return {key: template[key] for key in ("id", *EDITABLE_FIELDS)} | {"revision": _revision(template)}
+        result = {key: template[key] for key in ("id", *EDITABLE_FIELDS)} | {"revision": _revision(template)}
+        names = (template["name"], *template.get("previous_names", []))
+        if ("stock_reachout_copy" in template or template["id"] == STOCK_ISSUE_COMBINED_TEMPLATE["id"]
+                or STOCK_ISSUE_COMBINED_TEMPLATE_NAME.casefold() in {name.strip().casefold() for name in names}):
+            overrides = template.get("stock_reachout_copy", {})
+            result["stock_reachout_copy"] = {key: overrides.get(key, default)
+                                              for key, (_, default, _) in STOCK_REACHOUT_COPY.items()}
+            result["stock_reachout_fields"] = [
+                {"key": key, "label": label, "tokens": tokens, "reply": key.startswith("reply_")}
+                for key, (label, _, tokens) in STOCK_REACHOUT_COPY.items()
+            ]
+        return result
 
     def list_templates(self):
         with self._lock:
@@ -355,7 +416,7 @@ class SalesforceTemplateStore:
                        item["name"].strip().casefold(), *(value.strip().casefold() for value in item.get("previous_names", []))}
                    for item in document["templates"]):
                 raise TemplateLibraryError("Another template already uses that name or used it before a rename.")
-            if any(template[key] != fields[key] for key in EDITABLE_FIELDS):
+            if any(template.get(key) != value for key, value in fields.items()):
                 if template["name"].strip().casefold() != fields["name"].strip().casefold():
                     template["previous_names"] = list(dict.fromkeys([
                         *template.get("previous_names", []), template["name"],

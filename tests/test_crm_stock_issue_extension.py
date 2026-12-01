@@ -474,7 +474,7 @@ class StockIssueExtensionSourceContractTests(unittest.TestCase):
         self.assertIn(r"/\bColor\b\s*:?\s*", content)
         self.assertIn("validateStockIssueExtensionDays", content)
         self.assertIn("Extension days must be a positive whole number.", content)
-        self.assertIn('edit.hidden = queue.hidden = !draft', picker)
+        self.assertIn('queue.hidden = !draft && selected !== 1', picker)
         self.assertIn('extension: "days"', picker)
         self.assertIn("days: structuredData.days", bridge)
         self.assertIn("products: structuredData.products", bridge)

@@ -109,6 +109,23 @@ class StockIssueReachoutTests(unittest.TestCase):
         self.assertIn("We can offer medium in the same style and color.", body)
         self.assertIn("We’d like to ask for 5 additional business days", body)
 
+    def test_combined_preview_uses_saved_copy_for_selected_issues_and_reply(self):
+        request = reachout.normalize_request({"issues": [self.sections[0], self.sections[2]]})
+        original = reachout.render_preview(ORDER, request, store=self.store)
+        self.store.get_template.side_effect = None
+        self.store.get_template.return_value = {
+            **STOCK_ISSUE_COMBINED_TEMPLATE, "stock_reachout_copy": {
+                "size": "This item is sold out [AFFECTED-SIZES]. We can offer [SUGGESTION].",
+                "reply_mixed": "Would these options work for your schedule?\nWe can help with questions & concerns.",
+                "reply_suggestions": "This wording only applies without an extension.",
+            },
+        }
+        updated = reachout.render_preview(ORDER, request, store=self.store)
+        self.assertIn("This item is sold out in size small. We can offer medium.", updated["body_html"])
+        self.assertIn("schedule?<br>We can help with questions &amp; concerns.", updated["body_html"])
+        self.assertNotIn("only applies without an extension", updated["body_html"])
+        self.assertNotEqual(updated["preview_id"], original["preview_id"])
+
     def test_rejects_overlapping_size_aliases_and_allows_different_colors(self):
         issue = {"kind": "extension", "days": 1,
                  "products": [product(["2XL"], ordered=("S", "2XL"))]}
@@ -154,6 +171,26 @@ class StockIssueReachoutTests(unittest.TestCase):
             self.assertEqual(queued.status_code, 202)
             descriptor = enqueue.call_args.kwargs["execution_descriptor"]
             self.assertEqual(descriptor["arguments"]["request_data"]["issues"], reachout.normalize_request(data)["issues"])
+
+    def test_bridge_queues_single_issue_without_preview_and_requires_it_for_multiple_issues(self):
+        root = "/api/extension/bridge/process-order/manual"
+        headers = {"Origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop"}
+        client = server.app.test_client()
+        request = {"order_id": ORDER, "automation": reachout.AUTOMATION_KEY, "issues": self.sections[:1]}
+        with patch.object(reachout, "default_template_store", return_value=self.store), \
+                patch.object(server, "APP_PIN_REQUIRED", True), \
+                patch.object(server, "initialize_app_security"), \
+                patch.object(server, "enqueue_automation",
+                             return_value=(True, "Queued.", {"id": "task-id", "status": "queued"})) as enqueue:
+            no_preview = client.post(root + "/stock-issue", json={**request, "operation": "preview"}, headers=headers)
+            self.assertEqual(no_preview.status_code, 409)
+            combined = client.post(root, json={**request, "issues": self.sections[:2]}, headers=headers)
+            self.assertEqual(combined.status_code, 409)
+            enqueue.assert_not_called()
+            self.assertEqual(client.post(root, json=request, headers=headers).status_code, 202)
+            data = enqueue.call_args.kwargs["execution_descriptor"]["arguments"]["request_data"]
+            self.assertRegex(data["preview_id"], "^[a-f0-9]{64}$")
+            self.assertEqual(len(data["issues"]), 1)
 
     def test_retry_reuses_confirmed_activity_and_blocks_overlapping_new_email(self):
         request = reachout.normalize_request({"issues": self.sections[:2]})

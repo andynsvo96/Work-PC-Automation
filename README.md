@@ -49,6 +49,14 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Stock Issue preview and wording:** CRM Order Assistant **1.8.38** queues
+  single issues directly and previews combined emails. Under **Settings >
+  Salesforce Template**, the combined template now lets you edit the sentences
+  generated for **[STOCK-ISSUES]** and **[CUSTOMER-REPLY]** below the body.
+  Restart the Automation app, refresh the dashboard, reload the extension,
+  and refresh open CRM orders. See the
+  [Stock Issue popup guide](crm-order-dark-mode-extension/README.md#stock-issue-reachout---1836).
+
 - **Combined stock email wording:** CRM Order Assistant **1.8.37** uses a
   warmer introduction, the existing RushOrderTees logo, and the standard
   reply or call instructions. Open **Settings > Salesforce Template >

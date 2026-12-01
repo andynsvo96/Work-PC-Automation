@@ -164,11 +164,20 @@ class SalesforceTemplateEditorBrowserTests(unittest.TestCase):
         self.mode("html")
         revised = saved["body_html"].replace("Thank you for choosing", "Thanks for choosing")
         self.input("sfTemplateBodyHtml", revised)
+        extension = "To complete your order [AFFECTED-SIZES], may we have [BUSINESS-DAYS]?"
+        reply = "Would the replacement and timing work for your schedule?"
+        self.input("sfTemplateCopy-extension", extension)
+        self.input("sfTemplateCopy-reply_mixed", reply)
         driver.execute_script("window.SalesforceTemplateEditor.open();")
         self.assertEqual(driver.find_element(By.ID, "sfTemplateBodyHtml").get_attribute("value"), revised)
         self.assertTrue(driver.execute_script("return window.SalesforceTemplateEditor.hasUnsavedChanges();"))
         self.save()
-        self.assertEqual(self.store.get_template(saved["id"])["body_html"], revised)
+        template = self.store.get_template(saved["id"])
+        self.assertEqual(template["body_html"], revised)
+        self.assertEqual(template["stock_reachout_copy"]["extension"], extension)
+        self.assertEqual(template["stock_reachout_copy"]["reply_mixed"], reply)
+        self.driver.find_element(By.ID, "sfTemplateReload").click()
+        self.wait.until(lambda d: d.find_element(By.ID, "sfTemplateCopy-reply_mixed").get_attribute("value") == reply)
 
     def test_html_save_refreshes_the_draft_with_cleaned_markup(self):
         dirty = '<p data-pm-slice="1 1 []" style="font-size:20px"><strong>[PRODUCT]</strong></p>'

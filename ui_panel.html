@@ -1984,6 +1984,18 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
             <iframe id='sfTemplateBodyFrame' title='Email body editor' sandbox='allow-same-origin' referrerpolicy='no-referrer' aria-labelledby='sfTemplateBodyLabel'></iframe>
             <textarea id='sfTemplateBodyHtml' aria-label='Body HTML source' spellcheck='false' wrap='off' hidden disabled></textarea>
           </div>
+          <div class='sf-template-copy' id='sfTemplateStockReachoutCopy' hidden>
+            <fieldset>
+              <legend>[STOCK-ISSUES]</legend>
+              <p class='muted'>Edit what the email says for each selected stock issue. Keep the listed placeholders for the order details.</p>
+              <div class='sf-template-copy-fields' id='sfTemplateStockIssueFields'></div>
+            </fieldset>
+            <fieldset>
+              <legend>[CUSTOMER-REPLY]</legend>
+              <p class='muted'>Edit the request that matches the issues in the email.</p>
+              <div class='sf-template-copy-fields' id='sfTemplateStockReplyFields'></div>
+            </fieldset>
+          </div>
           <div class='sf-template-footer'>
             <div><div id='sfTemplateStatus' class='sf-template-status' role='status' aria-live='polite'>Loading templates…</div><div class='muted'>Keep order and content placeholders in your templates. Select Save template to apply edits.</div></div>
             <div class='sf-template-save-actions'><button class='secondary' type='button' id='sfTemplateCancel' hidden>Cancel</button><button type='button' id='sfTemplateSave' disabled>Save template</button></div>

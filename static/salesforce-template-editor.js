@@ -3,7 +3,9 @@
   'use strict';
   const byId = (id) => document.getElementById(id);
   const editable = ['name', 'subject', 'body_html'];
-  const sameDraft = (left, right) => left && right && editable.every((key) => left[key] === right[key]);
+  const sameDraft = (left, right) => left && right && editable.every((key) => left[key] === right[key])
+    && Object.keys({...left.stock_reachout_copy, ...right.stock_reachout_copy}).every(key =>
+      left.stock_reachout_copy?.[key] === right.stock_reachout_copy?.[key]);
 
   function allowedUrl(value, image = false) {
     const url = String(value || '').trim();
@@ -91,6 +93,8 @@
       this.subject = byId('sfTemplateSubject');
       this.source = byId('sfTemplateBodyHtml');
       this.frame = byId('sfTemplateBodyFrame');
+      this.stockCopy = byId('sfTemplateStockReachoutCopy');
+      this.stockCopyInputs = new Map();
       this.status = byId('sfTemplateStatus');
       this.saveButton = byId('sfTemplateSave');
       this.reloadButton = byId('sfTemplateReload');
@@ -121,6 +125,7 @@
         this.rawBody = this.source.value;
         this.changed();
       });
+      this.stockCopy.addEventListener('input', () => this.changed());
       this.saveButton.addEventListener('click', () => this.save());
       this.reloadButton.addEventListener('click', () => this.load(true));
       this.addButton.addEventListener('click', () => this.add());
@@ -192,7 +197,9 @@
       this.removeButton.textContent = this.saving && this.operation === 'remove' ? 'Removing…' : 'Remove';
       this.cancelButton.hidden = !this.isNew;
       this.cancelButton.disabled = busy;
-      for (const input of [this.name, this.subject, this.source]) input.disabled = unavailable;
+      for (const input of [this.name, this.subject, this.source, ...this.stockCopyInputs.values()]) {
+        input.disabled = unavailable;
+      }
       this.viewToggle.disabled = unavailable;
       this.viewToggle.setAttribute('aria-pressed', String(this.mode === 'html'));
       this.viewToggle.title = this.mode === 'html' ? 'Show formatted view' : 'Show HTML source';
@@ -205,7 +212,43 @@
     }
 
     draft() {
-      return {name: this.name.value, subject: this.subject.value, body_html: this.rawBody};
+      const draft = {name: this.name.value, subject: this.subject.value, body_html: this.rawBody};
+      if (this.stockCopyInputs.size) {
+        draft.stock_reachout_copy = Object.fromEntries([...this.stockCopyInputs].map(([key, input]) => [key, input.value]));
+      }
+      return draft;
+    }
+
+    renderStockCopy() {
+      const issues = byId('sfTemplateStockIssueFields');
+      const replies = byId('sfTemplateStockReplyFields');
+      this.stockCopyInputs.clear();
+      issues.replaceChildren();
+      replies.replaceChildren();
+      for (const field of this.current?.stock_reachout_fields || []) {
+        const container = document.createElement('div');
+        container.className = 'field';
+        const label = document.createElement('label');
+        const input = document.createElement('textarea');
+        input.id = 'sfTemplateCopy-' + field.key;
+        input.rows = 3;
+        input.maxLength = 1200;
+        input.value = this.current.stock_reachout_copy[field.key];
+        label.htmlFor = input.id;
+        label.textContent = field.label;
+        container.append(label, input);
+        if (field.tokens.length) {
+          const hint = document.createElement('div');
+          hint.id = input.id + '-tokens';
+          hint.className = 'muted';
+          hint.textContent = 'Keep ' + field.tokens.join(' and ');
+          input.setAttribute('aria-describedby', hint.id);
+          container.append(hint);
+        }
+        (field.reply ? replies : issues).append(container);
+        this.stockCopyInputs.set(field.key, input);
+      }
+      this.stockCopy.hidden = !this.stockCopyInputs.size;
     }
 
     changed() {
@@ -243,6 +286,7 @@
       this.subject.value = this.current ? this.current.subject : '';
       this.rawBody = this.current ? this.current.body_html : '';
       this.source.value = this.rawBody;
+      this.renderStockCopy();
       this.dirty = false;
       this.range = null;
       byId('sfTemplateFont').value = '';
@@ -284,7 +328,8 @@
     duplicate() {
       if (!this.current || this.isNew || this.loading || this.saving) return;
       const fields = this.draft();
-      this.beginNew({...fields, name: this.uniqueName(fields.name.trim() || this.current.name, true)});
+      this.beginNew({...fields, name: this.uniqueName(fields.name.trim() || this.current.name, true),
+        stock_reachout_fields: this.current.stock_reachout_fields});
     }
 
     cancelNew() {
@@ -509,6 +554,7 @@
         this.rows = (creating ? [...this.rows, this.current] : this.rows.map((row) => row.id === id ? this.current : row))
           .sort((a, b) => a.name.localeCompare(b.name));
         this.populateOptions(this.current.id);
+        this.renderStockCopy();
         if (this.rawBody !== this.current.body_html) {
           this.rawBody = this.current.body_html;
           this.source.value = this.rawBody;
