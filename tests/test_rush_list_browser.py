@@ -338,6 +338,68 @@ class RushListBrowserTests(unittest.TestCase):
         self.driver.execute_script("location.hash = '#/report/967';")
         WebDriverWait(self.driver, 5).until(lambda _: len(self.driver.find_elements(By.ID, "crm-select-applicable-controls")) == 1)
 
+    def test_eye_shows_only_applicable_rows_and_restores_the_report_view(self):
+        self.show_list(31, "/report/select-applicable")
+        self.driver.execute_script("""
+            const invalid = document.querySelector('#tan-one').cloneNode(true);
+            invalid.id = 'mismatched-link';
+            invalid.dataset.id = '1234698';
+            document.querySelector('#report-table tbody').append(invalid);
+        """)
+        eye = self.driver.find_element(By.CSS_SELECTOR, ".dashhead-title > #crm-list-hide-issues-button")
+        original_selection = self.selected_order_ids()
+
+        def visible_orders():
+            rows = self.driver.find_elements(By.CSS_SELECTOR, "#report-table tr.selectable")
+            return [row.get_attribute("data-id") for row in rows if row.is_displayed()]
+
+        original_view = visible_orders()
+        self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        eye.click()
+        self.assertEqual(eye.get_attribute("aria-pressed"), "true")
+        self.assertEqual(eye.get_attribute("title"), "Show orders with issues")
+        self.assertEqual(visible_orders(), ["1234601", "1234603", "1234605", "1234606", "1234611"])
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#tan-one + .image-preview").is_displayed())
+        self.assertEqual(self.selected_order_ids(), original_selection)
+        self.assertEqual(self.driver.execute_script("return [fixtureClicks, fixtureMessages];"), [[], []])
+        eye.click()
+        self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        self.assertEqual(visible_orders(), original_view)
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
+
+    def test_eye_filter_tracks_status_changes_and_preserves_applicable_selection(self):
+        self.show_list(31, "/app?fixture=selection#/report/967")
+        eye = self.driver.find_element(By.ID, "crm-list-hide-issues-button")
+        eye.click()
+        brown = self.driver.find_element(By.ID, "brown")
+        purple = self.driver.find_element(By.ID, "purple")
+        self.driver.execute_script("""
+            arguments[0].style.cssText = 'background-color: #f3c49c';
+            arguments[1].style.opacity = '.5';
+        """, brown, purple)
+        WebDriverWait(self.driver, 5).until(lambda _: brown.is_displayed() and not purple.is_displayed())
+        expected = ["1234601", "1234602", "1234603", "1234605", "1234606"]
+        self.assertEqual(self.select_applicable(), "5 orders selected")
+        self.assertEqual(self.selected_order_ids(), expected)
+        self.assertEqual(self.open_applicable(), "5 selected · 5 tabs opened")
+        self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [
+            {"type": "crm-list:open-orders", "orderIds": expected}
+        ])
+        self.assertEqual(self.run_list_action("crm-open-stock-issues-button"), "2 tabs opened")
+        self.assertEqual(self.driver.execute_script("return fixtureMessages.at(-1).orderIds;"), ["1234612", "1234613"])
+        self.assertFalse(purple.is_displayed())
+
+        self.driver.execute_script("location.hash = '#/order/1234601';")
+        WebDriverWait(self.driver, 5).until(lambda _: not self.driver.find_elements(By.ID, "crm-list-hide-issues-button"))
+        self.assertTrue(purple.is_displayed())
+        self.driver.execute_script("location.hash = '#/report/967';")
+        eye = WebDriverWait(self.driver, 5).until(lambda _: self.driver.find_element(By.ID, "crm-list-hide-issues-button"))
+        self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        self.driver.execute_script("document.querySelector('.dashhead-title').firstChild.data = 'Another CRM report';")
+        WebDriverWait(self.driver, 5).until(lambda _: not self.driver.find_elements(By.ID, "crm-list-hide-issues-button"))
+        self.assertTrue(self.driver.find_element(By.ID, "crm-select-applicable-button").is_displayed())
+
     def test_open_selected_uses_current_native_selection_without_toggling_rows(self):
         self.show_list(31, "/report/select-applicable")
         self.driver.find_element(By.CSS_SELECTOR, "#navy td:last-child").click()

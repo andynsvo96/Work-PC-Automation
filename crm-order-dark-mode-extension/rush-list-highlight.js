@@ -1,5 +1,9 @@
 // List tools have their own route gate; order tools and dark mode stay order-only.
 const CRM_LIST_RUSH_CLASS = "crm-list-rush";
+const CRM_LIST_ISSUE_FILTER_TITLE = "Non High Value Goods - Unreviewed DS Orders";
+const CRM_LIST_HIDE_ISSUES_ATTR = "data-crm-hide-issues";
+const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
+const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
 const CRM_LIST_PRODUCTION_CUTOFF_HOUR = 13;
 const CRM_LIST_APPLICABLE_COLORS = new Set([
   "rgb(243, 196, 156)", // Tan.
@@ -27,6 +31,8 @@ const CRM_LIST_DATE_FIELDS = {
 let crmRushListRows = new Set();
 let crmRushListRefreshQueued = false;
 let crmListActionBusy = false;
+let crmListHideIssues = false;
+let crmListFilteredTable = null;
 
 function crmListDateKey(value) {
   const dates = new Set();
@@ -189,11 +195,24 @@ function crmRefreshRushListRows() {
   crmRushListRows = nextRows;
 }
 
+function crmListRowHasOrderLink(row) {
+  const ids = new Set(Array.from(row.querySelectorAll("a[href]"), crmListOrderId).filter(Boolean));
+  return ids.size === 1 && ids.has(row.getAttribute("data-id"));
+}
+
 function crmListSelectableRows() {
-  return Array.from(document.querySelectorAll("#report-table tbody tr.selectable[data-id]")).filter(row => {
-    const ids = new Set(Array.from(row.querySelectorAll("a[href]"), crmListOrderId).filter(Boolean));
-    return row.getClientRects().length && ids.size === 1 && ids.has(row.getAttribute("data-id"));
-  });
+  const table = document.getElementById("report-table");
+  if (!table) return [];
+  // Read CRM's own visibility so Applicable actions can still clear selected
+  // issue rows and the other actions keep their existing scope.
+  const issuesHidden = table.hasAttribute(CRM_LIST_HIDE_ISSUES_ATTR);
+  if (issuesHidden) table.removeAttribute(CRM_LIST_HIDE_ISSUES_ATTR);
+  try {
+    return Array.from(table.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR))
+      .filter(row => row.getClientRects().length && crmListRowHasOrderLink(row));
+  } finally {
+    if (issuesHidden) table.setAttribute(CRM_LIST_HIDE_ISSUES_ATTR, "");
+  }
 }
 
 function crmListRowColor(row, style) {
@@ -262,12 +281,17 @@ const CRM_LIST_ACTION_GROUPS = [
   ]]
 ];
 
+function crmSetListActionBusy(busy) {
+  crmListActionBusy = busy;
+  for (const button of document.querySelectorAll("#crm-select-applicable-controls button, #crm-list-hide-issues-button")) {
+    button.disabled = busy;
+  }
+}
+
 async function crmRunListAction(controls, action) {
   if (crmListActionBusy || !crmIsOrderListRoute()) return;
-  crmListActionBusy = true;
-  const buttons = controls.querySelectorAll("button");
+  crmSetListActionBusy(true);
   const status = controls.querySelector("[role='status']");
-  for (const button of buttons) button.disabled = true;
   try {
     let rows = crmListSelectableRows();
     if (action.selectApplicable) {
@@ -294,15 +318,68 @@ async function crmRunListAction(controls, action) {
   } catch (error) {
     status.textContent = error.message || `Could not complete ${action.label}. Refresh CRM and try again.`;
   } finally {
-    crmListActionBusy = false;
-    for (const button of document.querySelectorAll("#crm-select-applicable-controls button")) button.disabled = false;
+    crmSetListActionBusy(false);
   }
+}
+
+function crmCreateListIssueToggle() {
+  const button = document.createElement("button");
+  button.id = "crm-list-hide-issues-button";
+  button.type = "button";
+  button.className = "btn btn-primary";
+  button.setAttribute("aria-label", "Hide orders with issues");
+  button.setAttribute("aria-controls", "report-table");
+  button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path class="crm-list-eye" d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
+    <circle class="crm-list-eye" cx="12" cy="12" r="3" />
+    <path class="crm-list-eye-off" d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A11 11 0 0 1 12 5c6 0 10 7 10 7a19 19 0 0 1-4.1 4.7M6.2 6.2A20 20 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4.1-.9" />
+  </svg>`;
+  button.addEventListener("click", () => {
+    if (crmListActionBusy) return;
+    crmListHideIssues = !crmListHideIssues;
+    crmRefreshListControls();
+  });
+  return button;
+}
+
+function crmRefreshListIssueFilter(table, heading) {
+  const title = heading?.querySelector(".dashhead-title");
+  let button = document.getElementById("crm-list-hide-issues-button");
+  if (title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE) {
+    if (button?.parentElement !== title) {
+      button?.remove();
+      button = crmCreateListIssueToggle();
+      title.append(button);
+    }
+    button.setAttribute("aria-pressed", String(crmListHideIssues));
+    button.title = crmListHideIssues ? "Show orders with issues" : "Hide orders with issues";
+    button.disabled = crmListActionBusy;
+  } else {
+    button?.remove();
+    crmListHideIssues = false;
+  }
+
+  const filteredTable = crmListHideIssues ? table : null;
+  if (crmListFilteredTable !== filteredTable) {
+    crmListFilteredTable?.removeAttribute(CRM_LIST_HIDE_ISSUES_ATTR);
+    crmListFilteredTable = filteredTable;
+  }
+  if (!filteredTable) return;
+
+  const issues = new Set(Array.from(filteredTable.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR))
+    .filter(row => !crmListRowHasOrderLink(row) || !crmListRowIsApplicable(row)));
+  for (const row of filteredTable.querySelectorAll(`[${CRM_LIST_ISSUE_ROW_ATTR}]`)) {
+    if (!issues.has(row)) row.removeAttribute(CRM_LIST_ISSUE_ROW_ATTR);
+  }
+  for (const row of issues) row.toggleAttribute(CRM_LIST_ISSUE_ROW_ATTR, true);
+  filteredTable.toggleAttribute(CRM_LIST_HIDE_ISSUES_ATTR, true);
 }
 
 function crmRefreshListControls() {
   const existing = document.getElementById("crm-select-applicable-controls");
-  const table = crmIsOrderListRoute() && document.getElementById("report-table");
-  const heading = table && table.closest(".middle-pane")?.querySelector(".dashhead");
+  const table = crmIsOrderListRoute() ? document.getElementById("report-table") : null;
+  const heading = table?.closest(".middle-pane")?.querySelector(".dashhead");
+  crmRefreshListIssueFilter(table, heading);
   if (!heading) {
     existing?.remove();
     document.querySelector(".crm-list-tools-heading")?.classList.remove("crm-list-tools-heading");

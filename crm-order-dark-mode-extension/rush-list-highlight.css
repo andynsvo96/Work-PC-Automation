@@ -29,6 +29,27 @@
     flex: 1;
   }
 
+  #crm-list-hide-issues-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    margin-inline-start: 8px;
+    padding: 0;
+    vertical-align: middle;
+  }
+
+  #crm-list-hide-issues-button[aria-pressed="false"] .crm-list-eye-off,
+  #crm-list-hide-issues-button[aria-pressed="true"] .crm-list-eye {
+    display: none;
+  }
+
+  #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row],
+  #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row] + tr.image-preview {
+    display: none !important;
+  }
+
   #crm-select-applicable-controls {
     display: flex;
     flex-direction: column;
@@ -78,5 +99,6 @@
 }
 
 @media print {
-  #crm-select-applicable-controls { display: none; }
+  #crm-select-applicable-controls,
+  #crm-list-hide-issues-button { display: none; }
 }
