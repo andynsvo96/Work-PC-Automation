@@ -437,8 +437,9 @@ def run(order_id, *, mode, visible=False, request=None, preview_id=""):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--order-id", required=True)
-    parser.add_argument("--request-file", type=Path)
-    parser.add_argument("--scan", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--scan", action="store_true")
+    mode.add_argument("--request-file", type=Path)
     parser.add_argument("--visible", action="store_true")
     args = parser.parse_args()
     try:

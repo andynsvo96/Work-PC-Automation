@@ -18,10 +18,11 @@ const QUEUE_REQUEST_TIMEOUT_MS = 20000;
 
 async function bridgeFetch(endpoint, options = {}, readOnly = false) {
   const controller = new AbortController();
-  const isQueueRequest = options.method === "POST" && !readOnly;
+  const isPost = options.method === "POST";
+  const isQueueRequest = isPost && !readOnly;
   const timeout = setTimeout(
     () => controller.abort(),
-    isQueueRequest ? QUEUE_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+    isPost ? QUEUE_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
   );
   try {
     const response = await fetch(endpoint, {

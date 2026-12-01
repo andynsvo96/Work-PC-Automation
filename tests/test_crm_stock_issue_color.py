@@ -152,6 +152,7 @@ class StockIssueColorFormattingTests(unittest.TestCase):
 class StockIssueColorSourceContractTests(unittest.TestCase):
     def test_extension_and_bridge_carry_color_workflow_data(self):
         content = (ROOT / "crm-order-dark-mode-extension" / "content.js").read_text(encoding="utf-8")
+        picker = (ROOT / "crm-order-dark-mode-extension" / "stock-issue-reachout.js").read_text(encoding="utf-8")
         bridge = (ROOT / "crm-order-dark-mode-extension" / "bridge.js").read_text(encoding="utf-8")
         background = (ROOT / "crm-order-dark-mode-extension" / "background.js").read_text(encoding="utf-8")
         manifest = json.loads((ROOT / "crm-order-dark-mode-extension" / "manifest.json").read_text(encoding="utf-8"))
@@ -160,14 +161,14 @@ class StockIssueColorSourceContractTests(unittest.TestCase):
         self.assertIn('key: "stock_issue_size", label: "Suggest Different Size"', content)
         self.assertIn("validateStockIssueSuggestedColors", content)
         self.assertIn("validateStockIssueSuggestedSizes", content)
-        self.assertIn("colors: inputValidation.colors", content)
-        self.assertIn("sizes: inputValidation.sizes", content)
+        self.assertIn('color: "colors", size: "sizes"', picker)
         self.assertIn("colors: structuredData.colors", bridge)
         self.assertIn("sizes: structuredData.sizes", bridge)
         self.assertIn("colors: message.colors", background)
         self.assertIn("sizes: message.sizes", background)
-        self.assertIn("{ surfacePageErrors: false }", content)
-        self.assertIn("if (response && response.success)", content)
+        self.assertIn("{ surfacePageErrors: false }", picker)
+        self.assertIn("issues: structuredData.issues", bridge)
+        self.assertIn("issues: message.issues", background)
         self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
 
 
