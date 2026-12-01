@@ -69,7 +69,7 @@ async function refreshHiddenSections() {
       if (rule) hidden.push({ key, label: rule.label, custom: true });
     }
     hiddenSectionsStatus.classList.remove("error");
-    hiddenSectionsStatus.textContent = hidden.length ? "Hidden on all CRM orders in this Chrome profile." : "";
+    hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
     const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
     hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
     for (const section of hidden) {

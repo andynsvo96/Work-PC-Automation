@@ -1,13 +1,18 @@
 (() => {
   "use strict";
-  const { customScopes, customPrefix, customKey, readCustomRule, details } = globalThis.CRMOrderSections;
+  const { customScopes, customPrefix, customKey, customElementKey, readCustomRule, details } = globalThis.CRMOrderSections;
   const builtInLabels = new Set(details.map(detail => detail.label.toLowerCase()));
-  const pickableButtons = details.filter(detail => detail.pickSelector);
+  const pickableDetails = details.filter(detail => detail.pickSelector);
   const hideAttribute = "data-crm-order-custom-hidden";
   const editButton = '#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *)';
   const rootSelector = "#view-orders-index";
-  const pickerHint = "Point at a supported detail or button in the order notes or design summary. Esc cancels.";
-  const savedRules = new Set();
+  const pickerHint = "Point at an element and click to hide it. Esc cancels.";
+  const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
+  const protectedSelector = '.edit-btn, .save-btn, [ng-click^="editModeOn("], [ng-click^="saveOrder("], .modal, [role="dialog"], .ngdialog-content';
+  const ignoredSelector = 'script, style, iframe, [data-crm-order-menu-control], .crm-order-section-hide, .crm-order-all-control';
+  const transientClass = /^(?:ng-|crm-order-|active$|disabled$|selected$|open$|show$|hide$|hidden$|in$|out$|collapse$|collapsed$)/i;
+  const stableName = /^[a-z][a-z-]{1,55}$/i;
+  const savedRules = new Map();
   const changedWhileLoading = new Set();
   let rulesLoaded = false;
   let marked = new Set();
@@ -48,10 +53,10 @@
     return row.nextElementSibling?.matches("br") ? [row, row.nextElementSibling] : [row];
   }
 
-  function findFields(root, includeButtons) {
+  function findFields(root, includeDetails) {
     const fields = [];
-    if (includeButtons) {
-      for (const { key, label, pickSelector } of pickableButtons) {
+    if (includeDetails) {
+      for (const { key, label, pickSelector } of pickableDetails) {
         for (const node of root.querySelectorAll(pickSelector)) {
           fields.push({ key, label, value: true, nodes: [node] });
         }
@@ -76,14 +81,86 @@
     return fields;
   }
 
+  function canHideElement(root, node) {
+    return root.contains(node) && node !== root && !node.closest(ignoredSelector)
+      && !node.closest(protectedSelector) && !node.querySelector(protectedSelector);
+  }
+
+  function angularAction(node) {
+    return (node.getAttribute("ng-click") || "").match(/^([a-z][a-zA-Z.]{1,50})\(/)?.[1] || "";
+  }
+
+  function elementClasses(node) {
+    return [...node.classList].filter(name => /^[a-z][a-z\d-]{1,55}$/i.test(name) && !transientClass.test(name)).sort();
+  }
+
+  function elementLabel(node) {
+    const words = name => name.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[^a-z\d]+/gi, " ").trim().toLowerCase();
+    const id = stableName.test(node.id) ? node.id : "";
+    const name = words(id || angularAction(node) || elementClasses(node)[0] || node.localName) || "element";
+    const owner = node.parentElement?.closest("[id]")?.id;
+    const context = owner !== "view-orders-index" && stableName.test(owner || "") && !id ? ` in ${words(owner)}` : "";
+    return (name[0].toUpperCase() + name.slice(1) + context).slice(0, 120).trim();
+  }
+
+  function elementFingerprint(node) {
+    // A positional match must still describe the same element. Keep only a
+    // digest of the visible label and row heading, never the order text.
+    const label = node.getAttribute("aria-label") || node.getAttribute("title") || node.textContent;
+    const rowHeading = node.closest("tr")?.querySelector(":scope > th")?.textContent || "";
+    const text = `${label} ${rowHeading}`.replace(/\s+/g, " ").trim();
+    let hash = 2166136261;
+    for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+
+  function elementRule(root, node, label) {
+    const segments = [];
+    let anchor = "";
+    let positional = false;
+    for (let current = node; current !== root; current = current.parentElement) {
+      const tag = CSS.escape(current.localName);
+      const id = stableName.test(current.id) ? `#${CSS.escape(current.id)}` : "";
+      if (id && root.querySelectorAll(id).length === 1) {
+        anchor = ` ${tag}${id}`;
+        break;
+      }
+      const action = angularAction(current);
+      const classes = elementClasses(current).slice(0, 3).map(name => `.${CSS.escape(name)}`).join("");
+      let segment = tag + (action ? `[ng-click^="${action}("]` : classes);
+      const siblings = [...current.parentElement.children];
+      // Each design pane is a repeated copy of the same order layout.
+      if (!current.matches("#order-design-details > .tab-content > .tab-pane")
+          && siblings.filter(sibling => sibling.matches(segment)).length > 1) {
+        segment += `:nth-of-type(${siblings.filter(sibling => sibling.localName === current.localName).indexOf(current) + 1})`;
+        positional = true;
+      }
+      segments.unshift(segment);
+    }
+    const selector = ":scope" + anchor + (segments.length ? ` > ${segments.join(" > ")}` : "");
+    const fingerprint = positional ? elementFingerprint(node) : "";
+    const key = customElementKey(selector, fingerprint);
+    const value = { scope: "element", selector, fingerprint, label };
+    return readCustomRule(key, value) ? { key, value } : null;
+  }
+
   function refresh() {
     const root = orderRoot();
     if (picker && (root !== picker.root || picker.url !== location.href || !canPick(root))) stopPicking();
-    const fields = root && (picker || savedRules.size) ? findFields(root, Boolean(picker)) : [];
+    const hasFieldRules = [...savedRules.values()].some(rule => rule.scope !== "element");
+    const fields = root && (picker || hasFieldRules) ? findFields(root, Boolean(picker)) : [];
     if (picker) picker.fields = fields;
     const hidden = new Set();
     for (const field of fields) {
       if (savedRules.has(field.key)) for (const node of field.nodes) hidden.add(node);
+    }
+    if (root) for (const rule of savedRules.values()) {
+      if (rule.scope !== "element") continue;
+      try {
+        for (const node of root.querySelectorAll(rule.selector)) {
+          if (canHideElement(root, node) && (!rule.fingerprint || rule.fingerprint === elementFingerprint(node))) hidden.add(node);
+        }
+      } catch (_error) { /* An unavailable selector leaves the order visible. */ }
     }
     for (const node of marked) if (!hidden.has(node)) node.removeAttribute(hideAttribute);
     for (const node of hidden) if (!marked.has(node)) node.setAttribute(hideAttribute, "");
@@ -107,10 +184,14 @@
   }
 
   function pointedField(event) {
-    if (!(event.target instanceof Element)) return null;
-    return picker.fields.find(({ nodes }) => nodes.some(
+    if (!(event.target instanceof Element) || !picker.root.contains(event.target)) return null;
+    const specific = picker.fields.find(({ nodes }) => nodes.some(
       node => !node.matches("br") && node.contains(event.target) && node.getClientRects().length
     ));
+    if (specific) return specific;
+    const node = event.target.closest(controlSelector) || event.target;
+    if (!canHideElement(picker.root, node) || !node.getClientRects().length) return null;
+    return { label: elementLabel(node), nodes: [node], target: node };
   }
 
   function highlight(event) {
@@ -173,9 +254,14 @@
       const field = pointedField(event);
       if (!field) return;
       const current = picker;
+      const preference = field.target ? elementRule(root, field.target, field.label) : field;
+      if (!preference) {
+        current.caption.textContent = "Point at a smaller element to pick it.";
+        return;
+      }
       current.saving = true;
       try {
-        await chrome.storage.local.set({ [field.key]: field.value });
+        await chrome.storage.local.set({ [preference.key]: preference.value });
         if (picker === current) stopPicking();
       } catch (_error) {
         if (picker !== current) return;
@@ -201,14 +287,16 @@
     if (!customChanges.length) return;
     for (const key of customChanges) {
       if (!rulesLoaded) changedWhileLoading.add(key);
-      if (readCustomRule(key, changes[key].newValue)) savedRules.add(key);
+      const rule = readCustomRule(key, changes[key].newValue);
+      if (rule) savedRules.set(key, rule);
       else savedRules.delete(key);
     }
     queueRefresh();
   });
   chrome.storage.local.get(null).then(values => {
     for (const [key, value] of Object.entries(values)) {
-      if (!changedWhileLoading.has(key) && readCustomRule(key, value)) savedRules.add(key);
+      const rule = readCustomRule(key, value);
+      if (!changedWhileLoading.has(key) && rule) savedRules.set(key, rule);
     }
     queueRefresh();
   }).catch(() => {}).finally(() => {
@@ -216,7 +304,8 @@
     changedWhileLoading.clear();
   });
   new MutationObserver(queueRefresh).observe(document.documentElement, {
-    subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"]
+    subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ["class", "id", "ng-click", "role", "aria-label", "title"]
   });
   window.addEventListener("hashchange", queueRefresh);
   window.addEventListener("popstate", queueRefresh);

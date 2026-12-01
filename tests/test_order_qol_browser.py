@@ -621,6 +621,67 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, upload).is_displayed())
 
+    def test_picker_reaches_header_and_side_panels_and_reuses_matching_elements(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        controls = {
+            "Invoice": "#invoice",
+            "Add account in contact panel": '#contact-panel button[ng-click="addAccount()"]',
+            "Panel body in order cartons": "#order-cartons .panel-body",
+        }
+        self.driver.execute_script("""
+          window.fixtureNativeClicks = 0;
+          document.querySelector('#invoice').onclick = () => fixtureNativeClicks++;
+          document.querySelector('#contact-panel button[ng-click]').onclick = () => fixtureNativeClicks++;
+        """)
+        for label, selector in controls.items():
+            self.open_hidden_sections_popup()
+            self.driver.find_element(By.ID, "pick-order-element").click()
+            self.driver.switch_to.default_content()
+            self.driver.execute_script("document.getElementById('popup').remove();")
+            element = self.driver.find_element(By.CSS_SELECTOR, selector)
+            ActionChains(self.driver).move_to_element(element).perform()
+            self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
+            element.click()
+            wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, selector).is_displayed())
+        self.assertEqual(self.driver.execute_script("return fixtureNativeClicks;"), 0)
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#order-cartons .panel-heading").is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").is_displayed())
+
+        self.driver.get(self.url + "/app#/order/7654321")
+        self.inject()
+        wait.until(lambda d: all(not d.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        self.assertTrue(all(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Invoice"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.ID, "invoice").is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#order-cartons .panel-body").is_displayed())
+
+    def test_picker_does_not_apply_a_positional_pick_to_a_different_button(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        first = "#order-promos .panel-body button:first-of-type"
+        second = "#order-promos .panel-body button:nth-of-type(2)"
+        self.driver.execute_script("""
+          document.querySelector('#order-promos .panel-body').insertAdjacentHTML('beforeend',
+            '<button type="button">Remove promotions</button>');
+        """)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.driver.find_element(By.CSS_SELECTOR, second).click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, second).is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, first).is_displayed())
+        self.driver.execute_script("""
+          document.querySelector('#order-promos .panel-body button:nth-of-type(2)').textContent = 'Show available promotions';
+        """)
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, second).is_displayed())
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, second).text, "Show available promotions")
+
     def test_associations_hide_by_title_and_persist_across_counts_and_orders(self):
         self.show("/order/1234567?associations=1")
         wait = WebDriverWait(self.driver, 5)

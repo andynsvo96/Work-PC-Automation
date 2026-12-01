@@ -15,6 +15,19 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Pick elements across the order page - 1.8.31
+
+Choose **Pick an element** in the eye-slash menu, then point at an element
+in the order header, main content, or side panels. Click the highlighted
+element to hide it. The same choice applies to matching elements in other
+orders in this Chrome profile. Layout differences can prevent a match.
+Use **Unhide** in the eye-slash menu to restore a pick.
+
+Picked elements appear in **Edit Order** and print. **Edit Order**, **Save
+Order**, and CRM dialogs stay available. After saving open edits, reload
+the extension at `chrome://extensions` and refresh the CRM order pages.
+The local app can stay running.
+
 ## Hide design buttons - 1.8.30
 
 Hide **Production Art (Testing)** and **Upload Names and Numbers** independently
