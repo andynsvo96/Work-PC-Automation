@@ -23,15 +23,23 @@
             <section id="hidden-sections-panel" class="hidden-sections-panel" aria-label="Order visibility" hidden>
               <div class="hidden-sections-heading">
                 <h2>Order visibility</h2>
-                <button id="hidden-sections-lock" class="hidden-sections-lock" type="button" aria-label="Lock section hide buttons" aria-pressed="false" title="Lock to hide the red × buttons on CRM orders" disabled>
-                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="5" y="10" width="14" height="11" rx="2"/>
-                    <path id="hidden-sections-lock-shackle" d="M8 10V6a4 4 0 0 1 8 0"/>
-                    <path d="M12 14v3"/>
-                  </svg>
-                </button>
+                <div class="hidden-sections-actions">
+                  <button id="pick-order-element" type="button" aria-label="Pick an element" title="Pick an element">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m11 7 6 6"/>
+                      <path d="m12 8 5-5a2.83 2.83 0 0 1 4 4l-5 5"/>
+                      <path d="m12 8-8 8v3l-1 2 2-1h3l8-8"/>
+                    </svg>
+                  </button>
+                  <button id="hidden-sections-lock" class="hidden-sections-lock" type="button" aria-label="Lock section hide buttons" aria-pressed="false" title="Lock to hide the red × buttons on CRM orders" disabled>
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="5" y="10" width="14" height="11" rx="2"/>
+                      <path id="hidden-sections-lock-shackle" d="M8 10V6a4 4 0 0 1 8 0"/>
+                      <path d="M12 14v3"/>
+                    </svg>
+                  </button>
+                </div>
               </div>
-              <button id="pick-order-element" type="button">Pick an element</button>
               <p id="hidden-sections-status" role="status" aria-live="polite"></p>
               <ul id="hidden-sections-list"></ul>
               <fieldset id="hidden-order-details" disabled>

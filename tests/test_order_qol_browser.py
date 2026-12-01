@@ -836,12 +836,17 @@ class OrderQolBrowserTests(unittest.TestCase):
         wait.until(lambda d: not d.find_element(By.ID, "order-purchase-orders").is_displayed())
         lock = self.open_hidden_sections_popup()
         self.assertEqual(lock.get_attribute("aria-pressed"), "false")
+        picker = self.driver.find_element(By.ID, "pick-order-element")
+        self.assertEqual(picker.accessible_name, "Pick an element")
+        self.assertTrue(picker.find_element(By.TAG_NAME, "svg").is_displayed())
         self.assertTrue(self.driver.execute_script("""
+          const picker = arguments[0].getBoundingClientRect();
           const lock = document.getElementById('hidden-sections-lock').getBoundingClientRect();
           const title = document.querySelector('.hidden-sections-heading h2').getBoundingClientRect();
           const panel = document.getElementById('hidden-sections-panel').getBoundingClientRect();
-          return lock.left > title.right && lock.right < panel.right && lock.top < title.bottom;
-        """))
+          return picker.left > title.right && picker.right < lock.left && picker.top === lock.top
+            && lock.right < panel.right && lock.top < title.bottom;
+        """, picker))
         lock.click()
         wait.until(lambda d: lock.get_attribute("aria-pressed") == "true" and lock.is_enabled())
         self.driver.save_screenshot(str(self.artifacts / "hidden-sections-locked.png"))
