@@ -1,6 +1,7 @@
 // List tools have their own route gate; order tools and dark mode stay order-only.
 const CRM_LIST_RUSH_CLASS = "crm-list-rush";
 const CRM_LIST_ISSUE_FILTER_TITLE = "Non High Value Goods - Unreviewed DS Orders";
+const CRM_LIST_HIDE_ISSUES_KEY = "crmListHideIssues";
 const CRM_LIST_HIDE_ISSUES_ATTR = "data-crm-hide-issues";
 const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
@@ -31,7 +32,9 @@ const CRM_LIST_DATE_FIELDS = {
 let crmRushListRows = new Set();
 let crmRushListRefreshQueued = false;
 let crmListActionBusy = false;
-let crmListHideIssues = false;
+let crmListHideIssues = null;
+let crmListIssuePreferenceRevision = 0;
+let crmListIssueSavePending = false;
 let crmListFilteredTable = null;
 
 function crmListDateKey(value) {
@@ -283,9 +286,11 @@ const CRM_LIST_ACTION_GROUPS = [
 
 function crmSetListActionBusy(busy) {
   crmListActionBusy = busy;
-  for (const button of document.querySelectorAll("#crm-select-applicable-controls button, #crm-list-hide-issues-button")) {
+  for (const button of document.querySelectorAll("#crm-select-applicable-controls button")) {
     button.disabled = busy;
   }
+  const issueToggle = document.getElementById("crm-list-hide-issues-button");
+  if (issueToggle) issueToggle.disabled = busy || crmListIssueSavePending;
 }
 
 async function crmRunListAction(controls, action) {
@@ -334,10 +339,24 @@ function crmCreateListIssueToggle() {
     <circle class="crm-list-eye" cx="12" cy="12" r="3" />
     <path class="crm-list-eye-off" d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A11 11 0 0 1 12 5c6 0 10 7 10 7a19 19 0 0 1-4.1 4.7M6.2 6.2A20 20 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4.1-.9" />
   </svg>`;
-  button.addEventListener("click", () => {
-    if (crmListActionBusy) return;
-    crmListHideIssues = !crmListHideIssues;
-    crmRefreshListControls();
+  button.addEventListener("click", async () => {
+    if (crmListActionBusy || crmListIssueSavePending) return;
+    const hideIssues = !crmListHideIssues;
+    const revision = crmListIssuePreferenceRevision;
+    const status = document.querySelector("#crm-select-applicable-controls [role='status']");
+    const errorMessage = "Could not save issue visibility. Click the eye to try again.";
+    if (status?.textContent === errorMessage) status.textContent = "";
+    crmListIssueSavePending = true;
+    button.disabled = true;
+    try {
+      await chrome.storage.local.set({ [CRM_LIST_HIDE_ISSUES_KEY]: hideIssues });
+      if (revision === crmListIssuePreferenceRevision) crmListHideIssues = hideIssues;
+    } catch (_error) {
+      if (status && !crmListActionBusy) status.textContent = errorMessage;
+    } finally {
+      crmListIssueSavePending = false;
+      crmRefreshListControls();
+    }
   });
   return button;
 }
@@ -345,7 +364,9 @@ function crmCreateListIssueToggle() {
 function crmRefreshListIssueFilter(table, heading) {
   const title = heading?.querySelector(".dashhead-title");
   let button = document.getElementById("crm-list-hide-issues-button");
-  if (title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE) {
+  const showToggle = crmListHideIssues !== null
+    && title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE;
+  if (showToggle) {
     if (button?.parentElement !== title) {
       button?.remove();
       button = crmCreateListIssueToggle();
@@ -353,13 +374,12 @@ function crmRefreshListIssueFilter(table, heading) {
     }
     button.setAttribute("aria-pressed", String(crmListHideIssues));
     button.title = crmListHideIssues ? "Show orders with issues" : "Hide orders with issues";
-    button.disabled = crmListActionBusy;
+    button.disabled = crmListActionBusy || crmListIssueSavePending;
   } else {
     button?.remove();
-    crmListHideIssues = false;
   }
 
-  const filteredTable = crmListHideIssues ? table : null;
+  const filteredTable = showToggle && crmListHideIssues ? table : null;
   if (crmListFilteredTable !== filteredTable) {
     crmListFilteredTable?.removeAttribute(CRM_LIST_HIDE_ISSUES_ATTR);
     crmListFilteredTable = filteredTable;
@@ -426,6 +446,23 @@ function crmQueueRushListRefresh() {
   });
 }
 
+async function crmLoadListIssuePreference() {
+  const revision = crmListIssuePreferenceRevision;
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes[CRM_LIST_HIDE_ISSUES_KEY]) return;
+      crmListIssuePreferenceRevision++;
+      crmListHideIssues = changes[CRM_LIST_HIDE_ISSUES_KEY].newValue === true;
+      crmQueueRushListRefresh();
+    });
+    const values = await chrome.storage.local.get(CRM_LIST_HIDE_ISSUES_KEY);
+    if (revision === crmListIssuePreferenceRevision) crmListHideIssues = values[CRM_LIST_HIDE_ISSUES_KEY] === true;
+  } catch (_error) {
+    crmListHideIssues ??= false;
+  }
+  crmQueueRushListRefresh();
+}
+
 function crmStartRushListTools() {
   const observer = new MutationObserver(crmQueueRushListRefresh);
   observer.observe(document.documentElement, {
@@ -447,6 +484,7 @@ function crmStartRushListTools() {
     }, boundary.getTime() - now.getTime() + 50);
   }
   refreshAtBoundary();
+  void crmLoadListIssuePreference();
   crmQueueRushListRefresh();
 }
 

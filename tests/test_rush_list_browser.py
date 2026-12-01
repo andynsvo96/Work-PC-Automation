@@ -65,6 +65,10 @@ class RushListBrowserTests(unittest.TestCase):
 
     def show_list(self, day=30, route="/report/967", hour=12, minute=0):
         self.driver.get(self.base_url + route)
+        self.driver.execute_script("localStorage.removeItem('fixture-extension:crmListHideIssues');")
+        self.load_list_tools(day, hour, minute)
+
+    def load_list_tools(self, day, hour, minute):
         self.driver.execute_script("""
             window.RealDate = Date;
             window.fixtureNow = new RealDate(2026, 9, arguments[0], arguments[1], arguments[2]).getTime();
@@ -356,7 +360,7 @@ class RushListBrowserTests(unittest.TestCase):
         original_view = visible_orders()
         self.assertEqual(eye.get_attribute("aria-pressed"), "false")
         eye.click()
-        self.assertEqual(eye.get_attribute("aria-pressed"), "true")
+        WebDriverWait(self.driver, 5).until(lambda _: eye.get_attribute("aria-pressed") == "true")
         self.assertEqual(eye.get_attribute("title"), "Show orders with issues")
         self.assertEqual(visible_orders(), ["1234601", "1234603", "1234605", "1234606", "1234611"])
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
@@ -364,7 +368,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.selected_order_ids(), original_selection)
         self.assertEqual(self.driver.execute_script("return [fixtureClicks, fixtureMessages];"), [[], []])
         eye.click()
-        self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        WebDriverWait(self.driver, 5).until(lambda _: eye.get_attribute("aria-pressed") == "false")
         self.assertEqual(visible_orders(), original_view)
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
 
@@ -395,10 +399,27 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertTrue(purple.is_displayed())
         self.driver.execute_script("location.hash = '#/report/967';")
         eye = WebDriverWait(self.driver, 5).until(lambda _: self.driver.find_element(By.ID, "crm-list-hide-issues-button"))
-        self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        self.assertEqual(eye.get_attribute("aria-pressed"), "true")
+        self.assertFalse(purple.is_displayed())
         self.driver.execute_script("document.querySelector('.dashhead-title').firstChild.data = 'Another CRM report';")
         WebDriverWait(self.driver, 5).until(lambda _: not self.driver.find_elements(By.ID, "crm-list-hide-issues-button"))
+        self.assertTrue(purple.is_displayed())
         self.assertTrue(self.driver.find_element(By.ID, "crm-select-applicable-button").is_displayed())
+
+    def test_eye_remembers_both_visibility_settings_after_refresh(self):
+        self.show_list(31, "/report/select-applicable")
+        wait = WebDriverWait(self.driver, 5)
+        for pressed in ("true", "false"):
+            with self.subTest(pressed=pressed):
+                eye = self.driver.find_element(By.ID, "crm-list-hide-issues-button")
+                eye.click()
+                wait.until(lambda _: eye.get_attribute("aria-pressed") == pressed)
+                self.driver.refresh()
+                self.load_list_tools(31, 12, 0)
+                eye = wait.until(lambda _: self.driver.find_element(By.ID, "crm-list-hide-issues-button"))
+                self.assertEqual(eye.get_attribute("aria-pressed"), pressed)
+                self.assertEqual(self.driver.find_element(By.ID, "stock-issue-rush").is_displayed(), pressed == "false")
+                self.assertTrue(self.driver.find_element(By.ID, "tan-one").is_displayed())
 
     def test_open_selected_uses_current_native_selection_without_toggling_rows(self):
         self.show_list(31, "/report/select-applicable")

@@ -78,10 +78,36 @@
       setTimeout(() => preview.classList.remove('loading'), 30);
     });
   }
-  window.chrome = { runtime: { sendMessage: async message => {
-    fixtureMessages.push(message);
-    return fixtureReply || { success: true, openedOrderIds: message.orderIds };
-  } } };
+  const storagePrefix = 'fixture-extension:';
+  const storageListeners = [];
+  const readPreference = key => JSON.parse(localStorage.getItem(storagePrefix + key));
+  const notifyPreferenceChange = (key, oldValue, newValue) => {
+    for (const listener of storageListeners) listener({[key]: {oldValue, newValue}}, 'local');
+  };
+  window.addEventListener('storage', event => {
+    if (event.key?.startsWith(storagePrefix)) {
+      notifyPreferenceChange(event.key.slice(storagePrefix.length), JSON.parse(event.oldValue), JSON.parse(event.newValue));
+    }
+  });
+  window.chrome = {
+    runtime: { sendMessage: async message => {
+      fixtureMessages.push(message);
+      return fixtureReply || { success: true, openedOrderIds: message.orderIds };
+    } },
+    storage: {
+      local: {
+        async get(key) { return {[key]: readPreference(key)}; },
+        async set(entries) {
+          for (const [key, value] of Object.entries(entries)) {
+            const oldValue = readPreference(key);
+            localStorage.setItem(storagePrefix + key, JSON.stringify(value));
+            if (oldValue !== value) notifyPreferenceChange(key, oldValue, value);
+          }
+        }
+      },
+      onChanged: { addListener(listener) { storageListeners.push(listener); } }
+    }
+  };
   updateCount();
 </script>
 </html>

@@ -15,14 +15,15 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
-## Hide issue orders in the CRM report - 1.8.26
+## Hide issue orders in the CRM report
 
 Click the eye beside **Non High Value Goods - Unreviewed DS Orders** to show
 only the orders eligible for **Open Applicable** and **Select Applicable**.
 Click the crossed-out eye to restore the issue rows and their image previews.
 Clicking the eye leaves your selections in place. The issue-opening buttons can
-still open hidden issue rows on the current report page. The report starts with
-issue rows visible each time you load it.
+still open hidden issue rows on the current report page. Starting with **1.8.27**,
+the eye remembers your choice in the current Chrome profile across refreshes and
+when you return to the report. Issue rows are visible by default.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM report.
 The local app can stay running.
