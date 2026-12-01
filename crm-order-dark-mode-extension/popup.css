@@ -30,7 +30,9 @@ p { margin: 0; }
 .hidden-sections-lock { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 3px; background: transparent; color: inherit; }
 .hidden-sections-lock[aria-pressed="true"] { color: #8fcbff; border-color: #75beff; }
 #hidden-sections-status { font-size: 12px; line-height: 1.4; }
+#hidden-sections-status:empty { display: none; }
 #hidden-sections-status.error { color: #ffaaa4; }
+#pick-order-element { margin-bottom: 8px; }
 #hidden-sections-list { padding: 0; margin: 8px 0 0; list-style: none; }
 #hidden-sections-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid #4e5964; font-size: 12px; line-height: 1.4; }
 #hidden-sections-list span { flex: 1; }

@@ -170,10 +170,23 @@ window.fixtureResetStock = () => {
   fixtureStock = { ordered: [true,false,false], disabled:[false,false,false], hidden:[false,false,false] };
   renderFixture();
 };
+window.fixtureMessageListeners = [];
 window.chrome = {
-  tabs: { async query() { return [{id: 1}]; }, async sendMessage() { return {isOrderDocument: true, active: false}; } },
+  tabs: {
+    async query() { return [{id: 1}]; },
+    async sendMessage(_tab, message, target) {
+      if (!message.type.startsWith('crm-order-picker:')) return {isOrderDocument: true, active: false};
+      const frame = target?.frameId === 1 ? document.getElementById('embedded-order').contentWindow : window;
+      let response;
+      frame.fixtureMessageListeners.forEach(fn => fn(message, {}, value => { response = value; }));
+      return response;
+    }
+  },
+  webNavigation: {
+    async getAllFrames() { return document.getElementById('embedded-order') ? [{frameId:0}, {frameId:1}] : [{frameId:0}]; },
+  },
   runtime: {
-    onMessage: { addListener() {} },
+    onMessage: { addListener(fn) { fixtureMessageListeners.push(fn); } },
     async sendMessage(message) {
       if (message.type === 'crm-dark-mode:get-theme') return { enabled: false };
       if (message.type === 'crm-dark-mode:get-bridge-status') return { connected: false, message: 'Offline fixture' };
@@ -191,7 +204,11 @@ window.chrome = {
     }
   },
   storage: { local: {
-    async get(keys) { return Object.fromEntries(keys.map(key => [key, JSON.parse(localStorage.getItem('fixture-extension:'+key) || 'null')])); },
+    async get(keys) {
+      const prefix = 'fixture-extension:';
+      keys ??= Object.keys(localStorage).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+      return Object.fromEntries(keys.map(key => [key, JSON.parse(localStorage.getItem(prefix+key) || 'null')]));
+    },
     async set(values) {
       if (window.fixtureStorageFail) throw Error('Fixture storage failure');
       const changes = {};
@@ -200,6 +217,11 @@ window.chrome = {
         localStorage.setItem('fixture-extension:'+key, JSON.stringify(value));
       }
       fixtureStorageListeners.forEach(fn => fn(changes, 'local'));
+    },
+    async remove(key) {
+      if (window.fixtureStorageFail) throw Error('Fixture storage failure');
+      localStorage.removeItem('fixture-extension:'+key);
+      fixtureStorageListeners.forEach(fn => fn({[key]: {}}, 'local'));
     }
   }, onChanged: { addListener(fn) { fixtureStorageListeners.push(fn); } } }
 };
@@ -302,7 +324,7 @@ function renderFixture() {
     form.setAttribute('ng-form', 'designForm');
     form.insertAdjacentHTML('beforeend', `<div class="row"><div class="col-md-9"><div class="col-md-6">
       <strong>Design ID:</strong><span>${design.designId}</span><br>
-      <strong>Design Name:</strong><a href="#design-name">Example design ${index + 1}</a><br>
+      <strong>Design Name:</strong><a href="#design-name">Example design ${index + 1}</a><span> | </span><a href="#design-preview">Generate preview</a><br>
       <div class="record-design-tags"><strong>Design tags:</strong><record-tags record-type="design">Example tag</record-tags></div><br>
       <div class="relatedOrders"><div><strong>Related Design Studio Orders</strong></div><a href="/order/7654321">#7654321</a></div>
     </div><div class="col-md-6"><div class="quantity"><strong>Quantity:</strong> 1</div></div></div></div>`);

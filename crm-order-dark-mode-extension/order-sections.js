@@ -27,9 +27,24 @@
     ["art-points", "Art Points"],
     ["related-design-orders", "Related Design Studio Orders"]
   ].map(([id, label]) => Object.freeze({ id, label, key: `crmOrderHiddenDetail:${id}` }));
+  const customScopes = Object.freeze({
+    notes: "#order-notes > .col-md-4",
+    design: "#order-design-details > .tab-content > .tab-pane > .content > .row > .col-md-9 > .col-md-6"
+  });
+  const customPrefix = "crmOrderCustomHide:";
+  function customKey(scope, label) {
+    return `${customPrefix}${scope}:${label.toLowerCase()}`;
+  }
+  function readCustomRule(key, value) {
+    if (!key.startsWith(customPrefix) || !value || !Object.hasOwn(customScopes, value.scope)
+        || typeof value.label !== "string" || !/^[a-z][a-z &'?()/-]{1,59}$/i.test(value.label)
+        || key !== customKey(value.scope, value.label)) return null;
+    return value;
+  }
   globalThis.CRMOrderSections = Object.freeze({
     sections: Object.freeze(sections),
     details: Object.freeze(details),
-    lockKey: "crmOrderSectionControlsLocked"
+    lockKey: "crmOrderSectionControlsLocked",
+    customScopes, customPrefix, customKey, readCustomRule
   });
 })();

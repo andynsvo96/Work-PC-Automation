@@ -31,7 +31,11 @@ const api = {
     remove:async id=>{document.getElementById('editor-'+id)?.remove();windows.delete(id);}
   },
   storage:{onChanged:{addListener:fn=>listeners.push(fn)},local:{
-    get:async keys=>Object.fromEntries(keys.map(key=>[key,JSON.parse(localStorage.getItem('fixture-extension:'+key)||'null')])),
+    get:async keys=>{
+      const prefix = 'fixture-extension:';
+      keys ??= Object.keys(localStorage).filter(key=>key.startsWith(prefix)).map(key=>key.slice(prefix.length));
+      return Object.fromEntries(keys.map(key=>[key,JSON.parse(localStorage.getItem(prefix+key)||'null')]));
+    },
     set:async values=>{
       for(const [key,value] of Object.entries(values))localStorage.setItem('fixture-extension:'+key,JSON.stringify(value));
       const changes=Object.fromEntries(Object.entries(values).map(([key,newValue])=>[key,{newValue}]));

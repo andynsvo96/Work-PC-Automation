@@ -17,6 +17,7 @@
   /* CRM keeps the date inputs mounted in view mode. Match their exact field
      wrappers and collapse the spacer after each hidden row when present. */
   #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
+    [data-crm-order-custom-hidden],
     [data-crm-order-hidden-details~="event-date"] #order-notes > .col-md-4 > div:has(> div > input[ng-model="order.getResource().eventDate"]),
     [data-crm-order-hidden-details~="stock-checked"] #order-notes > .col-md-4 > div:has(> select[ng-model="order.getResource().stockWarehouse_id"]),
     [data-crm-order-hidden-details~="design-tags"] #order-design-details .record-design-tags,
@@ -29,6 +30,10 @@
     [data-crm-order-hidden-details~="design-tags"] #order-design-details .record-design-tags
   ) + br { display: none !important; }
   #view-orders-index .crm-order-section-hide { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid #dc2626 !important; border-radius: 3px; background: #fff !important; color: #b91c1c !important; -webkit-text-fill-color: #b91c1c !important; font: 700 22px/1 system-ui, sans-serif; cursor: pointer; }
+  .crm-order-picker-toolbar { position: fixed; left: 16px; bottom: 16px; z-index: 2147483647; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 9px 12px; border-radius: 6px; border: 1px solid #9ed3ff; background: #16334b; color: white; font: 14px/1.4 system-ui, sans-serif; box-shadow: 0 3px 12px #0005; }
+  .crm-order-picker-toolbar button { padding: 4px 9px; border: 1px solid #9ed3ff; border-radius: 4px; background: #f3f9ff; color: #16334b; font: inherit; cursor: pointer; }
+  .crm-order-picker-outline { position: fixed; z-index: 2147483646; pointer-events: none; box-sizing: border-box; outline: 2px solid #1689d9; border-radius: 2px; background: #5bbcff2b; }
+  .crm-order-picker-outline[hidden] { display: none; }
   #view-orders-index .crm-order-section-hide:hover { background: #fee2e2 !important; }
   #view-orders-index .crm-order-section-hide:focus-visible { outline: 2px solid #dc2626; outline-offset: 2px; }
   html.crm-order-dark-mode #view-orders-index .crm-order-section-hide { background: #332526 !important; color: #fca5a5 !important; -webkit-text-fill-color: #fca5a5 !important; }
@@ -36,5 +41,6 @@
   @media (max-width: 480px) { .crm-edit-previews-grid { gap: 8px; } }
 }
 @media print {
-  .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide { display: none !important; }
+  .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
+  .crm-order-picker-toolbar, .crm-order-picker-outline { display: none !important; }
 }

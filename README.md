@@ -49,6 +49,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Pick order details to hide:** CRM Order Assistant **1.8.29** adds **Pick an
+  element** to the eye-slash menu. Click a highlighted field in the order notes
+  or design summary to hide matching fields across your Chrome profile. Restore
+  picks with **Unhide**. Reload the extension at `chrome://extensions` and
+  refresh open orders after saving edits. The local app can stay running. See
+  the [picker guide](crm-order-dark-mode-extension/README.md#pick-order-details-to-hide---1829).
+
 - **Hide individual order details:** CRM Order Assistant **1.8.28** adds
   checkboxes for Event Date, Stock Checked, Design Tags, Art Points, and Related
   Design Studio Orders in the eye-slash menu beside **Dark mode**. The choices
@@ -96,7 +103,7 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
   [Vendor Purchase Order guide](crm-order-dark-mode-extension/README.md#hide-vendor-purchase-order---1813).
 
 - **Lock section hide buttons:** CRM Order Assistant **1.8.12** adds a lock icon
-  at the top right of **Hidden order sections**. Lock it to hide the red **×**
+  at the top right of **Order visibility**. Lock it to hide the red **×**
   buttons across CRM orders; unlock it to show them again. The setting stays
   saved in the Chrome profile, and **Unhide** remains available while locked.
   Reload the extension at `chrome://extensions` and refresh open CRM pages after

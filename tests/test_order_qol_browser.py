@@ -11,7 +11,9 @@ from urllib.parse import urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 
 
@@ -81,7 +83,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         for name in ("all-tabs.css", "order-qol.css", "dark-mode.css"):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
-        scripts = (["order-sections.js", "content.js"] if automation else []) + ["all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js"]
+        scripts = (["order-sections.js", "content.js", "order-element-picker.js"] if automation else []) + ["all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js"]
         self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8") for name in scripts))
 
     def wait_for_button(self):
@@ -498,6 +500,81 @@ class OrderQolBrowserTests(unittest.TestCase):
             self.driver.switch_to.window(second)
             self.driver.close()
             self.driver.switch_to.window(first)
+
+    def test_picker_hides_a_complete_design_line_without_following_its_links(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        name = '.tab-pane.active a[href="#design-name"]'
+        preview = '.tab-pane.active a[href="#design-preview"]'
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").is_displayed())
+        link = self.driver.find_element(By.CSS_SELECTOR, preview)
+        ActionChains(self.driver).move_to_element(link).perform()
+        self.assertIn("Click to hide Design Name", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
+        self.assertTrue(self.driver.find_element(By.CLASS_NAME, "crm-order-picker-outline").is_displayed())
+        link.click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, preview).is_displayed())
+        self.assertTrue(self.driver.current_url.endswith("/order/1234567"))
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".tab-pane.active strong").is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".tab-pane.active .quantity").is_displayed())
+        self.driver.find_elements(By.CSS_SELECTOR, "#order-design-details .order-form-design-tab a")[-1].click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.driver.refresh()
+        self.inject()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "print"})
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "screen"})
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Design Name"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, name).is_displayed())
+
+    def test_picker_targets_embedded_order_and_escape_cancels_without_clicking_crm_controls(self):
+        self.show("/app#/reports/orders")
+        wait = WebDriverWait(self.driver, 5)
+        self.driver.execute_script("""
+          const frame = document.createElement('iframe');
+          frame.id = 'embedded-order';
+          frame.src = '/app#/order/7654321';
+          frame.style = 'position:absolute; top:0; left:0; width:100%; height:100%; background:white;';
+          document.body.append(frame);
+        """)
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, ".tab-pane.active .quantity").is_displayed())
+        self.inject()
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
+        wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        self.assertFalse(self.driver.execute_script("return orderScope.editMode;"))
+        ActionChains(self.driver).send_keys(Keys.ESCAPE).perform()
+        self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
+        quantity = ".tab-pane.active .quantity"
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
+        self.driver.find_element(By.CSS_SELECTOR, quantity).click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, quantity).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        self.assertTrue(self.driver.execute_script("return orderScope.editMode;"))
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
+        self.driver.switch_to.default_content()
 
     def test_associations_hide_by_title_and_persist_across_counts_and_orders(self):
         self.show("/order/1234567?associations=1")

@@ -15,6 +15,22 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Pick order details to hide - 1.8.29
+
+On a CRM order in view mode, open the **eye-slash menu** beside **Dark mode**
+and choose **Pick an element**. Point at a labeled field in the order notes
+or design summary, then click the highlighted field. For example, picking
+**Design Name** hides its label and links. Press **Esc** or click **Cancel**
+to exit the picker.
+
+A pick applies to matching fields across orders and design tabs in this
+Chrome profile. To restore a picked field, open **Order visibility** in the
+eye-slash menu and click **Unhide** beside it. Picked fields appear in **Edit
+Order** and print output.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local app can stay running.
+
 ## Hide individual order details - 1.8.28
 
 Open **CRM Order Assistant** and click the **eye-slash icon** beside **Dark
@@ -149,7 +165,7 @@ open CRM order pages after saving existing edits. An app restart is unnecessary.
 
 **Associations** now has a red **×** when section controls are unlocked. Hiding
 it stays saved across orders, including orders with different association counts.
-Restore it using **Hidden order sections > Associations > Unhide**. The existing
+Restore it using **Order visibility > Associations > Unhide**. The existing
 lock applies to its **×**, and order associations and their links are preserved.
 
 Reload **CRM Order Assistant 1.8.14** at `chrome://extensions` and refresh open
@@ -163,7 +179,7 @@ macOS remain unverified.
 The **Vendor Purchase Order** panel on subcontractor orders now has the same
 red **×** as other hideable sections when section controls are unlocked. Its
 preference is saved across orders in the Chrome profile, and it appears as
-**Vendor Purchase Order** in the popup's **Hidden order sections / Unhide** list.
+**Vendor Purchase Order** in the popup's **Order visibility** list.
 The existing lock applies to its **×** too. Purchase-order data and CRM's native
 role/edit visibility rules are preserved.
 
@@ -175,7 +191,7 @@ and macOS remain unverified.
 
 ## Lock section hide buttons - 1.8.12
 
-Open **Hidden order sections** using the eye-slash button beside Dark mode.
+Open **Order visibility** using the eye-slash button beside Dark mode.
 The **lock icon at the top right** controls the red **×** buttons on CRM section
 titles. A closed lock hides those buttons; an open lock shows them again.
 It starts unlocked so existing section controls remain available after updating.

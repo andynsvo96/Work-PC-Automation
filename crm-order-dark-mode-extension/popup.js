@@ -7,7 +7,9 @@ const hiddenSectionsStatus = document.getElementById("hidden-sections-status");
 const hiddenSectionsLock = document.getElementById("hidden-sections-lock");
 const hiddenSectionsLockShackle = document.getElementById("hidden-sections-lock-shackle");
 const hiddenOrderDetails = document.getElementById("hidden-order-details");
-const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey } = globalThis.CRMOrderSections;
+const pickElement = document.getElementById("pick-order-element");
+const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey,
+  customPrefix, readCustomRule } = globalThis.CRMOrderSections;
 const visibilityKeys = [...sectionPreferences, ...detailPreferences].map(item => item.key);
 visibilityKeys.push(sectionControlsLockKey);
 const detailCheckboxes = new Map();
@@ -51,7 +53,7 @@ function renderSectionControlsLock() {
 async function refreshHiddenSections() {
   const readVersion = ++sectionPreferencesReadVersion;
   try {
-    const values = await chrome.storage.local.get(visibilityKeys);
+    const values = await chrome.storage.local.get(null);
     if (readVersion !== sectionPreferencesReadVersion) return;
     sectionControlsLocked = values[sectionControlsLockKey] === true;
     renderSectionControlsLock();
@@ -62,8 +64,12 @@ async function refreshHiddenSections() {
     }
     hiddenSectionsList.replaceChildren();
     const hidden = sectionPreferences.filter(section => values[section.key] === true);
+    for (const [key, value] of Object.entries(values)) {
+      const rule = readCustomRule(key, value);
+      if (rule) hidden.push({ key, label: rule.label, custom: true });
+    }
     hiddenSectionsStatus.classList.remove("error");
-    hiddenSectionsStatus.textContent = hidden.length ? "Hidden on all CRM orders in this Chrome profile." : "No order sections are hidden.";
+    hiddenSectionsStatus.textContent = hidden.length ? "Hidden on all CRM orders in this Chrome profile." : "";
     const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
     hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
     for (const section of hidden) {
@@ -77,14 +83,15 @@ async function refreshHiddenSections() {
       restore.addEventListener("click", async () => {
         restore.disabled = true;
         try {
-          await chrome.storage.local.set({ [section.key]: false });
+          if (section.custom) await chrome.storage.local.remove(section.key);
+          else await chrome.storage.local.set({ [section.key]: false });
           await refreshHiddenSections();
           const next = hiddenSectionsList.querySelector("button");
           (next || hiddenSectionsToggle).focus();
         } catch (_error) {
           restore.disabled = false;
           hiddenSectionsStatus.classList.add("error");
-          hiddenSectionsStatus.textContent = "Could not restore this section. Try again.";
+          hiddenSectionsStatus.textContent = "Could not restore this item. Try again.";
         }
       });
       row.append(name, restore);
@@ -139,7 +146,7 @@ document.addEventListener("keydown", event => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && visibilityKeys.some(key => changes[key])) void refreshHiddenSections();
+  if (area === "local" && Object.keys(changes).some(key => visibilityKeys.includes(key) || key.startsWith(customPrefix))) void refreshHiddenSections();
 });
 
 function setStatus(message) { toggle.closest(".toggle").title = `${message} Print output stays light.`; }
@@ -149,6 +156,32 @@ async function getActiveTab() {
   const tabs = await chrome.tabs.query({ active: true, ...(source !== null && /^\d+$/.test(source) ? { windowId: Number(source) } : { currentWindow: true }) });
   return tabs[0];
 }
+
+pickElement.addEventListener("click", async () => {
+  pickElement.disabled = true;
+  try {
+    const tab = await getActiveTab();
+    const frames = tab?.id ? await chrome.webNavigation.getAllFrames({ tabId: tab.id }) : [];
+    const matches = (await Promise.all((frames || []).map(async frame => {
+      const target = frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId };
+      const state = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:probe" }, target).catch(() => null);
+      return state?.ready ? { target, orderId: state.orderId } : null;
+    }))).filter(Boolean);
+    if (matches.length !== 1) {
+      throw Error(matches.length ? "More than one CRM order is visible in this tab." : "Open a CRM order in view mode to pick an element.");
+    }
+    const [{ target, orderId }] = matches;
+    if (new URLSearchParams(location.search).has("sourceWindow")) await chrome.windows.update(tab.windowId, { focused: true });
+    const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:start", orderId }, target);
+    if (!result?.ready) throw Error("The CRM order changed. Try again.");
+    if (window.top === window && !new URLSearchParams(location.search).has("sourceWindow")) window.close();
+  } catch (error) {
+    hiddenSectionsStatus.classList.add("error");
+    hiddenSectionsStatus.textContent = error.message || "Could not open the element picker.";
+  } finally {
+    pickElement.disabled = false;
+  }
+});
 
 async function refreshPageStatus(tab) {
   if (!tab || !tab.id) return setStatus("No active tab found.");
