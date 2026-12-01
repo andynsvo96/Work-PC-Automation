@@ -10,6 +10,7 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
+from salesforce_templates import STOCK_ISSUE_COMBINED_TEMPLATE
 from workers import crm_stock_issue_color as stock_color
 from workers import crm_stock_issue_size as stock_size
 from workers import crm_stock_issue_item as stock_item
@@ -48,6 +49,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         ):
             options.add_argument(arg)
         options.add_argument(f"--user-data-dir={cls.profile.name}")
+        options.add_argument("--host-resolver-rules=MAP printfly.file.force.com ~NOTFOUND")
         cls.driver = webdriver.Chrome(service=Service(driver_path), options=options)
         cls.addClassCleanup(cls.driver.quit)
         source = (ROOT / "crm-order-dark-mode-extension/content.js").read_text(encoding="utf-8")
@@ -58,12 +60,12 @@ class StockIssueBrowserTests(unittest.TestCase):
         cls.reachout = (ROOT / "crm-order-dark-mode-extension/stock-issue-reachout.js").read_text(encoding="utf-8")
         cls.options = source[source.index("const STOCK_ISSUE_AUTOMATIONS"):source.index("function currentOrderId")]
 
-    def show_reachout(self, products=None, swaps=None):
+    def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>"):
         self.driver.get("about:blank")
         self.driver.execute_script("""
             window.calls = [];
             window.queued = [];
-            const products = arguments[0], swaps = arguments[1];
+            const products = arguments[0], swaps = arguments[1], body = arguments[2];
             const currentOrderId = () => "1234567";
             const scanAllStockIssueProducts = async () => products;
             window.chrome = { runtime: { sendMessage: async message => {
@@ -71,7 +73,7 @@ class StockIssueBrowserTests(unittest.TestCase):
                 if (message.operation === "scan") return { success: true, pending: true, scan_id: "scan1" };
                 if (message.operation === "scan-status") return { success: true, swaps };
                 return { success: true, preview_id: "reviewed", subject: "Order #1234567",
-                         body_html: "<p>Stock update</p>" };
+                         body_html: body };
             }}};
             const queueManualOrderAutomation = async (...args) => {
                 window.queued.push({key: args[0].key, data: args[4]});
@@ -84,7 +86,7 @@ class StockIssueBrowserTests(unittest.TestCase):
             function stockIssueCleanText(value) { return String(value || "").trim(); }
         """ + self.reachout + """
             showStockIssueReachout(null, null);
-        """, products or [product()], swaps or [])
+        """, products or [product()], swaps or [], body)
 
     def issue(self, text):
         label = self.driver.find_element(By.XPATH, f'//legend/label[normalize-space()="{text}"]')
@@ -99,7 +101,8 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.driver.find_element(By.XPATH, f'//button[normalize-space()="{text}"]').click()
 
     def test_mixed_reachout_disables_only_matching_sizes_and_requires_preview(self):
-        self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}])
+        self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}],
+                           body=STOCK_ISSUE_COMBINED_TEMPLATE["body_html"])
         size = self.issue("Suggest Different Size")
         self.choice(size, "S").click()
         size.find_element(By.CSS_SELECTOR, "input[type=text]").send_keys("Medium")
@@ -113,6 +116,14 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Queue reachout"]').is_displayed())
         self.press("Preview email")
         self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-preview h3").text, "Order #1234567")
+        frame = self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-preview iframe")
+        self.assertEqual(frame.get_dom_attribute("sandbox"), "")
+        self.driver.switch_to.frame(frame)
+        logo = self.driver.find_element(By.CSS_SELECTOR, 'img[alt="RushOrderTees"]')
+        self.assertTrue(logo.get_dom_attribute("src").startswith("https://printfly.file.force.com/file-asset-public/"))
+        self.assertIn("img-src https://printfly.file.force.com/file-asset-public/",
+                      self.driver.find_element(By.CSS_SELECTOR, "meta[http-equiv]").get_dom_attribute("content"))
+        self.driver.switch_to.default_content()
         self.assertEqual(self.driver.execute_script("return window.queued"), [])
         self.press("Queue reachout")
         queued, = self.driver.execute_script("return window.queued")

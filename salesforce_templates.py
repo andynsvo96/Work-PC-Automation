@@ -32,16 +32,29 @@ STOCK_SWAP_TEMPLATE = {
 UNRESPONSIVE_CANCEL_TEMPLATE_NAME = "[AUTO] CANCEL - Unresponsive"
 STOCK_ISSUE_ITEM_TEMPLATE_NAME = "[AUTO] STOCK - Item"
 STOCK_ISSUE_COMBINED_TEMPLATE_NAME = "[AUTO] STOCK - Combined Reachout"
+_ORIGINAL_COMBINED_REACHOUT_BODY = (
+    "<p>Hello,</p>"
+    "<p>We’re reaching out with a stock update for your RushOrderTees order.</p>"
+    "<p>[STOCK-ISSUES]</p>"
+    "<p>[CUSTOMER-REPLY]</p>"
+    "<p>Thank you,<br>The RushOrderTees Team</p>"
+)
 STOCK_ISSUE_COMBINED_TEMPLATE = {
     "id": "builtin_stock_issue_combined",
     "name": STOCK_ISSUE_COMBINED_TEMPLATE_NAME,
     "subject": "RushOrderTees Order #[ORDER-NUMBER] - Stock Update",
     "body_html": (
-        "<p>Hello,</p>"
-        "<p>We’re reaching out with a stock update for your RushOrderTees order.</p>"
+        "<p>Thank you for placing your order with RushOrderTees!</p>"
+        "<p>We’re reaching out about the availability of some items on your order. "
+        "We’re sorry for the inconvenience and would like to help find a solution that works for you.</p>"
         "<p>[STOCK-ISSUES]</p>"
-        "<p>[CUSTOMER-REPLY]</p>"
-        "<p>Thank you,<br>The RushOrderTees Team</p>"
+        "<p>[CUSTOMER-REPLY] You can reply to this email or call us at <strong>(800) 620-1233</strong>. "
+        "If you’d like to talk through other options, we’re happy to help.</p>"
+        "<p>Thank you for choosing RushOrderTees. We appreciate your business "
+        "and look forward to hearing from you.</p>"
+        '<p><img alt="RushOrderTees" '
+        'src="https://printfly.file.force.com/file-asset-public/Image_20220312_122807png?oid=00D460000015Uu9" '
+        'style="width: 252px; max-width: 100%; height: auto;"></p>'
     ),
 }
 ORDER_EMAIL_TEMPLATES = {
@@ -250,6 +263,10 @@ class SalesforceTemplateStore:
                 needs_write = True
         for template in document["templates"]:
             cleaned = clean_email_html(template["body_html"])
+            if (self.include_order_email_templates
+                    and template["id"] == STOCK_ISSUE_COMBINED_TEMPLATE["id"]
+                    and cleaned == _ORIGINAL_COMBINED_REACHOUT_BODY):
+                cleaned = STOCK_ISSUE_COMBINED_TEMPLATE["body_html"]
             if cleaned != template["body_html"]:
                 template["body_html"] = cleaned
                 template["updated_at"] = datetime.now(timezone.utc).isoformat()

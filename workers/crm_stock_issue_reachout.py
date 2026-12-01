@@ -189,7 +189,7 @@ def _stock_name(product):
     return f"{product['style']} {product['color']} {product['description']}"
 
 
-def _combined_sections(issues):
+def _combined_sections(issues, *, customer_facing=False):
     groups = {}
     for issue in sorted(issues, key=lambda issue: issue["kind"] == "extension"):
         kind = issue["kind"]
@@ -208,10 +208,20 @@ def _combined_sections(issues):
             if kind == "extension":
                 days = issue["days"]
                 unit = "day" if days == 1 else "days"
-                lines.append(f"We need {days} additional business {unit} to fulfill this item "
+                opening = "We’d like to ask for" if customer_facing else "We need"
+                lines.append(f"{opening} {days} additional business {unit} to fulfill this item "
                              f"{_extension_scope(product, issues)}.")
             else:
                 affected = _size_label(product["affected_sizes"])
+                if customer_facing:
+                    if kind == "item":
+                        offer = f"We can offer {product['replacement_product']} instead."
+                    elif kind == "color":
+                        offer = f"We can offer the same style in {_options(issue)}."
+                    else:
+                        offer = f"We can offer {_options(issue)} in the same style and color."
+                    lines.append(f"This item is currently out of stock {affected}. {offer}")
+                    continue
                 action = (f"offer {product['replacement_product']} as a replacement" if kind == "item" else
                           f"offer {_options(issue)} as an alternative {kind}")
                 lines.append(f"This item is unavailable {affected}. We can {action}.")
@@ -251,9 +261,9 @@ def render_preview(order_id, request, *, store=None):
     subject = shared.LEGACY_PLACEHOLDER_RE.sub(order_id, shared.ORDER_NUMBER_PLACEHOLDER_RE.sub(order_id, subject))
     body = clean_email_html(template["body_html"])
     if multiple:
-        groups = _combined_sections(issues)
-        section = "".join(f"<p><strong>{escape(product)}</strong></p><ul>"
-                          + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul>"
+        groups = _combined_sections(issues, customer_facing=True)
+        section = "".join(f"<p><strong>{escape(product)}</strong></p>"
+                          + "".join(f"<p>{escape(line)}</p>" for line in lines)
                           for product, lines in groups.items())
         if body.count("[STOCK-ISSUES]") != 1 or body.count("[CUSTOMER-REPLY]") != 1:
             raise ValueError("Keep [STOCK-ISSUES] and [CUSTOMER-REPLY] once in the combined template body.")
@@ -263,11 +273,11 @@ def render_preview(order_id, request, *, store=None):
             raise ValueError("Put [STOCK-ISSUES] in its own paragraph in the combined template.")
         kinds = {issue["kind"] for issue in issues}
         if "extension" not in kinds:
-            reply = "Please reply to let us know if you approve the proposed changes."
+            reply = "Please let us know if the suggested options work for you."
         elif kinds & {"color", "size", "item"}:
-            reply = "Please reply to confirm whether the proposed changes and the additional time work for you."
+            reply = "Please let us know if the suggested options and the additional time work for you."
         else:
-            reply = "Please reply to let us know if the additional time works for you."
+            reply = "Please let us know if the additional time would work for you."
         body = body.replace("[CUSTOMER-REPLY]", reply)
     else:
         values = {key: value for key, value in _single_values(order_id, issues[0]).items()

@@ -58,9 +58,15 @@ class StockIssueReachoutTests(unittest.TestCase):
                     request = reachout.normalize_request({"issues": list(issues)})
                     draft = reachout.render_preview(ORDER, request, store=self.store)
                     self.store.get_template.assert_called_with(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
-                    self.assertEqual(draft["body_html"].count("<li>"), length)
-                    self.assertEqual(draft["body_html"].count("Please reply"), 1)
-                    self.assertEqual(draft["body_html"].count("Hello,"), 1)
+                    body = draft["body_html"]
+                    sections = reachout._combined_sections(request["issues"], customer_facing=True)
+                    self.assertEqual(sum(map(len, sections.values())), length)
+                    self.assertEqual(body.count("<p>"), STOCK_ISSUE_COMBINED_TEMPLATE["body_html"].count("<p>")
+                                     - 1 + len(sections) + length)
+                    self.assertEqual(body.count("reply to this email or call us"), 1)
+                    self.assertEqual(body.count("(800) 620-1233"), 1)
+                    self.assertIn("We’re sorry for the inconvenience", body)
+                    self.assertIn('alt="RushOrderTees"', body)
                     self.assertIn(ORDER, draft["subject"])
                     count += 1
         self.assertEqual(count, 26)
@@ -91,6 +97,17 @@ class StockIssueReachoutTests(unittest.TestCase):
                 draft = reachout.render_preview(ORDER, request, store=self.store)
                 self.assertIn(f"1 additional business day to fulfill this item {expected}.", draft["body_html"])
                 self.assertNotIn("in in", draft["body_html"])
+
+    def test_copy_update_keeps_existing_sales_note_text_for_retry(self):
+        request = reachout.normalize_request({"issues": [self.sections[0], self.sections[2]]})
+        note_sections = reachout._combined_sections(request["issues"])
+        self.assertEqual(next(iter(note_sections.values())), [
+            "This item is unavailable in size small. We can offer medium as an alternative size.",
+            "We need 5 additional business days to fulfill this item in size x-large.",
+        ])
+        body = reachout.render_preview(ORDER, request, store=self.store)["body_html"]
+        self.assertIn("We can offer medium in the same style and color.", body)
+        self.assertIn("We’d like to ask for 5 additional business days", body)
 
     def test_rejects_overlapping_size_aliases_and_allows_different_colors(self):
         issue = {"kind": "extension", "days": 1,

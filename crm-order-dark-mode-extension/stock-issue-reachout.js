@@ -90,7 +90,8 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
       frame.tabIndex = -1;
       frame.setAttribute("sandbox", "");
       frame.referrerPolicy = "no-referrer";
-      frame.srcdoc = "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+      frame.srcdoc = "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'; "
+        + "img-src https://printfly.file.force.com/file-asset-public/\">"
         + "<style>a{pointer-events:none!important}</style>"
         + response.body_html;
       previewPanel.replaceChildren(heading, frame);

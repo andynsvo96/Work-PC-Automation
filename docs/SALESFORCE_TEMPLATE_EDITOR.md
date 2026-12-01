@@ -68,10 +68,18 @@ remain in the source. The two captured embroidery-guide anchors without href
 remain unchanged until they are explicitly edited.
 
 **[AUTO] STOCK - Combined Reachout** provides the greeting and sign-off for
-emails with multiple Stock Issue selections. Keep **[ORDER-NUMBER]** in the
-title and put **[STOCK-ISSUES]** in its own paragraph. Keep **[CUSTOMER-REPLY]**
-for the sentence that asks about the selected proposals. CRM Order Assistant
-previews the combined subject and body before the task is queued.
+emails with multiple Stock Issue selections. Edit the introduction, contact
+instructions, sign-off, and hosted logo in the body. Keep **[ORDER-NUMBER]**
+in the title, **[STOCK-ISSUES]** in its own paragraph, and **[CUSTOMER-REPLY]**
+where the customer’s response is requested. CRM Order Assistant previews the
+combined subject and body before the task is queued. Reopening Salesforce
+Template refreshes the list when the editor has no unsaved changes. Use
+**Reload templates** for an explicit refresh.
+
+The first load after the combined email update upgrades the original starter
+body with the familiar RushOrderTees logo and reply or call instructions.
+Saved custom bodies keep their wording and HTML. Restart the app, refresh
+the dashboard, reload CRM Order Assistant **1.8.37**, and refresh the CRM order.
 
 Pasted editor metadata such as `data-pm-slice`, `data-start`, and `data-end`
 is removed from HTML tags when a template is created, duplicated, or saved.

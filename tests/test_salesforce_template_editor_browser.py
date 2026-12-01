@@ -18,7 +18,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from werkzeug.serving import make_server
 
 from routes.salesforce_template_routes import register_salesforce_template_routes
-from salesforce_templates import SalesforceTemplateStore
+from salesforce_templates import SalesforceTemplateStore, STOCK_ISSUE_COMBINED_TEMPLATE
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +89,8 @@ class SalesforceTemplateEditorBrowserTests(unittest.TestCase):
                          "--disable-background-networking", "--window-size=1250,1100"):
             options.add_argument(argument)
         options.add_argument("--user-data-dir=" + str(Path(cls.temp.name) / "profile"))
-        options.add_argument("--host-resolver-rules=MAP *.images.example.test 127.0.0.1, MAP images.example.test 127.0.0.1")
+        options.add_argument("--host-resolver-rules=MAP *.images.example.test 127.0.0.1, "
+                             "MAP images.example.test 127.0.0.1, MAP printfly.file.force.com ~NOTFOUND")
         if os.environ.get("SALESFORCE_EDITOR_CHROME"):
             options.binary_location = os.environ["SALESFORCE_EDITOR_CHROME"]
         try:
@@ -152,6 +153,22 @@ class SalesforceTemplateEditorBrowserTests(unittest.TestCase):
     def save(self):
         self.driver.find_element(By.ID, "sfTemplateSave").click()
         self.wait.until(lambda driver: driver.find_element(By.ID, "sfTemplateStatus").get_attribute("data-state") == "saved")
+
+    def test_reopening_lists_combined_template_and_keeps_an_unsaved_edit(self):
+        saved = self.store.create_template(STOCK_ISSUE_COMBINED_TEMPLATE)
+        driver = self.driver
+        driver.execute_script("window.SalesforceTemplateEditor.open();")
+        self.wait.until(lambda d: len(Select(d.find_element(By.ID, "sfTemplateSelect")).options) == 3)
+        Select(driver.find_element(By.ID, "sfTemplateSelect")).select_by_value(saved["id"])
+        self.wait.until(lambda d: d.find_element(By.ID, "sfTemplateName").get_attribute("value") == saved["name"])
+        self.mode("html")
+        revised = saved["body_html"].replace("Thank you for choosing", "Thanks for choosing")
+        self.input("sfTemplateBodyHtml", revised)
+        driver.execute_script("window.SalesforceTemplateEditor.open();")
+        self.assertEqual(driver.find_element(By.ID, "sfTemplateBodyHtml").get_attribute("value"), revised)
+        self.assertTrue(driver.execute_script("return window.SalesforceTemplateEditor.hasUnsavedChanges();"))
+        self.save()
+        self.assertEqual(self.store.get_template(saved["id"])["body_html"], revised)
 
     def test_html_save_refreshes_the_draft_with_cleaned_markup(self):
         dirty = '<p data-pm-slice="1 1 []" style="font-size:20px"><strong>[PRODUCT]</strong></p>'

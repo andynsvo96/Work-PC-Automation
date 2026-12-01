@@ -1070,6 +1070,14 @@ CRM order page; the local Automation app does not need a restart.
 
 ## Stock Issue Reachout - 1.8.36
 
+Version **1.8.37** matches the existing stock emails more closely. The combined
+starter uses the existing RushOrderTees logo, offers a reply or call at
+**(800) 620-1233**, and explains the options in paragraphs. Edit it under
+**Settings > Salesforce Template > [AUTO] STOCK - Combined Reachout**. If the
+dashboard was already open, select **Reload templates**. Restart the local app,
+refresh the dashboard, reload the extension at `chrome://extensions`, and
+refresh open CRM orders to load the new preview.
+
 **Stock Issue** opens a popup on the current order. Check any combination of
 **Extension Required**, **Suggest Different Color**, **Suggest Different Size**,
 **Suggest Different Item**, and **Stock Swap**. Select the affected order sizes

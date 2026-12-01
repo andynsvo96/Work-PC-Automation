@@ -13,7 +13,7 @@ from salesforce_templates import (
     SalesforceTemplateStore, TemplateConflict, TemplateLibraryError, TemplateNotFound,
     STOCK_SWAP_TEMPLATE_NAME,
     ORDER_EMAIL_TEMPLATES, STOCK_ISSUE_COMBINED_TEMPLATE_NAME, STOCK_ISSUE_ITEM_TEMPLATE_NAME,
-    UNRESPONSIVE_CANCEL_TEMPLATE_NAME,
+    UNRESPONSIVE_CANCEL_TEMPLATE_NAME, _ORIGINAL_COMBINED_REACHOUT_BODY,
 )
 
 
@@ -361,6 +361,37 @@ class OrderEmailTemplateInitializationTests(TemplateFixtures, unittest.TestCase)
             "subject": "My cancellation [ORDER-NUMBER]", "body_html": SOURCE})
         saved = self.store.save_template(original["id"], {**original, "name": "Custom cancellation"})
         self.assertEqual(self.enabled_store().get_template(UNRESPONSIVE_CANCEL_TEMPLATE_NAME), saved)
+
+    def test_updates_original_combined_body_once_and_preserves_other_saved_fields(self):
+        store = self.enabled_store()
+        original = store.get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
+        legacy = store.save_template(original["id"], {
+            **original, "name": "My stock reachout", "subject": "Stock update for #[ORDER-NUMBER]",
+            "body_html": _ORIGINAL_COMBINED_REACHOUT_BODY,
+        })
+        before = self.path.read_bytes()
+        upgraded = self.enabled_store().get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
+        self.assertEqual(upgraded["id"], legacy["id"])
+        self.assertEqual(upgraded["name"], legacy["name"])
+        self.assertEqual(upgraded["subject"], legacy["subject"])
+        self.assertNotEqual(upgraded["revision"], legacy["revision"])
+        self.assertIn("(800) 620-1233", upgraded["body_html"])
+        self.assertIn("file-asset-public/Image_20220312_122807png", upgraded["body_html"])
+        self.assertEqual(self.path.with_suffix(".json.bak").read_bytes(), before)
+        with mock.patch.object(store, "_write") as write:
+            self.assertEqual(store.get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME), upgraded)
+        write.assert_not_called()
+
+    def test_keeps_an_edited_combined_body_and_respects_deliberate_removal(self):
+        store = self.enabled_store()
+        original = store.get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
+        saved = store.save_template(original["id"], {
+            **original, "body_html": _ORIGINAL_COMBINED_REACHOUT_BODY.replace("Hello,", "Hi there,"),
+        })
+        self.assertEqual(self.enabled_store().get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME), saved)
+        store.delete_template(saved["id"], saved)
+        with self.assertRaises(TemplateNotFound):
+            self.enabled_store().get_template(STOCK_ISSUE_COMBINED_TEMPLATE_NAME)
 
     def test_edits_renames_and_deletion_survive_reload(self):
         store = self.enabled_store()

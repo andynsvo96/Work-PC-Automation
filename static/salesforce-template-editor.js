@@ -331,7 +331,7 @@
       this.controls();
       this.message('Loading templates…', 'saving');
       try {
-        const data = await window.api('/api/salesforce-templates');
+        const data = await window.api('/api/salesforce-templates', {cache: 'no-store'});
         if (!data.success || !Array.isArray(data.templates)) throw new Error(data.message || 'Templates could not be loaded.');
         const previous = (this.current && this.current.id) || (this.isNew ? this.returnId : '');
         this.rows = data.templates.sort((a, b) => a.name.localeCompare(b.name));
@@ -531,7 +531,7 @@
     if (!root) return;
     const editor = new TemplateEditor(root);
     window.SalesforceTemplateEditor = {
-      open: () => editor.load(),
+      open: () => editor.dirty ? false : editor.load(true),
       reload: () => editor.load(true),
       hasUnsavedChanges: () => editor.dirty,
     };

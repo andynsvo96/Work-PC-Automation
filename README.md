@@ -49,6 +49,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Combined stock email wording:** CRM Order Assistant **1.8.37** uses a
+  warmer introduction, the existing RushOrderTees logo, and the standard
+  reply or call instructions. Open **Settings > Salesforce Template >
+  [AUTO] STOCK - Combined Reachout** to edit the wording and branding. See the
+  [Stock Issue popup guide](crm-order-dark-mode-extension/README.md#stock-issue-reachout---1836).
+
 - **Combined stock reachout:** CRM Order Assistant **1.8.36** opens a **Stock
   Issue** popup for Extension Required, alternate size, color or item, and
   selected saved Stock Swaps. Assign each product/color/size to one issue,
