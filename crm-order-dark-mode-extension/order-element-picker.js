@@ -2,10 +2,11 @@
   "use strict";
   const { customScopes, customPrefix, customKey, readCustomRule, details } = globalThis.CRMOrderSections;
   const builtInLabels = new Set(details.map(detail => detail.label.toLowerCase()));
+  const pickableButtons = details.filter(detail => detail.pickSelector);
   const hideAttribute = "data-crm-order-custom-hidden";
   const editButton = '#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *)';
   const rootSelector = "#view-orders-index";
-  const pickerHint = "Point at a labeled field in order notes or the design summary. Esc cancels.";
+  const pickerHint = "Point at a supported detail or button in the order notes or design summary. Esc cancels.";
   const savedRules = new Set();
   const changedWhileLoading = new Set();
   let rulesLoaded = false;
@@ -47,8 +48,15 @@
     return row.nextElementSibling?.matches("br") ? [row, row.nextElementSibling] : [row];
   }
 
-  function findFields(root) {
+  function findFields(root, includeButtons) {
     const fields = [];
+    if (includeButtons) {
+      for (const { key, label, pickSelector } of pickableButtons) {
+        for (const node of root.querySelectorAll(pickSelector)) {
+          fields.push({ key, label, value: true, nodes: [node] });
+        }
+      }
+    }
     for (const [scope, selector] of Object.entries(customScopes)) {
       for (const region of root.querySelectorAll(selector)) {
         for (const heading of region.querySelectorAll("b, strong")) {
@@ -61,7 +69,7 @@
           const rule = { scope, label };
           if (!readCustomRule(key, rule)) continue;
           const nodes = fieldNodes(region, heading);
-          if (nodes) fields.push({ key, rule, nodes });
+          if (nodes) fields.push({ key, label, value: rule, nodes });
         }
       }
     }
@@ -71,7 +79,7 @@
   function refresh() {
     const root = orderRoot();
     if (picker && (root !== picker.root || picker.url !== location.href || !canPick(root))) stopPicking();
-    const fields = root && (picker || savedRules.size) ? findFields(root) : [];
+    const fields = root && (picker || savedRules.size) ? findFields(root, Boolean(picker)) : [];
     if (picker) picker.fields = fields;
     const hidden = new Set();
     for (const field of fields) {
@@ -108,7 +116,7 @@
   function highlight(event) {
     const field = pointedField(event);
     picker.outline.hidden = !field;
-    const caption = field ? `Click to hide ${field.rule.label}` : pickerHint;
+    const caption = field ? `Click to hide ${field.label}` : pickerHint;
     if (picker.caption.textContent !== caption) picker.caption.textContent = caption;
     if (!field) return;
     const rects = field.nodes.filter(node => !node.matches("br")).flatMap(node => [...node.getClientRects()]);
@@ -138,7 +146,7 @@
     toolbar.setAttribute("role", "region");
     toolbar.setAttribute("aria-label", "Order element picker");
     document.body.append(toolbar, outline);
-    picker = { root, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root), saving: false };
+    picker = { root, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root, true), saving: false };
     cancel.focus();
     const options = { capture: true, signal: listeners.signal };
     const swallow = event => {
@@ -167,7 +175,7 @@
       const current = picker;
       current.saving = true;
       try {
-        await chrome.storage.local.set({ [field.key]: field.rule });
+        await chrome.storage.local.set({ [field.key]: field.value });
         if (picker === current) stopPicking();
       } catch (_error) {
         if (picker !== current) return;

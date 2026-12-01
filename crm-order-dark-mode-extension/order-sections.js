@@ -25,8 +25,10 @@
     ["stock-checked", "Stock Checked"],
     ["design-tags", "Design Tags"],
     ["art-points", "Art Points"],
-    ["related-design-orders", "Related Design Studio Orders"]
-  ].map(([id, label]) => Object.freeze({ id, label, key: `crmOrderHiddenDetail:${id}` }));
+    ["related-design-orders", "Related Design Studio Orders"],
+    ["production-art", "Production Art (Testing)", '#order-design-details .tab-pane .content > .row > .col-md-3 > a.btn[href*="/production-art/"]'],
+    ["upload-names-and-numbers", "Upload Names and Numbers", '#order-design-details .tab-pane .content > .row > .col-md-3 > .btn-file-input:has(> input[type="file"][ezt-on-change^="namesAndNumbersCSVUpload("])']
+  ].map(([id, label, pickSelector]) => Object.freeze({ id, label, pickSelector, key: `crmOrderHiddenDetail:${id}` }));
   const customScopes = Object.freeze({
     notes: "#order-notes > .col-md-4",
     design: "#order-design-details > .tab-content > .tab-pane > .content > .row > .col-md-9 > .col-md-6"

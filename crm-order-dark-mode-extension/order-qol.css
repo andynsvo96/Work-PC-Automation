@@ -22,7 +22,12 @@
     [data-crm-order-hidden-details~="stock-checked"] #order-notes > .col-md-4 > div:has(> select[ng-model="order.getResource().stockWarehouse_id"]),
     [data-crm-order-hidden-details~="design-tags"] #order-design-details .record-design-tags,
     [data-crm-order-hidden-details~="art-points"] #order-notes #order-art-points,
-    [data-crm-order-hidden-details~="related-design-orders"] #order-design-details .relatedOrders
+    [data-crm-order-hidden-details~="related-design-orders"] #order-design-details .relatedOrders,
+    [data-crm-order-hidden-details~="production-art"] #order-design-details .tab-pane .content > .row > .col-md-3 >
+      :is(a.btn[href*="/production-art/"], a.btn[href*="/production-art/"] + br, a.btn[href*="/production-art/"] + br + br),
+    [data-crm-order-hidden-details~="upload-names-and-numbers"] #order-design-details .tab-pane .content > .row > .col-md-3 >
+      :is(.btn-file-input:has(> input[type="file"][ezt-on-change^="namesAndNumbersCSVUpload("]),
+        br:has(~ .btn-file-input:last-child > input[type="file"][ezt-on-change^="namesAndNumbersCSVUpload("]):not(:has(~ :not(br, :last-child))))
   ) { display: none !important; }
   #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
     [data-crm-order-hidden-details~="event-date"] #order-notes > .col-md-4 > div:has(> div > input[ng-model="order.getResource().eventDate"]),
