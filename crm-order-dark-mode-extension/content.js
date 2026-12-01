@@ -9,9 +9,8 @@ let orderProcessorPollBusy = false;
 let orderProcessorRefreshPending = false;
 const pendingOrderAutomationRequests = new Set();
 let orderAutomationRequestVersion = 0;
-const orderSections = globalThis.CRMOrderSections?.sections || [];
-const orderDetails = globalThis.CRMOrderSections?.details || [];
-const orderSectionLockKey = globalThis.CRMOrderSections?.lockKey;
+const { sections: orderSections = [], details: orderDetails = [], lockKey: orderSectionLockKey,
+  isSectionHidden } = globalThis.CRMOrderSections || {};
 const orderVisibilityKeys = [...orderSections, ...orderDetails].map(item => item.key);
 if (orderSectionLockKey) orderVisibilityKeys.push(orderSectionLockKey);
 const orderVisibilityValues = new Map();
@@ -1977,14 +1976,15 @@ function orderSectionPanels(section) {
 
 function syncOrderVisibility() {
   const active = Boolean(currentOrderId()) && isOrderDocument();
-  const hiddenDetails = active ? orderDetails.filter(detail => orderVisibilityValues.get(detail.key)).map(detail => detail.id) : [];
+  const hiddenDetails = active ? orderDetails.filter(detail => orderVisibilityValues.get(detail.key) === true).map(detail => detail.id) : [];
   document.documentElement.setAttribute("data-crm-order-hidden-details", hiddenDetails.join(" "));
-  const showHideButtons = active && orderVisibilityLoaded && !orderVisibilityValues.get(orderSectionLockKey);
+  const showHideButtons = active && orderVisibilityLoaded && orderVisibilityValues.get(orderSectionLockKey) !== true;
   for (const section of orderSections) {
+    const hidden = active && isSectionHidden(orderVisibilityValues.get(section.key));
     // Order Totals has two native variants with the same ID. Style both and
     // leave CRM's own ng-show/ng-hide conditions in control of their visibility.
     for (const panel of orderSectionPanels(section)) {
-      panel.toggleAttribute("data-crm-order-section-hidden", active && Boolean(orderVisibilityValues.get(section.key)));
+      panel.toggleAttribute("data-crm-order-section-hidden", hidden);
       const heading = [...panel.children].find(node => node.classList.contains("panel-heading"));
       if (!heading) continue;
       heading.classList.toggle("crm-order-hideable-heading", showHideButtons);
@@ -2002,7 +2002,7 @@ function syncOrderVisibility() {
         event.stopPropagation();
         button.disabled = true;
         try {
-          await chrome.storage.local.set({ [section.key]: true });
+          await chrome.storage.local.set({ [section.key]: { hiddenAt: Date.now() } });
           button.title = `Hide ${section.label} on all orders`;
         } catch (_error) {
           button.title = "Could not save this preference. Reload the extension and refresh this page.";
@@ -2019,7 +2019,7 @@ async function loadOrderVisibilityPreferences() {
     const values = await chrome.storage.local.get(orderVisibilityKeys);
     for (const key of orderVisibilityKeys) {
       // A storage event that arrived during the initial read takes precedence.
-      if (!orderVisibilityValues.has(key)) orderVisibilityValues.set(key, values[key] === true);
+      if (!orderVisibilityValues.has(key)) orderVisibilityValues.set(key, values[key]);
     }
   } catch (_error) {
     // CRM visibility stays at its default when preferences cannot be read.
@@ -2071,7 +2071,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
   if (changes[THEME_STORAGE_KEY]) themeEnabled = changes[THEME_STORAGE_KEY].newValue === true;
   for (const key of orderVisibilityKeys) {
-    if (changes[key]) orderVisibilityValues.set(key, changes[key].newValue === true);
+    if (changes[key]) orderVisibilityValues.set(key, changes[key].newValue);
   }
   applyThemeState();
 });

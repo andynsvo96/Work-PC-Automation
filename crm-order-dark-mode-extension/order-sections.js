@@ -34,6 +34,13 @@
     design: "#order-design-details > .tab-content > .tab-pane > .content > .row > .col-md-9 > .col-md-6"
   });
   const customPrefix = "crmOrderCustomHide:";
+  function readHiddenAt(value) {
+    const timestamp = value?.hiddenAt;
+    return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : 0;
+  }
+  function isSectionHidden(value) {
+    return value === true || readHiddenAt(value) > 0;
+  }
   function customKey(scope, label) {
     return `${customPrefix}${scope}:${label.toLowerCase()}`;
   }
@@ -55,6 +62,6 @@
     sections: Object.freeze(sections),
     details: Object.freeze(details),
     lockKey: "crmOrderSectionControlsLocked",
-    customScopes, customPrefix, customKey, customElementKey, readCustomRule
+    isSectionHidden, readHiddenAt, customScopes, customPrefix, customKey, customElementKey, readCustomRule
   });
 })();

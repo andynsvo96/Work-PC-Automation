@@ -386,6 +386,50 @@ class OrderQolBrowserTests(unittest.TestCase):
                     self.driver.close()
             self.driver.switch_to.window(first)
 
+    def test_hidden_items_are_sorted_by_most_recent_hide_across_orders(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        self.driver.execute_async_script("""
+          const done = arguments[arguments.length - 1];
+          chrome.storage.local.set({
+            'crmOrderHiddenSection:order-purchase-orders': true,
+            [CRMOrderSections.customKey('notes', 'Earlier pick')]: {scope: 'notes', label: 'Earlier pick'},
+          }).then(done);
+        """)
+        wait.until(lambda d: not d.find_element(By.ID, "order-purchase-orders").is_displayed())
+
+        def hide_section(section):
+            self.driver.find_element(By.CSS_SELECTOR, f'#{section} .crm-order-section-hide').click()
+            wait.until(lambda d: not d.find_element(By.ID, section).is_displayed())
+
+        hide_section("order-promos")
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.driver.find_element(By.ID, "invoice").click()
+        wait.until(lambda d: not d.find_element(By.ID, "invoice").is_displayed())
+        hide_section("order-cartons")
+
+        self.driver.get(self.url + "/order/7654321")
+        self.inject()
+        self.open_hidden_sections_popup()
+
+        def hidden_labels():
+            return self.driver.execute_script("""
+              return [...document.querySelectorAll('#hidden-sections-list li span')].map(label => label.textContent);
+            """)
+
+        self.assertEqual(hidden_labels(), ["Carton Tracking", "Invoice", "Promos", "Purchase Orders", "Earlier pick"])
+
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Promos"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.ID, "order-promos").is_displayed())
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        hide_section("order-promos")
+        self.open_hidden_sections_popup()
+        self.assertEqual(hidden_labels(), ["Promos", "Carton Tracking", "Invoice", "Purchase Orders", "Earlier pick"])
+
     def test_repeated_unhide_keeps_the_current_scroll_position(self):
         self.show()
         self.driver.execute_async_script("""
@@ -406,15 +450,13 @@ class OrderQolBrowserTests(unittest.TestCase):
         scroll_top = self.driver.execute_script("arguments[0].scrollTop = 380; return arguments[0].scrollTop;", panel)
         self.assertGreater(scroll_top, 0)
 
-        actions = ActionChains(self.driver)
-        actions.move_to_element(rows[10]).click().perform()
-        for index in (0, 1):
-            wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, f'[aria-label="{labels[index]}"]'))
+        actions = ActionChains(self.driver).move_to_element(rows[10])
+        for removed, next_label in zip(labels, labels[1:]):
+            actions.click().perform()
+            wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, f'[aria-label="{removed}"]'))
             self.assertTrue(panel.is_displayed())
             self.assertEqual(panel.get_property("scrollTop"), scroll_top)
-            self.assertEqual(self.driver.switch_to.active_element.get_attribute("aria-label"), labels[index + 1])
-            if index == 0:
-                actions.click().perform()
+            self.assertEqual(self.driver.switch_to.active_element.get_attribute("aria-label"), next_label)
 
     def test_hide_controls_preserve_native_visibility_and_print_and_follow_route_changes(self):
         self.show()

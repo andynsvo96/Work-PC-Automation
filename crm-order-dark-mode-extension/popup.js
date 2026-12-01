@@ -10,7 +10,7 @@ const hiddenSectionsLockShackle = document.getElementById("hidden-sections-lock-
 const hiddenOrderDetails = document.getElementById("hidden-order-details");
 const pickElement = document.getElementById("pick-order-element");
 const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey,
-  customPrefix, readCustomRule } = globalThis.CRMOrderSections;
+  customPrefix, readCustomRule, isSectionHidden, readHiddenAt } = globalThis.CRMOrderSections;
 const visibilityKeys = [...sectionPreferences, ...detailPreferences].map(item => item.key);
 visibilityKeys.push(sectionControlsLockKey);
 const detailCheckboxes = new Map();
@@ -60,6 +60,7 @@ function createHiddenSectionRow(section) {
   restore.textContent = "Unhide";
   restore.addEventListener("click", async () => {
     if (restore.hasAttribute("aria-disabled")) return;
+    // Keep focus on the button while the preference is saved.
     restore.setAttribute("aria-disabled", "true");
     try {
       if (section.custom) await chrome.storage.local.remove(section.key);
@@ -116,17 +117,17 @@ async function refreshHiddenSections() {
     for (const [key, checkbox] of detailCheckboxes) {
       checkbox.defaultChecked = checkbox.checked = values[key] === true;
     }
-    const hidden = new Map(sectionPreferences.filter(section => values[section.key] === true)
-      .map(section => [section.key, section]));
+    const hidden = sectionPreferences.filter(section => isSectionHidden(values[section.key]));
     for (const [key, value] of Object.entries(values)) {
       const rule = readCustomRule(key, value);
-      if (rule) hidden.set(key, { key, label: rule.label, custom: true });
+      if (rule) hidden.push({ key, label: rule.label, custom: true });
     }
+    hidden.sort((a, b) => readHiddenAt(values[b.key]) - readHiddenAt(values[a.key]));
     hiddenSectionsStatus.classList.remove("error");
-    hiddenSectionsStatus.textContent = hidden.size ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
-    const hiddenCount = hidden.size + detailPreferences.filter(detail => values[detail.key] === true).length;
+    hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
+    const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
     hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
-    renderHiddenSectionRows(hidden);
+    renderHiddenSectionRows(new Map(hidden.map(section => [section.key, section])));
     hiddenSectionsPanel.scrollTop = scrollTop;
   } catch (_error) {
     if (readVersion !== sectionPreferencesReadVersion) return;
@@ -168,6 +169,7 @@ hiddenSectionsToggle.addEventListener("click", () => {
   if (opening) void refreshHiddenSections();
 });
 document.addEventListener("click", event => {
+  // Unhide can remove the clicked row before the event reaches the document.
   if (!event.composedPath().includes(hiddenSectionsControl)) closeHiddenSections();
 });
 document.addEventListener("keydown", event => {

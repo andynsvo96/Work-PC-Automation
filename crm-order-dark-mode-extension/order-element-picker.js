@@ -261,7 +261,8 @@
       }
       current.saving = true;
       try {
-        await chrome.storage.local.set({ [preference.key]: preference.value });
+        const { key, value } = preference;
+        await chrome.storage.local.set({ [key]: value === true ? true : { ...value, hiddenAt: Date.now() } });
         if (picker === current) stopPicking();
       } catch (_error) {
         if (picker !== current) return;
