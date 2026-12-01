@@ -49,6 +49,14 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Hide individual order details:** CRM Order Assistant **1.8.28** adds
+  checkboxes for Event Date, Stock Checked, Design Tags, Art Points, and Related
+  Design Studio Orders in the eye-slash menu beside **Dark mode**. The choices
+  apply across orders in your Chrome profile. Fields stay visible in **Edit
+  Order** and print. Reload the extension at `chrome://extensions` and refresh
+  open orders after saving edits. The local app can stay running. See the
+  [order visibility guide](crm-order-dark-mode-extension/README.md#hide-individual-order-details---1828).
+
 - **CRM lists and Salesforce placement:** CRM Order Assistant **1.8.23** adds
   **Open Selected** beside **Open Applicable** and **Select Applicable**, plus a
   separate group for **Open Stock Issues**, **Open Copyrights**, **Open Design

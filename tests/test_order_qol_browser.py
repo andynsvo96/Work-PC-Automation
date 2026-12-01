@@ -411,6 +411,94 @@ class OrderQolBrowserTests(unittest.TestCase):
         wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, "#order-promos .crm-order-section-hide")) == 1)
         self.assertFalse(self.driver.find_element(By.ID, "order-promos").is_displayed())
 
+    def test_detail_hides_are_individual_and_preserve_native_views_and_edits(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        details = {
+            "Event Date": "#fixture-event-date",
+            "Stock Checked": "#fixture-stock-checked",
+            "Design Tags": ".tab-pane.active .record-design-tags",
+            "Art Points": "#order-art-points",
+            "Related Design Studio Orders": ".tab-pane.active .relatedOrders",
+        }
+        for label, selector in details.items():
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), label)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.XPATH, '//label[normalize-space(.)="Event Date"]/input').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: not d.find_element(By.ID, "fixture-event-date").is_displayed())
+        self.assertEqual(self.driver.execute_script(
+            "return getComputedStyle(document.getElementById('fixture-event-date-break')).display;"), "none")
+        for label, selector in list(details.items())[1:]:
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), label)
+
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "popup"))
+        for label in list(details)[1:]:
+            self.driver.find_element(By.XPATH, f'//label[normalize-space(.)="{label}"]/input').click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: all(not d.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in details.values()))
+        self.driver.find_elements(By.CSS_SELECTOR, "#order-design-details .order-form-design-tab a")[-1].click()
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".tab-pane.active .quantity").is_displayed())
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, '.tab-pane.active a[href="#design-name"]').text, "Example design 3")
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, details["Design Tags"]).is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, details["Related Design Studio Orders"]).is_displayed())
+        for selector in ("#fixture-latest-date", "#order-notes-sales-notes", "#order-notes-art-notes",
+                         "#order-notes-production-notes", ".tab-pane.active .order-inventory"):
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), selector)
+
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        for selector in ("#fixture-event-date input", "#fixture-stock-checked select", "#order-art-points select"):
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), selector)
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, "#fixture-event-date input").get_property("value"), "2026-12-10")
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        self.assertFalse(self.driver.find_element(By.ID, "fixture-event-date").is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "print"})
+        for label, selector in details.items():
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), label)
+
+    def test_detail_preferences_sync_across_orders_and_failed_saves_keep_the_previous_choice(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        first = self.driver.current_window_handle
+        self.driver.switch_to.new_window("tab")
+        second = self.driver.current_window_handle
+        event_date = '//label[normalize-space(.)="Event Date"]/input'
+        try:
+            self.driver.get(self.url + "/app#/order/7654321")
+            self.inject()
+            self.open_hidden_sections_popup().click()
+            wait.until(lambda d: d.find_element(By.ID, "hidden-sections-lock").get_attribute("aria-pressed") == "true")
+            self.driver.find_element(By.XPATH, event_date).click()
+            wait.until(lambda d: d.find_element(By.XPATH, event_date).is_selected())
+            self.driver.switch_to.default_content()
+            wait.until(lambda d: not d.find_element(By.ID, "fixture-event-date").is_displayed())
+            self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, ".crm-order-section-hide"), [])
+            self.driver.switch_to.window(first)
+            wait.until(lambda d: not d.find_element(By.ID, "fixture-event-date").is_displayed())
+            self.driver.refresh()
+            self.inject()
+            wait.until(lambda d: not d.find_element(By.ID, "fixture-event-date").is_displayed())
+            self.driver.execute_script("fixtureStorageFail = true;")
+            self.open_hidden_sections_popup()
+            self.assertTrue(self.driver.find_element(By.XPATH, event_date).is_selected())
+            self.driver.find_element(By.XPATH, event_date).click()
+            wait.until(lambda d: "Could not save visibility for Event Date" in d.find_element(By.ID, "hidden-sections-status").text)
+            self.assertTrue(self.driver.find_element(By.XPATH, event_date).is_selected())
+            self.driver.switch_to.default_content()
+            self.assertFalse(self.driver.find_element(By.ID, "fixture-event-date").is_displayed())
+            self.driver.execute_script("fixtureStorageFail = false;")
+            self.driver.switch_to.frame(self.driver.find_element(By.ID, "popup"))
+            self.driver.find_element(By.XPATH, event_date).click()
+            self.driver.switch_to.default_content()
+            wait.until(lambda d: d.find_element(By.ID, "fixture-event-date").is_displayed())
+            self.driver.switch_to.window(second)
+            wait.until(lambda d: d.find_element(By.ID, "fixture-event-date").is_displayed())
+        finally:
+            self.driver.switch_to.window(second)
+            self.driver.close()
+            self.driver.switch_to.window(first)
+
     def test_associations_hide_by_title_and_persist_across_counts_and_orders(self):
         self.show("/order/1234567?associations=1")
         wait = WebDriverWait(self.driver, 5)

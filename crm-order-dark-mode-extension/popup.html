@@ -15,12 +15,12 @@
         </div>
         <div class="orders-header-controls">
           <div class="hidden-sections-control">
-            <button id="hidden-sections-toggle" class="hidden-sections-toggle" type="button" aria-label="Hidden order sections" title="Hidden order sections" aria-expanded="false" aria-controls="hidden-sections-panel">
+            <button id="hidden-sections-toggle" class="hidden-sections-toggle" type="button" aria-label="Order visibility" title="Order visibility" aria-expanded="false" aria-controls="hidden-sections-panel">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A11 11 0 0 1 12 5c6 0 10 7 10 7a19 19 0 0 1-4.1 4.7M6.2 6.2A20 20 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4.1-.9"/>
               </svg>
             </button>
-            <section id="hidden-sections-panel" class="hidden-sections-panel" aria-label="Hidden order sections" hidden>
+            <section id="hidden-sections-panel" class="hidden-sections-panel" aria-label="Order visibility" hidden>
               <div class="hidden-sections-heading">
                 <h2>Hidden order sections</h2>
                 <button id="hidden-sections-lock" class="hidden-sections-lock" type="button" aria-label="Lock section hide buttons" aria-pressed="false" title="Lock to hide the red × buttons on CRM orders" disabled>
@@ -33,6 +33,9 @@
               </div>
               <p id="hidden-sections-status" role="status" aria-live="polite"></p>
               <ul id="hidden-sections-list"></ul>
+              <fieldset id="hidden-order-details" disabled>
+                <legend>Hide order details</legend>
+              </fieldset>
             </section>
           </div>
           <label class="toggle" for="theme-toggle" title="Only CRM order pages are styled. Print output stays light.">

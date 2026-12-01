@@ -6,11 +6,38 @@ const hiddenSectionsList = document.getElementById("hidden-sections-list");
 const hiddenSectionsStatus = document.getElementById("hidden-sections-status");
 const hiddenSectionsLock = document.getElementById("hidden-sections-lock");
 const hiddenSectionsLockShackle = document.getElementById("hidden-sections-lock-shackle");
-const sectionPreferences = globalThis.CRMOrderSections.sections;
-const sectionControlsLockKey = globalThis.CRMOrderSections.lockKey;
+const hiddenOrderDetails = document.getElementById("hidden-order-details");
+const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey } = globalThis.CRMOrderSections;
+const visibilityKeys = [...sectionPreferences, ...detailPreferences].map(item => item.key);
+visibilityKeys.push(sectionControlsLockKey);
+const detailCheckboxes = new Map();
 let sectionControlsLocked = false;
 let savingSectionLock = false;
 let sectionPreferencesReadVersion = 0;
+
+for (const detail of detailPreferences) {
+  const label = document.createElement("label");
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.addEventListener("change", async () => {
+    const focused = document.activeElement === checkbox;
+    checkbox.disabled = true;
+    try {
+      await chrome.storage.local.set({ [detail.key]: checkbox.checked });
+      await refreshHiddenSections();
+    } catch (_error) {
+      checkbox.checked = checkbox.defaultChecked;
+      hiddenSectionsStatus.classList.add("error");
+      hiddenSectionsStatus.textContent = `Could not save visibility for ${detail.label}. Try again.`;
+    } finally {
+      checkbox.disabled = false;
+      if (focused && document.activeElement === document.body && !hiddenSectionsPanel.hidden) checkbox.focus();
+    }
+  });
+  label.append(checkbox, detail.label);
+  hiddenOrderDetails.append(label);
+  detailCheckboxes.set(detail.key, checkbox);
+}
 
 function renderSectionControlsLock() {
   hiddenSectionsLock.setAttribute("aria-pressed", String(sectionControlsLocked));
@@ -24,16 +51,21 @@ function renderSectionControlsLock() {
 async function refreshHiddenSections() {
   const readVersion = ++sectionPreferencesReadVersion;
   try {
-    const values = await chrome.storage.local.get([...sectionPreferences.map(section => section.key), sectionControlsLockKey]);
+    const values = await chrome.storage.local.get(visibilityKeys);
     if (readVersion !== sectionPreferencesReadVersion) return;
     sectionControlsLocked = values[sectionControlsLockKey] === true;
     renderSectionControlsLock();
     hiddenSectionsLock.disabled = savingSectionLock;
+    hiddenOrderDetails.disabled = false;
+    for (const [key, checkbox] of detailCheckboxes) {
+      checkbox.defaultChecked = checkbox.checked = values[key] === true;
+    }
     hiddenSectionsList.replaceChildren();
     const hidden = sectionPreferences.filter(section => values[section.key] === true);
     hiddenSectionsStatus.classList.remove("error");
     hiddenSectionsStatus.textContent = hidden.length ? "Hidden on all CRM orders in this Chrome profile." : "No order sections are hidden.";
-    hiddenSectionsToggle.title = `Hidden order sections (${hidden.length})`;
+    const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
+    hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
     for (const section of hidden) {
       const row = document.createElement("li");
       const name = document.createElement("span");
@@ -61,8 +93,9 @@ async function refreshHiddenSections() {
   } catch (_error) {
     if (readVersion !== sectionPreferencesReadVersion) return;
     hiddenSectionsLock.disabled = true;
+    hiddenOrderDetails.disabled = true;
     hiddenSectionsStatus.classList.add("error");
-    hiddenSectionsStatus.textContent = "Could not read hidden sections. Reopen the extension and try again.";
+    hiddenSectionsStatus.textContent = "Could not read order visibility. Reopen the extension and try again.";
   }
 }
 
@@ -106,7 +139,7 @@ document.addEventListener("keydown", event => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && (changes[sectionControlsLockKey] || sectionPreferences.some(section => changes[section.key]))) void refreshHiddenSections();
+  if (area === "local" && visibilityKeys.some(key => changes[key])) void refreshHiddenSections();
 });
 
 function setStatus(message) { toggle.closest(".toggle").title = `${message} Print output stays light.`; }

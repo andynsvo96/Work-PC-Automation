@@ -15,6 +15,21 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Hide individual order details - 1.8.28
+
+Open **CRM Order Assistant** and click the **eye-slash icon** beside **Dark
+mode**. Under **Hide order details**, check **Event Date**, **Stock Checked**,
+**Design Tags**, **Art Points**, or **Related Design Studio Orders** to hide
+that field. Uncheck it to show it again.
+
+Changes apply to open and future CRM orders in this Chrome profile, including
+every design tab. The fields start visible and appear in **Edit Order** and
+print output. The existing lock controls the red **×** buttons on panel
+titles. The detail checkboxes remain available while the lock is closed.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local app can stay running.
+
 ## Hide issue orders in the CRM report
 
 Click the eye beside **Non High Value Goods - Unreviewed DS Orders** to show

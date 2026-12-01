@@ -35,6 +35,10 @@ p { margin: 0; }
 #hidden-sections-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid #4e5964; font-size: 12px; line-height: 1.4; }
 #hidden-sections-list span { flex: 1; }
 #hidden-sections-list button { flex-shrink: 0; padding: 5px 8px; }
+#hidden-order-details { margin: 14px 0 0; padding: 6px 0 0; border: 0; border-top: 1px solid #4e5964; font-size: 12px; }
+#hidden-order-details legend { padding: 0 8px 0 0; color: #eff5fa; font-weight: 600; }
+#hidden-order-details label { display: flex; align-items: center; gap: 8px; min-height: 26px; cursor: pointer; }
+#hidden-order-details input { margin: 0; }
 .orders-header h1 { font-size: 20px; margin: 3px 0 10px; }
 #orders-status { min-height: 18px; margin-bottom: 9px; color: #bdcfdf; font-size: 12px; line-height: 1.4; }
 #orders-status.error { color: #ffaaa4; }

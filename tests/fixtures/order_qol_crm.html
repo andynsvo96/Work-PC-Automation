@@ -37,7 +37,7 @@
   <h1>Order 1234567</h1>
   <button class="btn" id="invoice">Send Invoice</button>
   <button class="btn btn-primary edit-btn" ng-click="editModeOn();">edit order</button>
-  <button class="btn save-btn" ng-click="saveOrder();">save order</button>
+  <div class="edit-mode-on" ng-show="editMode"><button class="btn save-btn" ng-click="saveOrder();">save order</button></div>
   <div id="main-header-design-tabs"><div class="btn-group" role="group"></div></div>
   </header>
   <!-- Mirror CRM's 25% / 50% / 25% columns, with native forms and print-area
@@ -48,7 +48,28 @@
   </aside>
   <section id="main-content">
     <div class="row"><p>Native order assignments</p></div>
-    <div id="order-notes" class="row"><label>Order notes <input value="Keep this order note"></label></div>
+    <div id="order-notes" class="row">
+      <div class="col-md-4">
+        <div id="order-notes-sales-notes"><label>Order notes <input value="Keep this order note"></label></div>
+        <div id="fixture-latest-date"><strong>Absolute Latest Date:</strong></div><br>
+        <div id="fixture-event-date">
+          <strong>Event Date:</strong><div ng-show="!editMode">2026-12-10</div>
+          <div ng-show="editMode"><input type="date" ng-model="order.getResource().eventDate" value="2026-12-10"></div>
+        </div><br id="fixture-event-date-break">
+        <div id="fixture-stock-checked">
+          <strong>Stock Checked:</strong><span ng-show="!editMode">Warehouse</span>
+          <select ng-show="editMode" ng-model="order.getResource().stockWarehouse_id"><option>Warehouse</option></select>
+        </div>
+      </div>
+      <div class="col-md-4"><div id="order-notes-production-notes"><strong>Production Notes</strong></div></div>
+      <div class="col-md-4">
+        <div id="order-notes-art-notes"><strong>Art Notes</strong></div>
+        <div id="order-art-points">
+          <div><strong>Art Points:</strong><span ng-show="!editMode">1</span></div>
+          <div ng-show="editMode"><select ng-model="order.getResource().artJobLevel"><option>Level 1</option></select></div>
+        </div>
+      </div>
+    </div>
     <div id="order-design-details" class="row col-md-12"><ul class="nav nav-tabs"></ul><div class="tab-content"></div></div>
     <div class="row"><section id="native-preview">Native Design Studio Previews</section></div>
   </section>
@@ -192,7 +213,9 @@ window.fixtureHeaderClicks = 0;
 document.querySelectorAll('.panel-heading').forEach(node => node.addEventListener('click', () => fixtureHeaderClicks++));
 function renderFixture() {
   document.querySelector('.edit-btn').classList.toggle('ng-hide', orderScope.editMode);
-  document.querySelector('.save-btn').classList.toggle('ng-hide', !orderScope.editMode);
+  document.querySelector('#main-header .edit-mode-on').classList.toggle('ng-hide', !orderScope.editMode);
+  document.querySelectorAll('#order-notes [ng-show="editMode"]').forEach(node => node.classList.toggle('ng-hide', !orderScope.editMode));
+  document.querySelectorAll('#order-notes [ng-show="!editMode"]').forEach(node => node.classList.toggle('ng-hide', orderScope.editMode));
   document.querySelector('#native-preview').classList.toggle('ng-hide', orderScope.editMode);
   let associations = document.querySelector('[data-fixture-associations]');
   if (!fixtureAssociations) associations?.remove();
@@ -277,6 +300,12 @@ function renderFixture() {
     const form = document.createElement('div');
     form.className = 'content';
     form.setAttribute('ng-form', 'designForm');
+    form.insertAdjacentHTML('beforeend', `<div class="row"><div class="col-md-9"><div class="col-md-6">
+      <strong>Design ID:</strong><span>${design.designId}</span><br>
+      <strong>Design Name:</strong><a href="#design-name">Example design ${index + 1}</a><br>
+      <div class="record-design-tags"><strong>Design tags:</strong><record-tags record-type="design">Example tag</record-tags></div><br>
+      <div class="relatedOrders"><div><strong>Related Design Studio Orders</strong></div><a href="/order/7654321">#7654321</a></div>
+    </div><div class="col-md-6"><div class="quantity"><strong>Quantity:</strong> 1</div></div></div></div>`);
     form.append(inventory);
     const areas = document.createElement('div');
     areas.className = 'row';

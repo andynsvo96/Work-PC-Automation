@@ -20,8 +20,16 @@
     ["order-cartons", "Carton Tracking"],
     ["sales-tax-transactions", "Sales Tax Transactions"]
   ].map(([id, label, headingPattern]) => Object.freeze({ id, label, key: `crmOrderHiddenSection:${id}`, headingPattern }));
+  const details = [
+    ["event-date", "Event Date"],
+    ["stock-checked", "Stock Checked"],
+    ["design-tags", "Design Tags"],
+    ["art-points", "Art Points"],
+    ["related-design-orders", "Related Design Studio Orders"]
+  ].map(([id, label]) => Object.freeze({ id, label, key: `crmOrderHiddenDetail:${id}` }));
   globalThis.CRMOrderSections = Object.freeze({
     sections: Object.freeze(sections),
+    details: Object.freeze(details),
     lockKey: "crmOrderSectionControlsLocked"
   });
 })();
