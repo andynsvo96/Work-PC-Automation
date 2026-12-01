@@ -49,6 +49,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Hide design buttons:** CRM Order Assistant **1.8.30** adds **Production
+  Art (Testing)** and **Upload Names and Numbers** to **Pick an element** and
+  **Hide order details**. Reload the extension at `chrome://extensions` and
+  refresh open orders after saving edits. The local app can stay running. See
+  the [design button guide](crm-order-dark-mode-extension/README.md#hide-design-buttons---1830).
+
 - **Pick order details to hide:** CRM Order Assistant **1.8.29** adds **Pick an
   element** to the eye-slash menu. Click a highlighted field in the order notes
   or design summary to hide matching fields across your Chrome profile. Restore

@@ -13,6 +13,8 @@
   .btn-primary { background: #245888; color: white; }
   .btn-success { background: #267c4a; color: white; }
   button:disabled { opacity: .5; cursor: default; }
+  .btn-file-input { position: relative; display: inline-block; overflow: hidden; }
+  .btn-file-input input { position: absolute; inset: 0; opacity: 0; }
   .ng-hide, .tab-pane { display: none; }
   .tab-pane.active { display: block; }
   .btn-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 22px 0; }
@@ -113,6 +115,7 @@ window.queueCalls = [];
 window.queueMode = 'success';
 window.fixtureQueueResolvers = [];
 window.nativeGoodsClicks = 0;
+window.fixtureDesignActionClicks = [];
 window.nativeCalls = JSON.parse(sessionStorage.getItem('fixture-native-calls') || '[]');
 window.pendingNative = new Map();
 window.nativeMode = 'hold';
@@ -328,6 +331,18 @@ function renderFixture() {
       <div class="record-design-tags"><strong>Design tags:</strong><record-tags record-type="design">Example tag</record-tags></div><br>
       <div class="relatedOrders"><div><strong>Related Design Studio Orders</strong></div><a href="/order/7654321">#7654321</a></div>
     </div><div class="col-md-6"><div class="quantity"><strong>Quantity:</strong> 1</div></div></div></div>`);
+    if (new URLSearchParams(location.search).has("design-buttons")) {
+      form.firstElementChild.insertAdjacentHTML('beforeend', `<div class="col-md-3">
+        <a class="btn btn-default btn-sm" target="_blank" href="/production-art/?design=${design.designId}">production art (testing)</a><br><br>
+        <a class="btn btn-default btn-sm" href="/api/mapping/order/Order/downloadNames/${design.designId}">download names and numbers</a><br><br><br><br>
+        <div class="btn-file-input btn btn-default btn-sm">upload names and numbers
+          <input type="file" ezt-files ezt-on-change="namesAndNumbersCSVUpload( $files, design )">
+        </div>
+      </div>`);
+      form.querySelectorAll('.col-md-3 a, .btn-file-input').forEach(control => {
+        control.onclick = event => { event.preventDefault(); fixtureDesignActionClicks.push(control.textContent.trim()); };
+      });
+    }
     form.append(inventory);
     const areas = document.createElement('div');
     areas.className = 'row';

@@ -576,6 +576,51 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
         self.driver.switch_to.default_content()
 
+    def test_design_buttons_can_be_picked_and_restored_independently(self):
+        self.show("/order/1234567?design-buttons=1")
+        wait = WebDriverWait(self.driver, 5)
+        production_art = '.tab-pane.active a[href^="/production-art/"]'
+        upload = ".tab-pane.active .btn-file-input"
+        download = '.tab-pane.active a[href*="/downloadNames/"]'
+        controls = {"Production Art (Testing)": production_art, "Upload Names and Numbers": upload}
+        for label, selector in controls.items():
+            self.open_hidden_sections_popup()
+            self.driver.find_element(By.ID, "pick-order-element").click()
+            self.driver.switch_to.default_content()
+            self.driver.execute_script("document.getElementById('popup').remove();")
+            element = self.driver.find_element(By.CSS_SELECTOR, selector)
+            ActionChains(self.driver).move_to_element(element).perform()
+            self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
+            element.click()
+            wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, selector).is_displayed())
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, download).is_displayed())
+        self.assertEqual(self.driver.execute_script("return fixtureDesignActionClicks;"), [])
+        self.assertEqual(self.driver.execute_script("""
+          return [...document.querySelectorAll('.tab-pane.active .col-md-3 > br')].map(node => getComputedStyle(node).display);
+        """), ["none"] * 6)
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "print"})
+        self.assertTrue(all(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "screen"})
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        self.assertTrue(all(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        self.driver.find_elements(By.CSS_SELECTOR, "#order-design-details .order-form-design-tab a")[-1].click()
+        self.assertTrue(all(not self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
+
+        self.open_hidden_sections_popup()
+        art_checkbox = self.driver.find_element(By.XPATH, '//label[normalize-space(.)="Production Art (Testing)"]/input')
+        self.assertTrue(art_checkbox.is_selected())
+        art_checkbox.click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, production_art).is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, upload).is_displayed())
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "popup"))
+        upload_checkbox = self.driver.find_element(By.XPATH, '//label[normalize-space(.)="Upload Names and Numbers"]/input')
+        self.assertTrue(upload_checkbox.is_selected())
+        upload_checkbox.click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, upload).is_displayed())
+
     def test_associations_hide_by_title_and_persist_across_counts_and_orders(self):
         self.show("/order/1234567?associations=1")
         wait = WebDriverWait(self.driver, 5)
