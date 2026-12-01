@@ -83,7 +83,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         for name in ("all-tabs.css", "order-qol.css", "dark-mode.css"):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
-        scripts = (["order-sections.js", "content.js", "order-element-picker.js"] if automation else []) + ["all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js"]
+        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "order-element-picker.js"] if automation else []) + ["all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js"]
         self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8") for name in scripts))
 
     def wait_for_button(self):
