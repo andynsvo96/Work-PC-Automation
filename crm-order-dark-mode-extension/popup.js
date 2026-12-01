@@ -1,6 +1,7 @@
 const toggle = document.getElementById("theme-toggle");
 const bridgeStatus = document.getElementById("bridge-status");
 const hiddenSectionsToggle = document.getElementById("hidden-sections-toggle");
+const hiddenSectionsControl = hiddenSectionsToggle.closest(".hidden-sections-control");
 const hiddenSectionsPanel = document.getElementById("hidden-sections-panel");
 const hiddenSectionsList = document.getElementById("hidden-sections-list");
 const hiddenSectionsStatus = document.getElementById("hidden-sections-status");
@@ -50,11 +51,64 @@ function renderSectionControlsLock() {
   hiddenSectionsLockShackle.setAttribute("d", sectionControlsLocked ? "M8 10V7a4 4 0 0 1 8 0v3" : "M8 10V6a4 4 0 0 1 8 0");
 }
 
+function createHiddenSectionRow(section) {
+  const row = document.createElement("li");
+  row.dataset.key = section.key;
+  const name = document.createElement("span");
+  const restore = document.createElement("button");
+  restore.type = "button";
+  restore.textContent = "Unhide";
+  restore.addEventListener("click", async () => {
+    if (restore.hasAttribute("aria-disabled")) return;
+    restore.setAttribute("aria-disabled", "true");
+    try {
+      if (section.custom) await chrome.storage.local.remove(section.key);
+      else await chrome.storage.local.set({ [section.key]: false });
+      await refreshHiddenSections();
+    } catch (_error) {
+      hiddenSectionsStatus.classList.add("error");
+      hiddenSectionsStatus.textContent = "Could not restore this item. Try again.";
+    } finally {
+      restore.removeAttribute("aria-disabled");
+    }
+  });
+  row.append(name, restore);
+  return row;
+}
+
+function renderHiddenSectionRows(hidden) {
+  const previousRows = Array.from(hiddenSectionsList.children);
+  const focusedButton = document.activeElement;
+  const focusedIndex = previousRows.indexOf(focusedButton?.parentElement);
+  const rowsByKey = new Map();
+  for (const row of previousRows) {
+    if (hidden.has(row.dataset.key)) rowsByKey.set(row.dataset.key, row);
+    else row.remove();
+  }
+
+  let nextRow = hiddenSectionsList.firstElementChild;
+  for (const section of hidden.values()) {
+    const row = rowsByKey.get(section.key) || createHiddenSectionRow(section);
+    row.firstElementChild.textContent = section.label;
+    row.lastElementChild.setAttribute("aria-label", `Unhide ${section.label}`);
+    if (row === nextRow) nextRow = row.nextElementSibling;
+    else hiddenSectionsList.insertBefore(row, nextRow);
+  }
+
+  if (focusedIndex >= 0 && focusedButton !== document.activeElement && !hiddenSectionsPanel.hidden) {
+    const rows = hiddenSectionsList.children;
+    const neighbor = rows[Math.min(focusedIndex, rows.length - 1)]?.lastElementChild;
+    const nextButton = focusedButton.isConnected ? focusedButton : neighbor || hiddenSectionsToggle;
+    nextButton.focus({ preventScroll: true });
+  }
+}
+
 async function refreshHiddenSections() {
   const readVersion = ++sectionPreferencesReadVersion;
   try {
     const values = await chrome.storage.local.get(null);
     if (readVersion !== sectionPreferencesReadVersion) return;
+    const scrollTop = hiddenSectionsPanel.scrollTop;
     sectionControlsLocked = values[sectionControlsLockKey] === true;
     renderSectionControlsLock();
     hiddenSectionsLock.disabled = savingSectionLock;
@@ -62,41 +116,18 @@ async function refreshHiddenSections() {
     for (const [key, checkbox] of detailCheckboxes) {
       checkbox.defaultChecked = checkbox.checked = values[key] === true;
     }
-    hiddenSectionsList.replaceChildren();
-    const hidden = sectionPreferences.filter(section => values[section.key] === true);
+    const hidden = new Map(sectionPreferences.filter(section => values[section.key] === true)
+      .map(section => [section.key, section]));
     for (const [key, value] of Object.entries(values)) {
       const rule = readCustomRule(key, value);
-      if (rule) hidden.push({ key, label: rule.label, custom: true });
+      if (rule) hidden.set(key, { key, label: rule.label, custom: true });
     }
     hiddenSectionsStatus.classList.remove("error");
-    hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
-    const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
+    hiddenSectionsStatus.textContent = hidden.size ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
+    const hiddenCount = hidden.size + detailPreferences.filter(detail => values[detail.key] === true).length;
     hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
-    for (const section of hidden) {
-      const row = document.createElement("li");
-      const name = document.createElement("span");
-      name.textContent = section.label;
-      const restore = document.createElement("button");
-      restore.type = "button";
-      restore.textContent = "Unhide";
-      restore.setAttribute("aria-label", `Unhide ${section.label}`);
-      restore.addEventListener("click", async () => {
-        restore.disabled = true;
-        try {
-          if (section.custom) await chrome.storage.local.remove(section.key);
-          else await chrome.storage.local.set({ [section.key]: false });
-          await refreshHiddenSections();
-          const next = hiddenSectionsList.querySelector("button");
-          (next || hiddenSectionsToggle).focus();
-        } catch (_error) {
-          restore.disabled = false;
-          hiddenSectionsStatus.classList.add("error");
-          hiddenSectionsStatus.textContent = "Could not restore this item. Try again.";
-        }
-      });
-      row.append(name, restore);
-      hiddenSectionsList.append(row);
-    }
+    renderHiddenSectionRows(hidden);
+    hiddenSectionsPanel.scrollTop = scrollTop;
   } catch (_error) {
     if (readVersion !== sectionPreferencesReadVersion) return;
     hiddenSectionsLock.disabled = true;
@@ -137,7 +168,7 @@ hiddenSectionsToggle.addEventListener("click", () => {
   if (opening) void refreshHiddenSections();
 });
 document.addEventListener("click", event => {
-  if (!event.target.closest(".hidden-sections-control")) closeHiddenSections();
+  if (!event.composedPath().includes(hiddenSectionsControl)) closeHiddenSections();
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !hiddenSectionsPanel.hidden) {

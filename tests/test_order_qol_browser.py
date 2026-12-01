@@ -386,6 +386,36 @@ class OrderQolBrowserTests(unittest.TestCase):
                     self.driver.close()
             self.driver.switch_to.window(first)
 
+    def test_repeated_unhide_keeps_the_current_scroll_position(self):
+        self.show()
+        self.driver.execute_async_script("""
+          const done = arguments[arguments.length - 1];
+          const rules = Array.from({length: 24}, (_, index) => {
+            const label = `Fixture element ${index}`;
+            const selector = `:scope > div:nth-child(${index + 100})`;
+            const fingerprint = '';
+            return [CRMOrderSections.customElementKey(selector, fingerprint), {scope: 'element', selector, fingerprint, label}];
+          });
+          chrome.storage.local.set(Object.fromEntries(rules)).then(done);
+        """)
+        self.open_hidden_sections_popup()
+        wait = WebDriverWait(self.driver, 5)
+        panel = self.driver.find_element(By.ID, "hidden-sections-panel")
+        rows = wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, '#hidden-sections-list button'))
+        labels = [button.get_attribute("aria-label") for button in rows[10:13]]
+        scroll_top = self.driver.execute_script("arguments[0].scrollTop = 380; return arguments[0].scrollTop;", panel)
+        self.assertGreater(scroll_top, 0)
+
+        actions = ActionChains(self.driver)
+        actions.move_to_element(rows[10]).click().perform()
+        for index in (0, 1):
+            wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, f'[aria-label="{labels[index]}"]'))
+            self.assertTrue(panel.is_displayed())
+            self.assertEqual(panel.get_property("scrollTop"), scroll_top)
+            self.assertEqual(self.driver.switch_to.active_element.get_attribute("aria-label"), labels[index + 1])
+            if index == 0:
+                actions.click().perform()
+
     def test_hide_controls_preserve_native_visibility_and_print_and_follow_route_changes(self):
         self.show()
         wait = WebDriverWait(self.driver, 5)
