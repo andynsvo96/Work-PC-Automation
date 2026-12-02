@@ -513,6 +513,43 @@ class AllOrdersBrowserTests(unittest.TestCase):
           });
         """), [["2026-12-04", "2026-12-03", 1], ["2026-12-04", "2026-12-03", 1], ["2026-12-02", "2026-12-01", 0]])
 
+    def test_popup_saves_date_only_edits_with_two_existing_front_print_areas(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        original_designs = self.driver.execute_script("""
+          const tab = document.getElementById('tab-1').contentWindow;
+          const design = tab.fixtureResource.designs[0];
+          tab.fixtureScope.$apply(() => design.printAreas.push({
+            id: '1001', description: 'Front', printMethodDescription: 'HD Digital', width: '4', height: '5',
+            notes: [{text: 'Second chest placement'}], designFiles: [{id: 'second-chest-art'}]
+          }));
+          return JSON.parse(JSON.stringify(tab.fixtureResource.designs, (key, value) => key.startsWith('$$') ? undefined : value));
+        """)
+        self.popup()
+        self.click_wait("orders-edit", "Choose your shared edits")
+        for kind, date in (("due", "2026-12-04"), ("production", "2026-12-03")):
+            self.driver.find_element(By.ID, "orders-date-" + kind).click()
+            self.driver.find_element(By.CSS_SELECTOR, f'[data-calendar-key="{date}"]').click()
+
+        Select(self.driver.find_element(By.ID, "orders-location-0")).select_by_visible_text("Front-Left Chest")
+        self.click_wait("orders-apply", "batch is blocked")
+        self.assertIn("Duplicate front-left chest on tabs 1", self.driver.find_element(By.ID, "orders-list").text)
+        Select(self.driver.find_element(By.ID, "orders-location-0")).select_by_value("")
+        self.click_wait("orders-apply", "Changes are applied")
+        self.click_wait("orders-save", "completed native Save Order")
+        self.click_wait("orders-verify", "Current order pages checked")
+
+        self.driver.switch_to.default_content()
+        saved, area_changes, date_changes = self.driver.execute_script("""
+          const tab = document.getElementById('tab-1').contentWindow;
+          const saved = JSON.parse(localStorage.getItem('offline-all-orders:1000001'),
+            (key, value) => key.startsWith('$$') ? undefined : value);
+          return [saved, tab.fixtureChangeCount, tab.fixtureDateChanges];
+        """)
+        self.assertEqual((saved["fulfillmentDate"], saved["scheduledPrintDate"]), ("2026-12-04", "2026-12-03"))
+        self.assertEqual(saved["designs"], original_designs)
+        self.assertEqual((area_changes, date_changes), (0, ["due", "production"]))
+
     def test_popup_blocks_due_date_conflict_then_skips_order_at_or_above_both_cutoffs(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
