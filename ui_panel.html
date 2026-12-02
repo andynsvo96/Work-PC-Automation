@@ -2624,16 +2624,18 @@ function openCrmProcessingRunReport(runRef = 'latest') {
       const stateText = !result ? (row.running ? 'Queued' : 'Not run') : hasErrors ? 'Needs attention' : 'Completed';
       const errors = result && Array.isArray(result.errors) ? result.errors : [];
       const stockIssues = result && Array.isArray(result.stock_issues) ? result.stock_issues : [];
+      const skippedOrders = result && Array.isArray(result.skipped_orders) ? result.skipped_orders : [];
+      const notices = [...stockIssues, ...skippedOrders];
       const errorHtml = errors.length ? `<ol style='margin:8px 0 0;padding-left:22px'>${errors.map((error) => {
         const orderId = String(error && error.order_id || '').trim();
         const message = String(error && error.message || 'Failure reason was not recorded.');
         return `<li style='margin-bottom:5px'>${orderId ? `<strong>Order ${crmOrderLinkHtml(orderId)}</strong> — ` : ''}<span class='bad'>${crmOrderTextHtml(message)}</span></li>`;
       }).join('')}</ol>` : '';
-      const stockIssueHtml = stockIssues.length ? `<ul style='margin:8px 0 0;padding-left:22px'>${stockIssues.map((issue) =>
+      const noticeHtml = notices.length ? `<ul style='margin:8px 0 0;padding-left:22px'>${notices.map((issue) =>
         `<li><strong>Order ${crmOrderLinkHtml(issue.order_id)}</strong> <span style='color:var(--rough-amber)'>${esc(issue.status)} — ${crmOrderTextHtml(issue.message)}</span></li>`
       ).join('')}</ul>` : '';
       const resultHtml = result ? `<div class='muted' style='margin-top:4px'>${crmOrderTextHtml(result.message || 'No result message recorded.')} • ${esc(fmtDuration(result.duration_seconds))}</div>` : '';
-      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div>${resultHtml}${errorHtml}${stockIssueHtml}</section>`;
+      return `<section style='border-top:1px solid var(--rough-divider);padding-top:10px;margin-top:10px'><div style='display:flex;justify-content:space-between;gap:10px'><strong>${esc(label)}</strong><span class='${hasErrors ? 'bad' : result ? 'ok' : 'muted'}'>${hasErrors ? '× ' : result ? '✓ ' : ''}${esc(stateText)}</span></div>${resultHtml}${errorHtml}${noticeHtml}</section>`;
     }).join('');
     body.innerHTML = `${metrics}${row.message ? `<div class='notice' style='margin-top:12px'>${crmOrderTextHtml(row.message)}</div>` : ''}${stepReports || "<div class='muted' style='margin-top:12px'>No tool results recorded.</div>"}`;
   }
@@ -3573,9 +3575,9 @@ function renderQueue(payload) {
     const isReorder = ['crm.reorder', 'crm.reorder_batch'].includes(task.task_type);
     const hasProcessingReport = task.task_type === 'crm.processing'
       && (status === 'completed' || (['failed', 'canceled', 'idle'].includes(status) && Array.isArray(taskReport.step_results)));
-    const hasStockIssues = taskReportRows.some((row) => Array.isArray(row?.stock_issues) && row.stock_issues.length);
+    const hasOrderNotices = taskReportRows.some((row) => row?.outcome === 'absolute_latest_date_skipped' || (Array.isArray(row?.stock_issues) && row.stock_issues.length));
     const viewReportLabel = isReorder ? 'View orders' : 'View Report';
-    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || hasStockIssues || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
+    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || hasOrderNotices || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
       ? `<button class='secondary tiny' style='margin-left:8px' onclick="event.stopPropagation();openQueueTaskReport('${esc(task.id || '')}')">${esc(viewReportLabel)}</button>`
       : '';
     const draggable = status === 'queued';
@@ -3731,7 +3733,7 @@ function openQueueTaskReport(taskId) {
     }];
   }
   const hasStockIssue = (row) => Array.isArray(row?.stock_issues) && row.stock_issues.length > 0;
-  const rows = isRetryReport || isReorder ? allRows : allRows.filter((row) => !row?.success || hasStockIssue(row));
+  const rows = isRetryReport || isReorder ? allRows : allRows.filter((row) => !row?.success || hasStockIssue(row) || row.outcome === 'absolute_latest_date_skipped');
   const dialog = document.getElementById('queueTaskReportDialog');
   const title = document.getElementById('queueTaskReportDialogTitle');
   const summary = document.getElementById('queueTaskReportDialogSummary');

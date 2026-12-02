@@ -207,17 +207,21 @@ test('a finished run distinguishes unstarted tools from the Product Separator er
   assert.match(runningRows, /Auto Splitter<\/strong><span>Queued<\/span>/);
 });
 
-test('report 813 stock issues remain linked and visible in a completed run', () => {
+test('report 813 stock and protected date skips remain linked and visible in a completed run', () => {
   const task = mainTask({ status: 'completed', success: true });
   const report = task.result_context.report;
   report.success = true;
   report.processing_filter = '813';
   report.selected_steps = ['push_back'];
   report.step_results = [{
-    key: 'push_back', success: true, order_count: 1, error_count: 0,
+    key: 'push_back', success: true, order_count: 2, error_count: 0,
     stock_issues: [{
       order_id: '5663532', status: 'Stock issue · Push Back skipped',
       message: 'Tab 7 · PC90YH - Olive Drab Grn - YS',
+    }],
+    skipped_orders: [{
+      order_id: '5725354', status: 'Skipped (Absolute Latest Date)',
+      message: 'Absolute Latest Date is set to December 09, 2026.',
     }],
   }];
   const { context, elements } = dashboard([task]);
@@ -227,6 +231,24 @@ test('report 813 stock issues remain linked and visible in a completed run', () 
   assert.match(html, /✓ Completed/);
   assert.match(html, /order\/5663532/);
   assert.match(html, /Stock issue · Push Back skipped.*PC90YH/);
+  assert.match(html, /order\/5725354/);
+  assert.match(html, /rough-amber.*Skipped \(Absolute Latest Date\)/);
+});
+
+test('a standalone Push Back skip keeps its linked order visible with zero failures', () => {
+  const task = {
+    id: 'push-back-skip', task_type: 'crm.push_back', label: 'Push Back', status: 'completed',
+    result_context: { report: { order_details: [{
+      order_id: '5725354', outcome: 'absolute_latest_date_skipped', success: true,
+      status: 'Skipped (Absolute Latest Date)', message: 'Absolute Latest Date is set.',
+    }] } },
+  };
+  const { context, elements } = dashboard([task]);
+  context.renderQueue({ tasks: [task] });
+  assert.match(elements.queueList.innerHTML, /View Report/);
+  context.openQueueTaskReport(task.id);
+  assert.match(elements.queueTaskReportDialogSummary.textContent, /^0 failed orders/);
+  assert.match(elements.queueTaskReportDialogBody.innerHTML, /order\/5725354/);
 });
 
 test('idle repeats use their finished run time and duration after task times are cleared', () => {

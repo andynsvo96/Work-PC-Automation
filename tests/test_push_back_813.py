@@ -51,6 +51,7 @@ class Report813Tests(unittest.TestCase):
         self.addCleanup(stack.close)
         patch = lambda mod, name, **kwargs: stack.enter_context(mock.patch.object(mod, name, **kwargs))
         self.driver = mock.Mock()
+        patch(worker, "date").today.return_value = PRODUCTION
         patch(worker, "_publish_status")
         patch(worker, "_crm_order_has_free_shipping", return_value=True)
         patch(worker, "_page_indicates_push_back_stock_already_ordered", return_value=False)
@@ -245,13 +246,55 @@ class Report813Tests(unittest.TestCase):
 
     def test_stale_item_or_missing_notes_stop_before_a_save(self):
         self.inventory.return_value = self.states()
-        self.read.return_value = [card(HOLLIE, DELAY, "PC90YH - Black - YS")]
-        result = self.run_order()
-        self.assertEqual(result["outcome"], "push_back_stock_notes_review")
+        for cards, reason in (
+            ([card(HOLLIE, DELAY, "PC90YH - Black - YS")], "does not match the current style, color, or size"),
+            ([card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS", minute="xx")], "timestamp"),
+            ([card(HOLLIE, "could not be placed", "PC90YH - Olive Drab Green - YS")], "unrecognized stock reason"),
+            ([], "no Auto Ordering stock note"),
+        ):
+            with self.subTest(reason=reason):
+                self.read.return_value = cards
+                result = self.run_order()
+                self.assertEqual(result["outcome"], "push_back_stock_notes_review")
+                self.assertIn(HOLLIE["po"], result["message"])
+                self.assertIn(reason, result["message"])
         self.save.assert_not_called()
+        self.scoped.assert_not_called()
+
+    def test_note_loading_failure_and_unverified_controls_name_their_tabs(self):
+        self.inventory.return_value = self.states(second="initializing")
+        self.read.side_effect = notes.TimeoutException("notes did not load")
+        with mock.patch.object(notes, "WebDriverWait") as wait:
+            wait.return_value.until.side_effect = notes.TimeoutException()
+            result = self.run_order()
+        self.assertIn(f"Tab 7 ({HOLLIE['po']}) needs review because CRM Sales Automated Notes did not load", result["message"])
+        self.assertIn(f"Tab 8 ({OTHER['po']}) needs review because CRM stock controls did not become ready", result["message"])
+        self.save.assert_not_called()
+        self.scoped.assert_not_called()
 
 
 class Report813ReceiptTests(unittest.TestCase):
+    def test_note_reader_waits_for_the_toggle_and_restores_sales_notes(self):
+        driver = mock.Mock()
+        records = [card(HOLLIE, DELAY, "PC90YH - Olive Drab Green - YS")]
+        driver.execute_script.side_effect = [None, None, records]
+        automated = mock.Mock(text="Automated Notes (1)")
+        sales = mock.Mock(text="Sales Notes")
+
+        def poll(callback):
+            for _ in range(2):
+                result = callback(driver)
+                if result:
+                    return result
+            raise notes.TimeoutException()
+
+        with mock.patch.object(notes, "WebDriverWait") as wait, \
+             mock.patch.object(notes, "_visible_toggle", side_effect=[None, automated, sales]), \
+             mock.patch.object(notes.goods, "_click_with_fallback") as click:
+            wait.return_value.until.side_effect = poll
+            self.assertEqual(notes.read_notes(driver), records)
+            self.assertEqual(click.call_args_list, [mock.call(driver, automated), mock.call(driver, sales)])
+
     def test_confirmed_sibling_receipt_requires_matching_saved_stock(self):
         record = {"submissionOnly": True, "entries": [
             {"id": OTHER["id"], "state": "confirmed", "fingerprint": OTHER["po"]},

@@ -6898,6 +6898,8 @@ def _normalize_crm_processing_step_results(items):
                 "errors": _normalize_crm_processing_error_details(item.get("errors")),
                 **({"stock_issues": _normalize_crm_processing_error_details(item.get("stock_issues"))}
                    if step_key == "push_back" and item.get("stock_issues") else {}),
+                **({"skipped_orders": _normalize_crm_processing_error_details(item.get("skipped_orders"))}
+                   if step_key == "push_back" and item.get("skipped_orders") else {}),
                 "split_orders": _normalize_crm_auto_split_orders(item) if step_key == "auto_splitter" else [],
                 "screenprinting_orders": _normalize_crm_auto_split_orders({"split_orders": item.get("screenprinting_orders")}) if step_key == "product_separator" else [],
             }
@@ -11778,6 +11780,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
     split_orders = []
     screenprinting_orders = []
     stock_issues = []
+    skipped_orders = []
     started_at = time.monotonic()
     for order_id in normalized_order_ids:
         try:
@@ -11817,6 +11820,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
         split_orders.extend(result.get("split_orders") if isinstance(result.get("split_orders"), list) else [])
         screenprinting_orders.extend(result.get("screenprinting_orders") if isinstance(result.get("screenprinting_orders"), list) else [])
         stock_issues.extend(result.get("stock_issues") or [])
+        skipped_orders.extend(result.get("skipped_orders") or [])
         if _automation_stop_is_blocking():
             break
     errors = [error for row in order_results for error in row.get("errors", [])]
@@ -11836,6 +11840,7 @@ def _run_crm_processing_order_list_step(step_key, processing_filter, order_ids, 
         "message": message,
         "errors": errors,
         **({"stock_issues": stock_issues} if stock_issues else {}),
+        **({"skipped_orders": skipped_orders} if skipped_orders else {}),
         "split_orders": split_orders,
         "screenprinting_orders": screenprinting_orders,
         "retry_order_ids" if retry else "order_ids": normalized_order_ids,
@@ -12261,11 +12266,15 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
             payload["state"] = push_back_state
             _finish_crm_push_back_runtime(ok, message, payload, release_lock=False)
+        order_results = _build_crm_push_back_order_results(payload)
         stock_issues = [
             {"order_id": row["order_id"], "status": "Stock issue · Push Back skipped", "message": issue}
-            for row in _build_crm_push_back_order_results(payload)
+            for row in order_results
             for issue in row.get("stock_issues") or []
         ]
+        skipped_orders = _normalize_crm_processing_error_details([
+            row for row in order_results if row.get("outcome") == "absolute_latest_date_skipped" and row.get("success")
+        ])
         return {
             "key": step_key,
             "label": _crm_processing_step_label(step_key),
@@ -12275,6 +12284,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             "message": str(message),
             "errors": _crm_processing_step_error_details(step_key, payload, ok, message),
             **({"stock_issues": stock_issues} if stock_issues else {}),
+            **({"skipped_orders": skipped_orders} if skipped_orders else {}),
         }
 
     if step_key == "stock_unlocker":

@@ -39,6 +39,7 @@ class PushBackDueDateTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         clock = self.stack.enter_context(mock.patch.object(worker, "date"))
         clock.today.return_value = ORIGINAL_PRODUCTION
+        self.clock = clock
         self.stack.enter_context(mock.patch.object(worker, "_publish_status"))
         self.open_order = worker._open_and_read_order
         self.read = self.stack.enter_context(mock.patch.object(worker, "_open_and_read_order", return_value=order()))
@@ -51,6 +52,23 @@ class PushBackDueDateTests(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(worker, "_page_indicates_push_back_stock_already_ordered", return_value=False))
         self.stack.enter_context(mock.patch.object(worker, "_wait_for_push_back_stock_confirmation", return_value=True))
         self.driver = mock.Mock()
+
+    def test_past_production_target_moves_to_today_only_if_before_due_date(self):
+        today = date(2026, 12, 2)
+        self.clock.today.return_value = today
+        self.read.return_value = order(due_date=date(2026, 12, 7))
+        self.save.return_value = today
+        result = self.process()
+        self.assertTrue(result["success"])
+        self.assertEqual(self.save.call_args.args[2], today)
+        self.stock.assert_called_once()
+
+        self.save.reset_mock()
+        self.stock.reset_mock()
+        self.read.return_value = order(due_date=today)
+        self.assertEqual(self.process()["outcome"], "due_date_guard_skipped")
+        self.save.assert_not_called()
+        self.stock.assert_not_called()
 
     def process(self, dry_run=False):
         row = {
@@ -83,7 +101,8 @@ class PushBackDueDateTests(unittest.TestCase):
                 result = self.process()
                 self.assertEqual(result["outcome"], outcome)
                 self.assertIn(ORDER_ID, result["message"])
-                self.assertTrue(result["manual_review_required"])
+                self.assertEqual(result["success"], value is not None)
+                self.assertEqual(result["manual_review_required"], value is None)
         self.save.assert_not_called()
         self.stock.assert_not_called()
 
@@ -249,6 +268,7 @@ class CrmDueDateExtensionSaveTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(bypass, "_extract_order_data", side_effect=[order(), changed]))
                 stack.enter_context(mock.patch.object(bypass, "_crm_order_has_free_shipping", return_value=True))
                 stack.enter_context(mock.patch.object(bypass, "_crm_editor_due_date", side_effect=[ORIGINAL_DUE, PROPOSED_DUE]))
+                stack.enter_context(mock.patch.object(bypass, "_crm_editor_production_date", return_value=PROPOSED_PRODUCTION))
                 stack.enter_context(mock.patch.object(bypass.time, "sleep"))
                 for name in ("_wait_for_text", "_wait_for_crm_shipping_method_selection", "_acknowledge_crm_production_date_warning"):
                     stack.enter_context(mock.patch.object(bypass, name, return_value=False))

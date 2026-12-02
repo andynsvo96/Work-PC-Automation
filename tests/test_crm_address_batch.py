@@ -2773,6 +2773,11 @@ class CrmUnlockOrdersTests(unittest.TestCase):
 
 
 class CrmPushBackTests(unittest.TestCase):
+    def setUp(self):
+        clock = mock.patch.object(crm_push_back, "date")
+        clock.start().today.return_value = crm_shipping_bypasser.datetime(2026, 6, 30).date()
+        self.addCleanup(clock.stop)
+
     def test_push_back_precheck_skips_lime_green_max_rush_before_dates(self):
         result = crm_push_back._precheck_row(
             {
@@ -3009,6 +3014,11 @@ class CrmPushBackTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "push_back_no_purchase_plan_due_date_reached")
         self.assertEqual(result["saved_production_date"], "2026-07-21")
         self.assertIn("CRM found no purchase plan before the due date", result["message"])
+        self.assertIn("due date (2026-07-22)", result["message"])
+        self.assertIn("Production dates tried: 2026-07-21", result["message"])
+        self.assertIn("Last verified Production Date: 2026-07-21", result["message"])
+        self.assertEqual(result["target_production_date"], "2026-07-22")
+        self.assertEqual(len(result["stock_order_attempts"]), 1)
 
     def test_push_back_routes_shipment_cost_failure_to_shipping_bypasser(self):
         row = {
@@ -10250,6 +10260,23 @@ class CrmAddressBatchWorkerTests(unittest.TestCase):
 
 
 class CrmAddressServerTests(unittest.TestCase):
+    def test_push_back_protected_date_is_reported_as_a_skip_and_unreadable_date_as_an_error(self):
+        message = "Push Back checked 2 order(s). 1 order(s) need attention."
+        payload = {"order_count": 2, "report": [
+            {"order_id": "5725354", "success": True, "outcome": "absolute_latest_date_skipped", "message": "Absolute Latest Date is set."},
+            {"order_id": "5725355", "success": False, "outcome": "absolute_latest_date_unavailable", "message": "Absolute Latest Date could not be verified.", "manual_review_required": True},
+        ]}
+        with mock.patch.object(server, "_automation_stop_is_blocking", return_value=False), \
+             mock.patch.object(server, "_start_crm_push_back_runtime"), \
+             mock.patch.object(server, "_finish_crm_push_back_runtime"), \
+             mock.patch.object(server, "_persist_crm_push_back_run_result"), \
+             mock.patch.object(server, "_execute_crm_push_back_worker", return_value=(False, message, payload)):
+            step = server._run_crm_processing_step("push_back", "813", target_order_id="5725354")
+        row = server._normalize_crm_processing_step_results([step])[0]
+        self.assertEqual(row["error_count"], 1)
+        self.assertEqual([item["order_id"] for item in row["errors"]], ["5725355"])
+        self.assertEqual([item["order_id"] for item in row["skipped_orders"]], ["5725354"])
+
     def test_crm_profile_setup_opens_crm_root(self):
         targets = server._chrome_profile_setup_targets()
 
@@ -12375,6 +12402,7 @@ class CrmAddressServerTests(unittest.TestCase):
         with mock.patch.object(crm_shipping_bypasser, "_find_clickable_by_text", side_effect=[mock.Mock(), mock.Mock()]), \
              mock.patch.object(crm_shipping_bypasser, "_click_with_fallback"), \
              mock.patch.object(crm_shipping_bypasser, "_set_crm_edit_date_field", return_value=target_date), \
+             mock.patch.object(crm_shipping_bypasser, "_crm_editor_production_date", return_value=target_date), \
              mock.patch.object(crm_shipping_bypasser, "_wait_for_crm_shipping_method_selection"), \
              mock.patch.object(crm_shipping_bypasser, "_acknowledge_crm_production_date_warning", side_effect=[True, False]) as mock_warning, \
              mock.patch.object(crm_shipping_bypasser, "_wait_for_text"), \

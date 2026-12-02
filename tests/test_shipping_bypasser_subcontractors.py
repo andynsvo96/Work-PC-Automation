@@ -224,7 +224,7 @@ class SubcontractorFinalVerificationTests(unittest.TestCase):
 
     def test_date_save_checks_the_due_date_after_persistence_too(self):
         driver = mock.Mock()
-        driver.execute_script.return_value = "2026-12-07"
+        driver.execute_script.side_effect = ["2026-12-07", "2026-12-01"]
         with mock.patch.object(worker, "_find_clickable_by_text", return_value=object()), mock.patch.object(worker, "_click_with_fallback"), mock.patch.object(worker, "_set_crm_edit_date_field", return_value=date(2026, 12, 1)), mock.patch.object(worker, "_wait_for_crm_shipping_method_selection"), mock.patch.object(worker, "_acknowledge_crm_production_date_warning", return_value=False), mock.patch.object(worker.time, "sleep"), mock.patch.object(worker, "_wait_for_text"), mock.patch.object(worker, "_reload_crm_order_for_production_verify", return_value=True), mock.patch.object(worker, "_extract_order_data", return_value={"production_date": date(2026, 12, 1), "due_date": date(2026, 12, 8)}):
             with self.assertRaisesRegex(RuntimeError, "Due Date changed after"):
                 worker._change_crm_production_date(driver, "5000001", date(2026, 12, 1), expected_due_date=date(2026, 12, 7))

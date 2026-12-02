@@ -911,10 +911,6 @@ def _format_date_for_crm(date_value):
     return date_value.strftime("%Y-%m-%d")
 
 
-def _format_date_for_crm_input(date_value):
-    return date_value.strftime("%m/%d/%y")
-
-
 def _json_safe(value):
     if isinstance(value, datetime):
         return value.isoformat()
@@ -4882,128 +4878,69 @@ def _parse_sanmar_eta(value):
         return None
 
 
-CRM_DUE_DATE_EDITOR_SELECTOR = 'input[name="Fulfillment Date"],input[ng-model="order.getResource().fulfillmentDate"]'
+CRM_DUE_DATE_EDITOR_SELECTOR = (
+    'input[type="date"][name="Fulfillment Date"],'
+    'input[type="date"][ng-model="order.getResource().fulfillmentDate"]'
+)
+CRM_PRODUCTION_DATE_EDITOR_SELECTOR = 'input[ng-model="scheduledPrintDate"],input[type="date"][name="Production Date"]'
 
 
-def _set_crm_edit_date_field(driver, label_text, target_date, allow_previous_days=0, *, selector=None):
-    target = _format_date_for_crm_input(target_date)
-    iso_target = _format_date_for_crm(target_date)
+def _set_crm_edit_date_field(driver, label_text, target_date, *, selector=None):
+    production = label_text == "Production Date"
+    if selector is None:
+        selector = CRM_PRODUCTION_DATE_EDITOR_SELECTOR if production else CRM_DUE_DATE_EDITOR_SELECTOR
     script = r"""
-const labelText = String(arguments[0] || '');
-const target = String(arguments[1] || '');
-const isoTarget = String(arguments[2] || '');
-const selector = arguments[3];
-const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-function isVisible(node) {
-  if (!node) return false;
-  const rect = node.getBoundingClientRect();
-  if ((rect.width || 0) <= 0 || (rect.height || 0) <= 0) return false;
-  for (let current = node; current; current = current.parentElement) {
-    const style = window.getComputedStyle(current);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
-  }
-  return true;
+const [selector, target, production] = arguments;
+const fields = Array.from(document.querySelectorAll(selector)).filter(input =>
+  input.getClientRects().length && getComputedStyle(input).visibility === 'visible'
+);
+if (fields.length !== 1) return {error: 'control is missing or ambiguous'};
+const input = fields[0];
+if (input.matches(':disabled, [aria-disabled="true"]') || (!production && input.readOnly)) {
+  return {error: 'control is disabled'};
 }
-function ownText(node) {
-  return normalize(Array.from(node.childNodes || [])
-    .filter((child) => child.nodeType === Node.TEXT_NODE)
-    .map((child) => child.textContent || '')
-    .join(' '));
-}
-const labelRx = new RegExp(labelText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*:?$', 'i');
-const labels = Array.from(document.querySelectorAll('body *'))
-  .filter(isVisible)
-  .map((node) => ({ node, text: ownText(node) || normalize(node.innerText || node.textContent) }))
-  .filter((item) => labelRx.test(item.text) || normalize(item.text).toLowerCase() === labelText.toLowerCase())
-  .sort((a, b) => a.text.length - b.text.length);
-const exactInputs = selector ? Array.from(document.querySelectorAll(selector)).filter(isVisible) : [];
-if (selector && exactInputs.length !== 1) return { success: false, message: labelText + ' input is missing or ambiguous' };
-let best = selector ? { input: exactInputs[0], score: 0 } : null;
-for (const item of labels) {
-  if (selector) break;
-  const labelRect = item.node.getBoundingClientRect();
-  for (let scope = item.node.parentElement, depth = 0; scope && scope !== document.body && depth < 5; scope = scope.parentElement, depth += 1) {
-    const inputs = Array.from(scope.querySelectorAll('input:not([type="hidden"])')).filter(isVisible);
-    for (const input of inputs) {
-      const rect = input.getBoundingClientRect();
-      const horizontalPenalty = rect.left >= labelRect.left ? Math.max(0, rect.left - labelRect.right) : 1000 + Math.abs(rect.left - labelRect.left);
-      const verticalPenalty = Math.abs(rect.top - labelRect.top) * 8;
-      const valuePenalty = /\d{1,4}[\/-]\d{1,2}[\/-]\d{1,4}/.test(input.value || '') ? 0 : 100;
-      const score = (depth * 5000) + horizontalPenalty + verticalPenalty + valuePenalty + Math.abs((rect.width || 0) - 130);
-      if (!best || score < best.score) best = { input, score };
+if (production && input.type !== 'date') {
+  const element = window.angular?.element(input);
+  const model = element?.data('$ngModelController');
+  const scope = element?.scope();
+  if (!model || !scope) return {error: 'native calendar binding is missing'};
+  const [year, month, day] = target.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  for (const [attribute, direction] of [['min-date', -1], ['max-date', 1]]) {
+    const expression = input.getAttribute(attribute);
+    if (!expression) continue;
+    const limit = scope.$eval(expression);
+    const bound = limit instanceof Date
+      ? new Date(limit.getFullYear(), limit.getMonth(), limit.getDate()).getTime()
+      : Date.parse(String(limit || '').slice(0, 10) + 'T00:00:00');
+    if (Number.isFinite(bound) && direction * (+date - bound) > 0) {
+      return {error: `date is outside the CRM calendar range (${attribute})`};
     }
-    if (best && depth <= 1) break;
   }
+  const apply = () => {
+    model.$setViewValue(date);
+    model.$commitViewValue();
+    model.$render();
+  };
+  if (scope.$root.$$phase) apply();
+  else scope.$apply(apply);
+  if (model.$invalid || +model.$modelValue !== +date) {
+    return {error: 'native calendar rejected the date'};
+  }
+} else {
+  input.value = target;
+  if (input.value !== target || !input.validity.valid) return {error: 'native control rejected the date'};
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+  input.dispatchEvent(new Event('change', {bubbles: true}));
 }
-if (!best) return { success: false, message: labelText + ' input not found' };
-const input = best.input;
-const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-const modelName = normalize(input.getAttribute('ng-model'));
-const dateControlHint = [
-  input.type,
-  modelName,
-  input.getAttribute('name'),
-  input.getAttribute('id'),
-  input.getAttribute('placeholder'),
-  input.value,
-].join(' ');
-const useIsoTarget = String(input.type || '').toLowerCase() === 'date'
-  || /scheduledPrintDate|production|fulfillmentDate/i.test(dateControlHint)
-  || /^\d{4}-\d{2}-\d{2}$/.test(normalize(input.value));
-const desired = useIsoTarget ? isoTarget : target;
-const dateParts = isoTarget.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-const localDateValue = dateParts
-  ? new Date(Number(dateParts[1]), Number(dateParts[2]) - 1, Number(dateParts[3]), 12, 0, 0)
-  : null;
-input.scrollIntoView({ block: 'center', inline: 'center' });
-input.focus();
-if (setter) setter.call(input, desired);
-else input.value = desired;
-input.dispatchEvent(new Event('input', { bubbles: true }));
-input.dispatchEvent(new Event('change', { bubbles: true }));
-input.dispatchEvent(new Event('blur', { bubbles: true }));
-if (window.angular && window.angular.element) {
-  try {
-    const ngElement = window.angular.element(input);
-    const ngModel = ngElement.controller && ngElement.controller('ngModel');
-    if (ngModel && ngModel.$setViewValue) {
-      const angularValue = /scheduledPrintDate|production|fulfillmentDate/i.test(dateControlHint) && localDateValue
-        ? localDateValue
-        : desired;
-      ngModel.$setViewValue(angularValue);
-      if (ngModel.$commitViewValue) ngModel.$commitViewValue();
-      if (ngModel.$validate) ngModel.$validate();
-      if (ngModel.$render) ngModel.$render();
-      const scope = ngElement.scope && ngElement.scope();
-      if (scope && scope.$evalAsync) {
-        scope.$evalAsync(() => {
-          if (/scheduledPrintDate/i.test(modelName) && typeof scope.printDateChange === 'function') {
-            scope.printDateChange();
-          }
-        });
-      } else if (scope && scope.$applyAsync) {
-        scope.$applyAsync();
-      }
-    }
-  } catch (err) {}
-}
-if (normalize(input.value) !== target && normalize(input.value) !== isoTarget) {
-  if (setter) setter.call(input, desired);
-  else input.value = desired;
-}
-const value = normalize(input.value);
-return { success: value === target || value === isoTarget, value, score: best.score, desired, modelName };
+return {value: input.value};
 """
-    result = driver.execute_script(script, label_text, target, iso_target, selector)
-    if not isinstance(result, dict) or not result.get("success"):
-        value = result.get("value") if isinstance(result, dict) else ""
-        actual_date = _parse_crm_date(value)
-        if actual_date is not None and allow_previous_days:
-            delta_days = (target_date - actual_date).days
-            if 0 <= delta_days <= int(allow_previous_days):
-                return actual_date
-        detail = f" Actual value: {value!r}." if value else ""
-        raise RuntimeError(f"CRM {label_text.lower()} input was not set.{detail}")
+    result = driver.execute_script(script, selector, target_date.isoformat(), production)
+    if not isinstance(result, dict):
+        raise RuntimeError(f"CRM {label_text.lower()} input returned no response.")
+    if _parse_crm_date(result.get("value")) != target_date:
+        detail = result.get("error") or repr(result.get("value"))
+        raise RuntimeError(f"CRM {label_text.lower()} input was not set ({detail}).")
     return target_date
 
 
@@ -5140,9 +5077,23 @@ def _reload_crm_order_for_production_verify(driver, order_id):
 def _crm_editor_due_date(driver):
     value = driver.execute_script(r"""
 const fields = Array.from(document.querySelectorAll(arguments[0]))
-  .filter(input => input.getBoundingClientRect().width && input.getBoundingClientRect().height);
+  .filter(input => input.getClientRects().length && getComputedStyle(input).visibility === 'visible');
 return fields.length === 1 ? fields[0].value : '';
 """, CRM_DUE_DATE_EDITOR_SELECTOR)
+    return _parse_crm_date(value)
+
+
+def _crm_editor_production_date(driver):
+    value = driver.execute_script(r"""
+const fields = Array.from(document.querySelectorAll(arguments[0]))
+  .filter(input => input.getClientRects().length && getComputedStyle(input).visibility === 'visible');
+if (fields.length !== 1) return '';
+const input = fields[0];
+const scope = window.angular?.element(input).scope();
+if (!scope) return input.type === 'date' && input.validity.valid ? input.value : '';
+const value = scope.order?.getResource()?.scheduledPrintDate;
+return value instanceof Date ? `${value.getFullYear()}-${value.getMonth() + 1}-${value.getDate()}` : value;
+""", CRM_PRODUCTION_DATE_EDITOR_SELECTOR)
     return _parse_crm_date(value)
 
 
@@ -5213,6 +5164,8 @@ def _change_crm_production_date(driver, order_id, target_date, expected_due_date
     _wait_for_crm_shipping_method_selection(driver, timeout=6, initial_grace=1)
     if saved_due_date is not None and _crm_editor_due_date(driver) != saved_due_date:
         raise RuntimeError("CRM Due Date changed or could not be verified in the editor. The order was not saved; review before purchasing.")
+    if _crm_editor_production_date(driver) != saved_target_date:
+        raise RuntimeError("CRM did not accept the proposed Production Date. The order was not saved; review before purchasing.")
     if due_date_extension is not None:
         page_text = driver.execute_script("return document.body ? document.body.innerText : '';")
         if not _crm_order_has_free_shipping(driver) or _absolute_latest_date_from_text(page_text):

@@ -17,7 +17,7 @@ NOTES_TOGGLE = "#order-notes-sales-notes a[ng-click*='toggleAutomatedSalesNotes'
 NOTES_SCRIPT = r"""
 const panel = document.querySelector('#order-notes-sales-notes');
 const notes = panel?.querySelector('[ng-bind-html*="automatedSalesNotes"]');
-if (!notes) return null;
+if (!notes?.getClientRects().length || getComputedStyle(notes).visibility !== 'visible') return null;
 return Array.from(notes.querySelectorAll('.notes-envelope'), card => ({
   author: (card.querySelector('.notes-user')?.firstChild?.textContent || '').trim(),
   date: (card.querySelector('.notes-date')?.textContent || '').trim(),
@@ -54,11 +54,17 @@ def _visible_toggle(driver, text):
 
 
 def read_notes(driver):
-    cards = driver.execute_script(NOTES_SCRIPT)
-    if cards is not None:
-        return cards
-    link = _visible_toggle(driver, "automated notes")
+    def loaded(page):
+        cards = page.execute_script(NOTES_SCRIPT)
+        if cards:
+            return cards, None
+        link = _visible_toggle(page, "automated notes")
+        return (None, link) if link is not None else False
+
+    cards, link = WebDriverWait(driver, 8).until(loaded)
     if link is None:
+        return cards
+    if re.search(r"\(0\)\s*$", link.text):
         return []
     goods._click_with_fallback(driver, link)
     try:
@@ -83,6 +89,7 @@ def classify_notes(cards, designs):
     by_po = {design["po"].casefold(): design for design in designs}
     newest = {}
     details = defaultdict(dict)
+    rejected = defaultdict(set)
     first_delays = {}
     for card in cards:
         if card["author"].casefold() != "auto ordering":
@@ -92,8 +99,12 @@ def classify_notes(cards, designs):
         if not header or header[1].casefold() not in by_po:
             continue
         design = by_po[header[1].casefold()]
+        key = design["id"]
         variants = {_item_key(*variant) for variant in design["variants"] if all(variant)}
         parts = NOTE_SECTION.split(text[header.end():])
+        if len(parts) == 1:
+            rejected[key].add("the CRM Auto Ordering note has an unrecognized stock reason")
+            continue
         matches, unmatched = defaultdict(set), False
         for reason, items in zip(parts[1::2], parts[2::2]):
             kind = "shortage" if reason.lower() == goods.AUTOMATED_NOTES_STOCK_ISSUE_TEXT else "delay"
@@ -103,12 +114,13 @@ def classify_notes(cards, designs):
                     matches[kind].add(label.strip())
                 else:
                     unmatched = True
-        key = design["id"]
         if not matches:
+            rejected[key].add("the CRM Auto Ordering note does not match the current style, color, or size")
             continue
         try:
             stamp = datetime.strptime(NOTE_DATE.sub("", card["date"]), "%b %d, %Y @ %I:%M %p")
         except ValueError:
+            rejected[key].add("the timestamp on the matching CRM Auto Ordering note could not be read")
             continue
         for label in matches.get("delay", ()):
             variant = (key, _item_key(*re.split(r"\s+-\s+", label)))
@@ -121,7 +133,7 @@ def classify_notes(cards, designs):
                 details[key][kind].update(labels)
             details[key]["unmatched"] |= unmatched
             details[key]["card_count"] += 1
-    return {
+    notes = {
         key: {"shortage": sorted(match["shortage"]), "delay": sorted(match["delay"]),
               "became_shortage": sorted(label for label in match["shortage"] if first_delays.get(
                   (key, _item_key(*re.split(r"\s+-\s+", label))), newest[key]) < newest[key]),
@@ -129,6 +141,7 @@ def classify_notes(cards, designs):
               "card_count": match["card_count"]}
         for key, match in details.items()
     }
+    return notes, rejected
 
 
 def _inventory_states(driver, order_id):
@@ -162,7 +175,13 @@ def read_plan(driver, order_id):
         except TimeoutException:
             pass  # The plan can still use verified tabs and report the others for review.
     candidates = [row for row in designs if states[row["id"]]["kind"] in {"eligible", "locked"}]
-    notes = classify_notes(read_notes(driver), candidates) if candidates else {}
+    notes, rejected = {}, {}
+    notes_unavailable = False
+    if candidates:
+        try:
+            notes, rejected = classify_notes(read_notes(driver), candidates)
+        except TimeoutException:
+            notes_unavailable = True
     plan = {"delivery": {}, "issues": [], "review": [], "ordered": {},
             "can_bypass": all(state["kind"] in {"eligible", "ordered"} for state in states.values())}
     for row in designs:
@@ -180,7 +199,17 @@ def read_plan(driver, order_id):
         elif match.get("delay") and state["kind"] == "locked":
             plan["review"].append(f"Tab {row['number']} has a delivery delay and is locked for auto ordering.")
         elif state["kind"] not in {"ordered", "manual", "empty"}:
-            plan["review"].append(f"Tab {row['number']} has no verified delivery or inventory note for its current stock.")
+            if state["kind"] not in {"eligible", "locked"}:
+                reason = "CRM stock controls did not become ready" if state["kind"] == "initializing" else "CRM could not verify the stock controls"
+            elif notes_unavailable:
+                reason = "CRM Sales Automated Notes did not load"
+            elif not row["variants"] or not all(all(variant) for variant in row["variants"]):
+                reason = "CRM could not read the current stock style, color, or size"
+            elif match.get("unmatched"):
+                reason = "the CRM delivery note includes stock that could not be matched to the current items"
+            else:
+                reason = ", ".join(sorted(rejected.get(row["id"], []))) or "no Auto Ordering stock note was found for this PO"
+            plan["review"].append(f"Tab {row['number']} ({row['po']}) needs review because {reason}.")
     return plan
 
 

@@ -26,6 +26,7 @@ class SubcontractorPushBackTests(unittest.TestCase):
         return {"orderId": "5000001", "colorLabel": "tan"}
 
     def mocks(self, stack, order):
+        stack.enter_context(mock.patch.object(worker, "date")).today.return_value = date(2026, 11, 30)
         stack.enter_context(mock.patch.object(worker, "_publish_status"))
         stack.enter_context(mock.patch.object(worker, "_open_and_read_order", return_value=order))
         stack.enter_context(mock.patch.object(worker, "_page_indicates_push_back_stock_already_ordered", return_value=False))

@@ -888,16 +888,17 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
     absolute_latest_date = data.get("absolute_latest_date")
     if absolute_latest_date != "":
         return _result(
-            order_id, False,
+            order_id, bool(absolute_latest_date),
             "absolute_latest_date_skipped" if absolute_latest_date else "absolute_latest_date_unavailable",
             f"Order {order_id} skipped because Absolute Latest Date is set to {absolute_latest_date}."
             if absolute_latest_date else f"Order {order_id} skipped because Absolute Latest Date could not be verified.",
-            manual_review_required=True, absolute_latest_date=absolute_latest_date,
+            manual_review_required=absolute_latest_date is None, absolute_latest_date=absolute_latest_date,
         )
     subcontractor_deadline = bool(crm_shipping_bypasser_worker.subcontractor_destination(data.get("order_type")))
     deadline = data.get("latest_ship_date") if subcontractor_deadline else due_date
     deadline_label = "LATEST SHIP DATE" if subcontractor_deadline else "due date"
-    target_date = _next_business_day_after(production_date) if production_date is not None else None
+    today = date.today()
+    earliest_production_date = _next_business_day_on_or_after(today)
 
     if production_date is None:
         return _result(
@@ -910,6 +911,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             row_due_date=row_due_date,
             row_color=(row or {}).get("colorLabel"),
         )
+    target_date = max(_next_business_day_after(production_date), earliest_production_date)
     if due_date is None or (subcontractor_deadline and data.get("due_date") is None):
         return _result(
             order_id,
@@ -929,7 +931,6 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
             manual_review_required=True, production_date=production_date, due_date=due_date,
         )
     original_due_date = data.get("due_date")
-    today = date.today()
     extended_due_date = None
     if (
         data.get("order_type") in {"inhouse", "mach6"}
@@ -937,7 +938,6 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
         and data.get("production_date") is not None
         and _crm_order_has_free_shipping(driver)
     ):
-        target_date = max(target_date, _next_business_day_on_or_after(today))
         extended_due_date = _next_business_day_after(target_date)
         deadline = extended_due_date
     plan = None
@@ -1043,17 +1043,26 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
     while True:
         extend_now = extended_due_date is not None and not saved_production_dates
         if not extend_now:
-            target_date = _next_business_day_after(current_production_date)
+            target_date = max(_next_business_day_after(current_production_date), earliest_production_date)
         if target_date >= deadline:
+            attempted_dates = ", ".join(attempt["production_date"] for attempt in stock_order_attempts)
+            deadline_message = (
+                f"Order needs extension: production must be before LATEST SHIP DATE {_date_text(deadline)}."
+                if subcontractor_deadline else f"CRM found no purchase plan before the due date ({_date_text(deadline)})."
+            )
+            ordered_summary = f" CRM confirmed stock ordered on {len(ordered_tabs)} other tab(s)." if ordered_tabs else ""
             return _result(
                 order_id,
                 False,
                 "push_back_no_purchase_plan_due_date_reached",
-                f"Order needs extension: production must be before LATEST SHIP DATE {_date_text(deadline)}." if subcontractor_deadline else f"{extension_summary}CRM found no purchase plan before the due date. Review the order.",
+                f"{extension_summary}{deadline_message} Production dates tried: {attempted_dates}. "
+                f"Last verified Production Date: {_date_text(current_production_date)}. "
+                f"The next business day ({_date_text(target_date)}) reached the deadline.{ordered_summary} Review the order.",
                 manual_review_required=True,
                 production_date=original_production_date,
                 saved_production_date=current_production_date,
                 saved_production_dates=saved_production_dates,
+                target_production_date=target_date,
                 due_date=due_date,
                 latest_ship_date=deadline if subcontractor_deadline else None,
                 row_color=(row or {}).get("colorLabel"),

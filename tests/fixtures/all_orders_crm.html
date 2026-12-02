@@ -104,6 +104,7 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
     printMethods: ['HD Digital','Embroidery','Screen Printing','Direct To Garment'].map((description,i) => ({id:i+1,description}))
   };
   $scope.order = {getResource: () => fixtureResource};
+  $scope.copyOrder = () => angular.copy(fixtureResource);
   $scope.current_date = new Date(2026, 10, 29);
   $scope.editMode = false; $scope.savingOrder = false; $scope.activeDesignIndex = 0;
   $scope.isGettingShippingMethods = () => Boolean($scope.selectingShipping);

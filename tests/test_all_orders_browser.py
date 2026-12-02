@@ -2,11 +2,14 @@
 
 import http.server
 import os
+import sys
 import tempfile
 import threading
 import unittest
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
+from unittest import mock
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
@@ -99,6 +102,63 @@ class AllOrdersBrowserTests(unittest.TestCase):
     def draft(self):
         return {"changes": {"front": {"location": "Front-Left Chest"}}, "additions": [],
                 "notes": {"sales": "New shared Sales Note", "production": "New shared Production Note", "art": "New shared Art Note"}}
+
+    def test_push_back_extension_saves_both_native_dates_and_sales_note(self):
+        sys.path.insert(0, str(ROOT / "workers"))
+        self.addCleanup(sys.path.remove, str(ROOT / "workers"))
+        import crm_shipping_bypasser as worker
+
+        order_id = "1000001"
+        original_production = date(2026, 11, 29)
+        original_due = date(2026, 11, 30)
+        note = "Pushed back due date to get stock\nOriginal due date: 11/30/2026"
+
+        def read_order(driver, _order_id):
+            due, production = driver.execute_script("""
+                return [fixtureResource.fulfillmentDate, fixtureResource.scheduledPrintDate];
+            """)
+            return {"due_date": worker._parse_crm_date(due), "production_date": worker._parse_crm_date(production),
+                    "absolute_latest_date": "", "order_type": "inhouse"}
+
+        def reload_order(driver, _order_id):
+            driver.refresh()
+            return self.wait.until(lambda page: page.execute_script("return !!window.fixtureScope;"))
+
+        for production_day, due_day in ((2, 3), (3, 4)):
+            with self.subTest(production_day=production_day):
+                self.setUp()
+                production, due = date(2026, 12, production_day), date(2026, 12, due_day)
+                products = self.driver.execute_script("return fixtureResource.designs.map(d => d.designItems);")
+                with mock.patch.object(worker, "_extract_order_data", side_effect=read_order), \
+                     mock.patch.object(worker, "_crm_order_has_free_shipping", return_value=True), \
+                     mock.patch.object(worker, "_reload_crm_order_for_production_verify", side_effect=reload_order), \
+                     mock.patch.object(worker, "_acknowledge_crm_production_date_warning", return_value=False):
+                    self.assertEqual(worker._change_crm_production_date(
+                        self.driver, order_id, production, expected_due_date=original_due,
+                        due_date_extension=(due, note, original_production),
+                    ), production)
+                self.assertEqual(read_order(self.driver, order_id)["due_date"], due)
+                self.assertEqual(self.driver.execute_script("return fixtureResource.salesNotes;"),
+                                 "Keep original Sales Note\n" + note)
+                self.assertEqual(self.driver.execute_script("return fixtureResource.designs.map(d => d.designItems);"), products)
+
+    def test_push_back_stops_before_save_when_crm_rejects_production_date(self):
+        sys.path.insert(0, str(ROOT / "workers"))
+        self.addCleanup(sys.path.remove, str(ROOT / "workers"))
+        import crm_shipping_bypasser as worker
+
+        for fixture, target, message in (
+            ("fixtureScope.current_date = new Date(2026, 11, 2)", date(2026, 12, 1), "outside the CRM calendar range"),
+            ("window.fixtureRejectDate = true", date(2026, 11, 30), "production date input was not set"),
+        ):
+            with self.subTest(message=message):
+                self.setUp()
+                self.driver.execute_script(fixture)
+                with mock.patch.object(worker, "_acknowledge_crm_production_date_warning", return_value=False):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        worker._change_crm_production_date(self.driver, "1000001", target)
+                self.assertEqual(self.driver.execute_script("return fixtureSaveCount;"), 0)
+                self.assertEqual(self.driver.execute_script("return fixtureResource.fulfillmentDate;"), "2026-11-30")
 
     def test_native_single_tab_save_reload_preserves_history_artwork_sizes_and_prices(self):
         before = self.driver.execute_script("return structuredClone(fixtureResource);")
