@@ -2,10 +2,12 @@
 
 import http.server
 import os
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from selenium import webdriver
@@ -16,6 +18,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ROOT / "crm-order-dark-mode-extension"
+sys.path.insert(0, str(ROOT / "workers"))
+import crm_unlock_orders  # noqa: E402
 
 
 class RushListBrowserTests(unittest.TestCase):
@@ -430,6 +434,84 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [
             {"type": "crm-list:open-orders", "orderIds": ["1234615"]}
         ])
+
+    def test_bulk_unlock_stays_on_the_report_and_verifies_held_orders_are_excluded(self):
+        report = self.base_url + "/report/select-applicable"
+        for scenario in ("hold on report", "hold elsewhere", "selection changed", "dry run"):
+            with self.subTest(scenario=scenario):
+                held_order = "9876543" if scenario == "hold elsewhere" else "1234602"
+                eligible = ["1234601", "1234603"]
+                if scenario == "hold elsewhere":
+                    eligible.insert(1, "1234602")
+                visits = []
+                submitted = []
+
+                def open_report(driver, url, _label):
+                    self.assertEqual(url, report)
+                    if visits:
+                        submitted.extend(driver.execute_script("return fixtureUnlocks;"))
+                    visits.append(url)
+                    driver.get(url)
+                    driver.execute_script("""
+                        const [ids, changeSelection] = arguments;
+                        for (const row of document.querySelectorAll('#report-table tbody tr')) {
+                            if (!ids.includes(row.dataset.id)) {
+                                fixtureSelection.delete(row.dataset.id);
+                                row.remove();
+                            }
+                        }
+                        const preview = document.querySelector('#preview-pane');
+                        preview.classList.add('order-preview');
+                        preview.style.minHeight = '140px';
+                        preview.insertAdjacentHTML('beforeend', `
+                            <div>Order Preview</div><input type="text" style="width: 200px">
+                            <button type="button" id="unlock-status">Stock Auto Ordering Unlocked</button>
+                            <button type="button" id="unlock-apply">Apply</button>`);
+                        document.querySelector('#unlock-status').onclick = event => {
+                            preview.querySelector('input').value = event.target.textContent;
+                            if (changeSelection) {
+                                fixtureSelection.delete('1234601');
+                                fixtureSelection.add('1234602');
+                                document.querySelector('#tan-one').classList.remove('previewPaneSelected');
+                                document.querySelector('#brown').classList.add('previewPaneSelected');
+                            }
+                        };
+                        window.fixtureUnlocks = [];
+                        document.querySelector('#unlock-apply').onclick = () => {
+                            preview.insertAdjacentHTML('beforeend', `<div class="modal-dialog">
+                                Are you sure you want to apply?<button type="button">OK</button></div>`);
+                            preview.querySelector('.modal-dialog button').onclick = event => {
+                                event.target.parentElement.remove();
+                                fixtureUnlocks.push([...fixtureSelection].sort());
+                                for (const id of fixtureSelection) {
+                                    document.querySelector(`tr[data-id="${id}"]`).remove();
+                                }
+                                preview.insertAdjacentHTML('beforeend',
+                                    '<div>Status updated to include Stock Auto Ordering Unlocked</div>');
+                            };
+                        };
+                        if (!ids.length) document.body.append('No orders found');
+                    """, ["1234601", "1234602", "1234603"] if len(visits) == 1 else (
+                        [held_order] if scenario == "hold on report" else []
+                    ), scenario == "selection changed")
+
+                with mock.patch.object(crm_unlock_orders, "safe_get_with_partial_load", side_effect=open_report), \
+                     mock.patch.object(crm_unlock_orders, "safe_take_screenshot"):
+                    result = crm_unlock_orders._unlock_batch_with_holds(
+                        self.driver, report, scenario == "dry run", {held_order},
+                    )
+
+                self.assertEqual(result["order_ids"], eligible)
+                if scenario in ("selection changed", "dry run"):
+                    self.assertEqual(visits, [report])
+                    self.assertEqual(self.driver.execute_script("return fixtureUnlocks;"), [])
+                    self.assertEqual(result["success"], scenario == "dry run")
+                    if scenario == "selection changed":
+                        self.assertIn("Apply was skipped", result["order_results"][0]["message"])
+                else:
+                    self.assertTrue(result["success"])
+                    self.assertEqual(visits, [report, report])
+                    self.assertEqual(submitted, [eligible])
 
     def test_issue_buttons_open_native_statuses_and_all_issues_includes_other_exclusions(self):
         self.show_list(31, "/app?fixture=selection#/report/967")

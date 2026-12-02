@@ -67,7 +67,11 @@
       if (fixtureIgnoreClicks || preview.classList.contains('loading') || event.target.closest('a')) return;
       if (!event.ctrlKey && !event.metaKey) fixtureSelection.clear();
       const id = row.dataset.id;
-      if (fixtureSelection.has(id)) fixtureSelection.delete(id);
+      if (event.shiftKey) {
+        for (const item of document.querySelectorAll('#report-table tr.selectable')) {
+          if (item.getClientRects().length) fixtureSelection.add(item.dataset.id);
+        }
+      } else if (fixtureSelection.has(id)) fixtureSelection.delete(id);
       else fixtureSelection.add(id);
       for (const item of document.querySelectorAll('#report-table tr.selectable')) {
         item.classList.toggle('previewPaneSelected', fixtureSelection.has(item.dataset.id));

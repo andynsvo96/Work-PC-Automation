@@ -26,6 +26,7 @@ from selenium.common.exceptions import (
 from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support.ui import WebDriverWait
 
 from automation_runtime import (
     SCRIPT_DIR,
@@ -960,25 +961,109 @@ def verify_update_complete(driver, previous_order_count=None):
     raise TimeoutException("The CRM did not show the unlock success message before the timeout expired.")
 
 
+def _locked_report_rows_by_id(driver, rows):
+    ids = driver.execute_script(
+        "return arguments[0].map(row => row.getAttribute('data-id') || '');",
+        rows,
+    )
+    if len(set(ids)) != len(rows) or not all(ORDER_ID_PATTERN.fullmatch(order_id) for order_id in ids):
+        raise RuntimeError("Stock Unlocker could not identify each locked-order row uniquely. Apply was skipped.")
+    return dict(zip(ids, rows))
+
+
+def _select_eligible_report_orders(driver, report_rows, eligible_ids):
+    if len(eligible_ids) == len(report_rows):
+        select_all_orders(driver, rows=list(report_rows.values()))
+        return
+
+    # Use the same native modifier click as the CRM extension's Select Applicable.
+    wait = WebDriverWait(driver, max(CRM_ACTION_TIMEOUT, 10), poll_frequency=0.1)
+    for order_id, row in report_rows.items():
+        selected = order_id in eligible_ids
+        wait.until(lambda browser: browser.execute_script(
+            "return !document.querySelector('#preview-pane.loading');"
+        ), "CRM Order Preview did not finish loading during unlock selection.")
+        driver.execute_script("""
+            const [row, selected] = arguments;
+            if (row.classList.contains('previewPaneSelected') !== selected) {
+                row.dispatchEvent(new MouseEvent('click', {
+                    bubbles: true, cancelable: true, view: window, button: 0,
+                    ctrlKey: true, metaKey: true,
+                }));
+            }
+        """, row, selected)
+        wait.until(lambda browser: browser.execute_script(
+            "return arguments[0].classList.contains('previewPaneSelected') === arguments[1];",
+            row, selected,
+        ), "CRM did not confirm the requested unlock selection.")
+    wait.until(lambda browser: browser.execute_script(
+        "return !document.querySelector('#preview-pane.loading');"
+    ), "CRM Order Preview did not finish loading after unlock selection.")
+
+
+def _verify_report_unlock_selection(driver, report_rows, eligible_ids):
+    current_rows = _locked_report_rows_by_id(driver, _visible_order_rows(driver))
+    selection = driver.execute_script("""
+        const preview = document.querySelector('#preview-pane');
+        return {
+            ids: Array.from(document.querySelectorAll('table tbody tr.previewPaneSelected'),
+                            row => row.getAttribute('data-id')),
+            text: preview?.innerText || '',
+            busy: Boolean(preview?.classList.contains('loading')),
+        };
+    """)
+    count = _extract_selection_count(selection["text"])
+    if (current_rows != report_rows or selection["busy"]
+            or len(selection["ids"]) != len(eligible_ids) or set(selection["ids"]) != eligible_ids
+            or (count is not None and count != len(eligible_ids))):
+        raise RuntimeError("The locked-orders report or its selection changed before Apply. Apply was skipped.")
+
+
 def _unlock_batch_with_holds(driver, list_url, dry_run, held_order_ids):
-    # Shift+Click in the original report selects every visible row. Use the
-    # verified single-order report for each eligible order when any are held.
     excluded = set(held_order_ids)
     results = []
     refresh_passes = 0
     while True:
         refresh_passes += 1
         rows = _open_locked_report_rows(driver, list_url=list_url)
-        order_ids = [order_id for order_id in _collect_order_ids(rows) if order_id not in excluded]
+        if not rows:
+            break
+        report_rows = _locked_report_rows_by_id(driver, rows)
+        order_ids = [order_id for order_id in report_rows if order_id not in excluded]
         if not order_ids:
             break
-        for order_id in order_ids:
-            excluded.add(order_id)
-            try:
-                result = unlock_single_order_with_driver(driver, order_id, list_url=list_url, dry_run=dry_run)
-            except Exception as exc:
-                result = {"order_id": order_id, "success": False, "manual_review_required": True, "message": str(exc)}
-            results.append(result)
+        eligible_ids = set(order_ids)
+        apply_started = False
+        try:
+            _select_eligible_report_orders(driver, report_rows, eligible_ids)
+            panel = wait_for_order_preview_panel(driver)
+            choose_unlock_status(driver, panel)
+            apply_button = get_apply_button(panel)
+            _verify_report_unlock_selection(driver, report_rows, eligible_ids)
+            if not dry_run:
+                print(f"Applying Stock Auto Ordering Unlocked to {len(order_ids)} eligible orders...")
+                apply_started = True
+                _click_with_fallback(driver, apply_button)
+                if maybe_wait_for_confirmation_modal(driver, timeout=2):
+                    click_ok_on_modal(driver)
+                verify_update_complete(driver, previous_order_count=len(rows))
+        except Exception as exc:
+            if apply_started:
+                message = "CRM did not confirm the bulk unlock after Apply. Check the locked-orders report before retrying."
+            else:
+                message = str(exc)
+            print(f"Bulk unlock stopped for review: {exc}")
+            safe_take_screenshot(driver, "crm_unlock_bulk_error")
+            results.extend({
+                "order_id": order_id, "success": False, "manual_review_required": True, "message": message,
+            } for order_id in order_ids)
+            break
+
+        message = "Dry run prepared the order for bulk unlock." if dry_run else "CRM confirmed the bulk unlock."
+        results.extend({"order_id": order_id, "success": True, "message": message} for order_id in order_ids)
+        if dry_run:
+            break
+        excluded.update(eligible_ids)
 
     succeeded = sum(bool(row["success"]) for row in results)
     action_text = "Prepared" if dry_run else "Unlocked"
