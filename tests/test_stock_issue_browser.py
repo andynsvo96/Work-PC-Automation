@@ -58,6 +58,7 @@ class StockIssueBrowserTests(unittest.TestCase):
             + source[source.index("function stockIssueDetectedSizes"):source.index("function readComplicatedEmbMethods")]
         )
         cls.reachout = (ROOT / "crm-order-dark-mode-extension/stock-issue-reachout.js").read_text(encoding="utf-8")
+        cls.styles = (ROOT / "crm-order-dark-mode-extension/order-qol.css").read_text(encoding="utf-8")
         cls.options = source[source.index("const STOCK_ISSUE_AUTOMATIONS"):source.index("function currentOrderId")]
 
     def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>"):
@@ -65,7 +66,10 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.driver.execute_script("""
             window.calls = [];
             window.queued = [];
-            const products = arguments[0], swaps = arguments[1], body = arguments[2];
+            const [products, swaps, body, styles] = arguments;
+            const style = document.createElement("style");
+            style.textContent = styles;
+            document.head.append(style);
             const currentOrderId = () => "1234567";
             const scanAllStockIssueProducts = async () => products;
             window.chrome = { runtime: { sendMessage: async message => {
@@ -86,7 +90,7 @@ class StockIssueBrowserTests(unittest.TestCase):
             function stockIssueCleanText(value) { return String(value || "").trim(); }
         """ + self.reachout + """
             showStockIssueReachout(null, null);
-        """, products or [product()], swaps or [], body)
+        """, products or [product()], swaps or [], body, self.styles)
 
     def issue(self, text):
         label = self.driver.find_element(By.XPATH, f'//legend/label[normalize-space()="{text}"]')
@@ -99,6 +103,45 @@ class StockIssueBrowserTests(unittest.TestCase):
 
     def press(self, text):
         self.driver.find_element(By.XPATH, f'//button[normalize-space()="{text}"]').click()
+
+    def test_bulk_size_toggle_is_per_product_and_respects_assignments(self):
+        self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}])
+        extension = self.issue("Extension Required")
+        black, navy = extension.find_elements(By.CSS_SELECTOR, ".crm-stock-reachout-product")
+        black_toggle = black.find_element(By.TAG_NAME, "button")
+        navy_toggle = navy.find_element(By.TAG_NAME, "button")
+        black_sizes = black.find_elements(By.CSS_SELECTOR, 'input[type="checkbox"]')
+        self.assertAlmostEqual(self.driver.execute_script("""
+            const button = arguments[0];
+            return button.parentElement.getBoundingClientRect().right - button.getBoundingClientRect().right;
+        """, black_toggle), 0)
+        self.assertEqual(black_toggle.text, "Select All")
+        small = self.choice(black, "S")
+        small.click()
+        self.assertEqual(black_toggle.text, "Clear all")
+        small.click()
+        self.assertEqual(black_toggle.text, "Select All")
+
+        size = self.issue("Suggest Different Size")
+        other_black = size.find_elements(By.CSS_SELECTOR, ".crm-stock-reachout-product")[0]
+        other_toggle = other_black.find_element(By.TAG_NAME, "button")
+        black_toggle.click()
+        self.assertTrue(all(choice.is_selected() for choice in black_sizes))
+        self.assertEqual(black_toggle.text, "Clear all")
+        self.assertFalse(other_toggle.is_enabled())
+        self.assertEqual(navy_toggle.text, "Select All")
+
+        black_toggle.click()
+        self.assertTrue(all(not choice.is_selected() for choice in black_sizes))
+        self.assertEqual(black_toggle.text, "Select All")
+        self.assertTrue(other_toggle.is_enabled())
+        other_small = self.choice(other_black, "S")
+        other_small.click()
+        black_toggle.click()
+        self.assertFalse(small.is_selected())
+        self.assertTrue(all(choice.is_selected() for choice in black_sizes[1:]))
+        self.assertEqual(black_toggle.text, "Clear all")
+        self.assertTrue(other_small.is_selected())
 
     def test_mixed_reachout_disables_only_matching_sizes_and_requires_preview(self):
         self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}],

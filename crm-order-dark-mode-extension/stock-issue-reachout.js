@@ -206,7 +206,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
       group.append(legend, choices);
       body.append(group);
       const affected = [];
-      const row = { product, affected, replacement: null };
+      const row = { product, affected, sizeToggle: null, replacement: null };
       section.rows.push(row);
       if (!product.available_sizes?.length || !product.design_item_ids?.length || !product.total_quantity) {
         choices.textContent = "CRM did not provide the saved product and size details.";
@@ -220,6 +220,12 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
         const input = checkbox(label, choices, onChange);
         affected.push({ input, label, assignments: [stockReachoutAssignment(product, [label])] });
       }
+      row.sizeToggle = addButton("Select All", choices, () => {
+        const selectAll = !affected.some(({ input }) => input.checked);
+        for (const { input } of affected) input.checked = selectAll && !input.disabled;
+        onChange();
+      });
+      row.sizeToggle.className = "crm-stock-reachout-size-toggle";
       if (section.kind === "item") {
         row.replacement = detailInput("Suggested replacement product", group);
         row.replacement.parentElement.hidden = true;
@@ -341,9 +347,13 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
         choice.input.parentElement.title = owner ? "Assigned to " + owner.label : "";
       }
       for (const row of section.rows) {
+        if (!row.sizeToggle) continue;
+        const hasSelection = row.affected.some(({ input }) => input.checked);
+        row.sizeToggle.textContent = hasSelection ? "Clear all" : "Select All";
+        row.sizeToggle.disabled = busy || (!hasSelection && row.affected.every(({ input }) => input.disabled));
         if (!row.replacement) continue;
         row.replacement.disabled = busy;
-        row.replacement.parentElement.hidden = !row.affected.some(choice => choice.input.checked);
+        row.replacement.parentElement.hidden = !hasSelection;
       }
       if (section.detail) section.detail.disabled = busy;
     }

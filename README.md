@@ -49,6 +49,11 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Stock Issue size selection:** CRM Order Assistant **1.8.43** adds a
+  **Select All** / **Clear all** button to each product and color’s size group.
+  Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM orders.
+  See the [Stock Issue popup guide](crm-order-dark-mode-extension/README.md#stock-issue-reachout---1836).
+
 - **Stock Issue preview and wording:** CRM Order Assistant **1.8.38** queues
   single issues directly and previews combined emails. Under **Settings >
   Salesforce Template**, the combined template now lets you edit the sentences

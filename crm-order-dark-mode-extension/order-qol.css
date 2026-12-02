@@ -87,7 +87,7 @@
     border-radius: 5px;
   }
   .crm-stock-reachout-product legend { padding: 0 4px; font-weight: 600; }
-  .crm-stock-reachout-sizes { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .crm-stock-reachout-sizes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
   .crm-stock-reachout label.crm-stock-reachout-detail { display: grid; gap: 4px; margin: 4px 0 9px; }
   .crm-stock-reachout-detail input { width: min(100%, 360px); padding: 5px 8px; }
   .crm-stock-reachout-detail input[type="number"] { width: 110px; }
@@ -96,6 +96,11 @@
   .crm-stock-reachout-status:empty { display: none; }
   .crm-stock-reachout-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .crm-stock-reachout button { padding: 6px 10px; border: 1px solid #94a3b8; border-radius: 4px; font: inherit; }
+  .crm-stock-reachout button.crm-stock-reachout-size-toggle {
+    margin-inline-start: auto;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
   .crm-stock-reachout button:disabled { opacity: .6; }
   .crm-stock-reachout button.crm-stock-reachout-primary { background: #166534; color: #fff; border-color: #166534; }
   .crm-stock-reachout iframe {

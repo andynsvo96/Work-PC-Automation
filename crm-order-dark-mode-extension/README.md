@@ -1119,6 +1119,12 @@ CRM order page; the local Automation app does not need a restart.
 
 ## Stock Issue Reachout - 1.8.36
 
+Version **1.8.43** adds a button at the right of each product and color’s size
+group. **Select All** checks every size available for that issue. When any size
+is checked, **Clear all** clears the group. Reload CRM Order Assistant at
+`chrome://extensions` and refresh open CRM order pages. The local Automation app
+can stay running.
+
 Version **1.8.38** shows **Queue reachout** immediately for a single issue and
 keeps **Preview email** for combined reachouts. The dashboard’s combined
 template editor now shows fields for **[STOCK-ISSUES]** and **[CUSTOMER-REPLY]**
