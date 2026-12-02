@@ -72,7 +72,7 @@ function fixture(options = {}) {
       }
       events.push([command.op, page.id]);
       let result;
-      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 7 : 8, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
+      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 8 : 9, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
       if (command.op === "begin") {
         if (page.beginWait) await page.beginWait;
         if (page.failBegin) throw Error("Edit unavailable");

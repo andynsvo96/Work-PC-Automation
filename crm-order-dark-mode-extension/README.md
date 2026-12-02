@@ -15,6 +15,16 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Date edits with existing duplicate print areas - 1.8.40
+
+**All Orders editor** can apply **Due Date** and **Production Date** changes to
+orders with two existing **Front** print areas, such as zip hoodies with separate
+chest artwork. Both areas are preserved. Duplicate-location validation runs
+when the draft includes print-area edits for the order.
+
+After resolving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh the CRM order tabs. The local Automation app can stay running.
+
 ## Recheck slow shipping checks - 1.8.39
 
 In **All Orders editor**, **Apply changes** gives CRM up to two minutes per
@@ -579,8 +589,9 @@ top right, and the local-app connection status is at the top left.
    lists the exact order numbers and internal product-tab numbers it affects.
    Mixed methods stay unchanged until explicitly selected. Location swaps,
    **Add print area**, and removal with **× / Undo** use the existing All Tabs
-   model: additions fill only missing locations; duplicate final locations block
-   the batch. Artwork, dimensions, existing area notes, stock, sizes, and prices
+   model. Additions fill only missing locations. Duplicate final locations block
+   the batch when the order has staged print-area edits. Artwork, dimensions,
+   existing area notes, stock, sizes, and prices
    remain with their original tabs. Changing a location does not redraw or resize
    Design Studio artwork.
 4. Optionally enter **Add Sales Note**, **Add Production Note**, or **Add Art

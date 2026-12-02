@@ -132,7 +132,9 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
   Production Dates in **All Orders editor**. Earlier dates move forward to the
   selected day. Click a blue date button to clear its staged date. **Apply
   changes** starts date updates together and waits for CRM shipping checks before enabling
-  **Save All**. Reload the extension at `chrome://extensions` and refresh your
+  **Save All**. As of **1.8.40**, date-only edits can save orders with
+  existing duplicate print areas, including two Front areas on a zip hoodie.
+  Reload the extension at `chrome://extensions` and refresh your
   CRM order tabs after saving open edits. See the
   [order dates guide](crm-order-dark-mode-extension/README.md#bulk-order-dates---1820).
 

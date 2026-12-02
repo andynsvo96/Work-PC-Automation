@@ -360,6 +360,9 @@ session ends. See the [All Orders guide](../crm-order-dark-mode-extension/README
 for the workflow, permission/reload requirements, and local fixture checks.
 
 In 1.8.2, Apply performs the validation without a separate Preview button.
+As of 1.8.40, duplicate-location validation runs only for orders with staged
+print-area edits. Date-only drafts preserve existing layouts, including multiple
+Front areas on a single design tab.
 Starting with 1.8.39, bulk date edits wait up to two minutes for each CRM
 shipping check. **Recheck orders** checks pending edits in their original
 open editors without applying the batch again. These edits stay unsaved

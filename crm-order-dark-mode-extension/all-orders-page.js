@@ -242,7 +242,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 8, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 9, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: hasPendingEdits(ctx), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
@@ -305,7 +305,9 @@ var CRMAllOrdersPage = (() => {
   }
   function planned(ctx, draft) {
     const changes = Object.fromEntries(session.model.groups.map(group => [group.id, draft.changes[group.sourceKey] || {}]));
-    const plan = model.plan(session.model, changes, draft.additions, ctx.statics, ctx.resource);
+    const hasAreaEdits = draft.additions.length > 0 || Object.values(changes).some(change => change.location || change.method || change.remove);
+    // Existing layouts can have repeated locations, such as two Front areas on a zip hoodie.
+    const plan = hasAreaEdits ? model.plan(session.model, changes, draft.additions, ctx.statics, ctx.resource) : null;
     for (const kind of kinds) {
       const note = draft.notes[kind];
       if (!note.trim()) continue;
@@ -315,8 +317,9 @@ var CRMAllOrdersPage = (() => {
     return plan;
   }
   function summary(plan, draft, dates) {
-    return { changed: plan.edits.length, removed: plan.removes.length, added: plan.creates.length, tabs: plan.affectedTabs,
-      notes: kinds.filter(kind => draft.notes[kind].trim()), additions: Object.fromEntries(plan.additionTargets),
+    return { changed: plan?.edits.length ?? 0, removed: plan?.removes.length ?? 0, added: plan?.creates.length ?? 0,
+      tabs: plan?.affectedTabs ?? [], notes: kinds.filter(kind => draft.notes[kind].trim()),
+      additions: Object.fromEntries(plan?.additionTargets ?? []),
       dates: dates.changes.map(kind => dateLabels[kind]) };
   }
   function checkpoint(root) {
@@ -414,9 +417,11 @@ var CRMAllOrdersPage = (() => {
         const productionScope = dates.selectProduction ? window.angular.element(dateInput("production")).scope() : null;
         const productionBefore = productionScope?.scheduledPrintDate;
         try {
-          angularRun(ctx, () => model.apply(plan, { updateAreaTemplate: helper(ctx.scope, "updateAreaTemplate"),
-            updateAreaMethod: helper(ctx.scope, "updateAreaMethod"), addPrintArea: helper(ctx.scope, "addPrintArea"),
-            removePrintArea: helper(ctx.scope, "removePrintArea"), copy: value => window.angular.copy(value), equals: window.angular.equals }, ctx.resource));
+          if (plan) {
+            angularRun(ctx, () => model.apply(plan, { updateAreaTemplate: helper(ctx.scope, "updateAreaTemplate"),
+              updateAreaMethod: helper(ctx.scope, "updateAreaMethod"), addPrintArea: helper(ctx.scope, "addPrintArea"),
+              removePrintArea: helper(ctx.scope, "removePrintArea"), copy: value => window.angular.copy(value), equals: window.angular.equals }, ctx.resource));
+          }
           for (const kind of kinds) {
             const note = command.draft.notes[kind];
             if (!note.trim()) continue;
