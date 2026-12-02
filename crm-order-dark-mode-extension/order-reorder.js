@@ -1,0 +1,278 @@
+// MAIN world so the native editor and saved order can be checked in the CRM frame.
+(() => {
+  "use strict";
+  const statsSelector = "#order-info-panel research-prior-orders-button";
+  const relatedSelector = "#order-design-details .relatedOrders a[href]";
+  const historySelector = "#order-form-prior-orders .research-prior-orders-list-order > div:first-child > div > strong > a[href]";
+  const artSelector = "#order-notes-art-notes";
+  const approvalSelector = `${artSelector} artwork-auto-approval`;
+  const addNoteField = 'textarea[ng-model="order.getResource().addArtNotes"]';
+  const dialogSelector = '.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .ngdialog-content';
+  const visible = node => Boolean(node?.getClientRects().length && getComputedStyle(node).visibility === "visible");
+  const enabled = node => node && !node.disabled && !node.hasAttribute("disabled") && node.getAttribute("aria-disabled") !== "true";
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+  let current;
+  let timer;
+
+  function orderId(url) {
+    const path = /^\/app\/?$/.test(url.pathname) ? url.hash.replace(/^#!?\/?/, "/").split("?")[0] : url.pathname;
+    return path.match(/^\/order\/(\d{7})\/?$/)?.[1] || "";
+  }
+
+  function linkedOrder(link) {
+    const id = clean(link.textContent).match(/^#(\d{7})$/)?.[1];
+    if (!id) return "";
+    try {
+      const url = new URL(link.href, location.href);
+      return url.origin === location.origin && orderId(url) === id ? id : "";
+    } catch (_) { return ""; }
+  }
+
+  function view() {
+    const id = orderId(location);
+    if (current?.id !== id) {
+      current?.status?.remove();
+      current = id ? { id } : null;
+    }
+    const root = document.getElementById("view-orders-index");
+    if (!current || !root || !window.angular?.element) return null;
+    let scope;
+    try { scope = window.angular.element(root).scope(); } catch (_) { return null; }
+    for (let hops = 0; scope && hops < 12; hops++, scope = scope.$parent) {
+      const resource = scope.order?.getResource?.();
+      if (String(resource?.id) === id && typeof scope.saveOrder === "function") {
+        return { state: current, root, scope, resource };
+      }
+    }
+    return null;
+  }
+
+  function status(state, message, tone) {
+    const ctx = view();
+    if (ctx?.state !== state) return;
+    if (!state.status?.isConnected) {
+      state.status = document.createElement("div");
+      state.status.className = "crm-order-reorder-status";
+      state.status.setAttribute("role", "status");
+      ctx.root.append(state.status);
+    }
+    if (state.status.textContent !== message) state.status.textContent = message;
+    state.status.dataset.tone = tone;
+  }
+
+  function openHistory(ctx) {
+    if (visible(ctx.root.querySelector("#order-form-prior-orders"))) return true;
+    const stats = ctx.root.querySelector(statsSelector);
+    if (!visible(stats) || !enabled(stats)) return false;
+    stats.click();
+    return true;
+  }
+
+  function sync() {
+    timer = null;
+    if (document.querySelector(".crm-order-picker-toolbar")) return;
+    const ctx = view();
+    if (ctx && !ctx.state.autoOpened && openHistory(ctx)) ctx.state.autoOpened = true;
+  }
+
+  function schedule() {
+    if (timer == null) timer = setTimeout(sync, 60);
+  }
+
+  async function findInHistory(ctx, link, previousId) {
+    const { state } = ctx;
+    const search = state.search = {};
+    ctx.root.querySelectorAll(".crm-order-reorder-match").forEach(node => node.classList.remove("crm-order-reorder-match"));
+    if (!openHistory(ctx)) {
+      status(state, "Customer order history is unavailable for this order.", "review");
+      return;
+    }
+    state.autoOpened = true;
+    status(state, `Finding #${previousId} in customer history…`, "working");
+    const until = Date.now() + 12000;
+    while (Date.now() < until) {
+      const latest = view();
+      if (latest?.state !== state || state.search !== search) return;
+      const matches = [...latest.root.querySelectorAll(historySelector)]
+        .filter(candidate => visible(candidate) && linkedOrder(candidate) === previousId);
+      if (matches.length === 1) {
+        const [match] = matches;
+        link.classList.add("crm-order-reorder-match");
+        match.classList.add("crm-order-reorder-match");
+        match.scrollIntoView({ block: "center", inline: "nearest" });
+        match.focus({ preventScroll: true });
+        status(state, `Found #${previousId}. Select it in customer history to save an exact reorder.`, "success");
+        return;
+      }
+      await wait(150);
+    }
+    if (state.search === search) status(state, `Couldn't locate a unique #${previousId} in customer history.`, "review");
+  }
+
+  function nativeButton(ctx, action) {
+    const controls = [...ctx.root.querySelectorAll(`#main-header button[ng-click="${action}();"]`)].filter(visible);
+    return controls.length === 1 && enabled(controls[0]) ? controls[0] : null;
+  }
+
+  function approved(ctx) {
+    return [...ctx.root.querySelectorAll(`${approvalSelector} .approval-success[ng-show]`)]
+      .some(node => visible(node) && clean(node.textContent) === "YES");
+  }
+
+  function artHistory(ctx) {
+    const template = document.createElement("template");
+    template.innerHTML = String(ctx.resource.artNotes || "").replace(/<[^>]*>/g, " ");
+    return clean(template.content.textContent);
+  }
+
+  function busy(ctx) {
+    const { scope } = ctx;
+    return scope.UIBlocked || scope.saving || scope.savingOrder || scope.fileUploading || scope.isGettingShippingMethods?.();
+  }
+
+  function checkEditor(ctx) {
+    if ([...document.querySelectorAll(dialogSelector)].some(visible)) throw Error("Review the open CRM dialog.");
+    if (window.CRMAllOrdersPage?.ownsEditor(ctx.state.id) || window.__crmAllTabsHasPendingChanges?.()) {
+      throw Error("Finish the pending All Orders or All Tabs edits first.");
+    }
+    if (sessionStorage.getItem(`crm-order-process-active:${ctx.state.id}`) ||
+        sessionStorage.getItem(`crm-order-all-request:${ctx.state.id}`)) {
+      throw Error("Wait for the active order automation to finish.");
+    }
+  }
+
+  async function waitForOrder(state, ready, timeoutMessage) {
+    const until = Date.now() + 20000;
+    while (Date.now() < until) {
+      const ctx = view();
+      if (current !== state) throw Error("The current order changed.");
+      if (ctx && ready(ctx)) return ctx;
+      await wait(150);
+    }
+    throw Error(timeoutMessage);
+  }
+
+  function setNote(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function stageReorder(ctx, draft, note, needsNote) {
+    const inputs = [...ctx.root.querySelectorAll(`${artSelector} ${addNoteField}`)].filter(visible);
+    const input = inputs.length === 1 && enabled(inputs[0]) && !inputs[0].readOnly ? inputs[0] : null;
+    const checkbox = ctx.root.querySelector(`${approvalSelector} input[type="checkbox"][ng-model$=".artworkAutoApproval"]`);
+    const wasApproved = approved(ctx);
+    const save = nativeButton(ctx, "saveOrder");
+    if (!save) throw Error("CRM's Save Order button is unavailable.");
+    if (needsNote && (!input || input.value !== draft)) throw Error("Review the Art Notes draft and choose an editable Art Notes option.");
+    if (!wasApproved && (!visible(checkbox) || !enabled(checkbox) || checkbox.checked)) {
+      throw Error("CRM's Artwork Auto Approved checkbox is unavailable.");
+    }
+    const next = needsNote ? (draft.trim() ? `${draft}\n${note}` : note) : draft;
+    try {
+      if (needsNote) setNote(input, next);
+      if (String(ctx.resource.addArtNotes || "") !== next) throw Error("CRM did not accept the Art Notes draft.");
+      if (!wasApproved) checkbox.click();
+      if (!approved(ctx) || (visible(checkbox) && !checkbox.checked)) throw Error("CRM did not show Artwork Auto Approved as YES.");
+      checkEditor(ctx);
+      if (!enabled(save) || !visible(save) || busy(ctx) || view()?.resource !== ctx.resource) throw Error("CRM's editor changed before saving.");
+    } catch (error) {
+      if (needsNote && input.isConnected && input.value === next) setNote(input, draft);
+      if (!wasApproved && checkbox?.checked && visible(checkbox) && enabled(checkbox)) checkbox.click();
+      throw error;
+    }
+    return save;
+  }
+
+  function saveErrors() {
+    return new Map([...document.querySelectorAll(".alert-danger, .alert-error, .toast-error, .validation-summary-errors")]
+      .filter(visible).map(node => [node, clean(node.textContent)]));
+  }
+
+  async function saveReorder(ctx, previousId) {
+    const { state } = ctx;
+    if (state.needsReview) {
+      status(state, "Review the previous Save Order in CRM and refresh this tab before trying again.", "review");
+      return;
+    }
+    state.saving = true;
+    state.search = null;
+    let submitted = false;
+    try {
+      checkEditor(ctx);
+      if (busy(ctx)) throw Error("CRM is busy. Wait for the current action to finish.");
+      const note = `This is an EXACT reorder of ${previousId}. Please save old files in THIS order’s folder. ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.`;
+      const before = artHistory(ctx);
+      if (before.includes(note) && approved(ctx) && !ctx.scope.editMode) {
+        status(state, `Exact reorder of #${previousId} is already saved with Artwork Auto Approved.`, "success");
+        return;
+      }
+      status(state, `Saving exact reorder of #${previousId}…`, "working");
+      if (!ctx.scope.editMode) {
+        const edit = nativeButton(ctx, "editModeOn");
+        if (!edit) throw Error("CRM's Edit Order button is unavailable.");
+        edit.click();
+        ctx = await waitForOrder(state, latest => {
+          checkEditor(latest);
+          return latest.scope.editMode && !busy(latest) && nativeButton(latest, "saveOrder");
+        }, "CRM did not open a ready order editor.");
+      }
+      if (artHistory(ctx) !== before) throw Error("The Art Notes history changed while opening the editor.");
+      const draft = String(ctx.resource.addArtNotes || "");
+      const save = stageReorder(ctx, draft, note, !before.includes(note) && !clean(draft).includes(note));
+      const earlierErrors = saveErrors();
+      submitted = true;
+      save.click();
+      let verifiedResource;
+      await waitForOrder(state, latest => {
+        if ([...document.querySelectorAll(dialogSelector)].some(visible) ||
+            [...saveErrors()].some(([node, message]) => message && earlierErrors.get(node) !== message)) {
+          throw Error("CRM showed a dialog or error after Save Order.");
+        }
+        if (latest.scope.editMode || busy(latest)) return false;
+        const saved = artHistory(latest);
+        const verified = !latest.resource.addArtNotes && approved(latest) && saved.includes(note) &&
+          (!before || saved.includes(before)) && (!draft.trim() || saved.includes(clean(draft)));
+        const stable = verified && latest.resource === verifiedResource;
+        verifiedResource = verified ? latest.resource : null;
+        return stable;
+      }, "CRM did not confirm both the saved Art Note and Artwork Auto Approved.");
+      status(state, `Saved exact reorder of #${previousId} with Artwork Auto Approved.`, "success");
+    } catch (error) {
+      state.needsReview = submitted;
+      const suffix = submitted ? " Review this order in CRM before trying again." : "";
+      status(state, error.message + suffix, "review");
+    } finally {
+      state.saving = false;
+    }
+  }
+
+  document.addEventListener("click", event => {
+    if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+        !(event.target instanceof Element)) return;
+    const stats = event.target.closest(statsSelector);
+    const link = event.target.closest(`${relatedSelector}, ${historySelector}`);
+    if (!stats && !link) return;
+    const ctx = view();
+    if (!ctx?.root.contains(link || stats)) return;
+    if (stats) {
+      if (enabled(stats) && !event.target.closest(".customer-notes-wrapper, a, button, input, textarea")) ctx.state.autoOpened = true;
+      return;
+    }
+    const id = linkedOrder(link);
+    if (!id || id === ctx.state.id) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (ctx.state.saving) return;
+    if (link.matches(relatedSelector)) void findInHistory(ctx, link, id);
+    else void saveReorder(ctx, id);
+  }, true);
+
+  new MutationObserver(schedule).observe(document, { subtree: true, childList: true,
+    attributes: true, attributeFilter: ["class", "disabled", "aria-disabled", "hidden"] });
+  window.addEventListener("hashchange", schedule);
+  window.addEventListener("popstate", schedule);
+  schedule();
+})();

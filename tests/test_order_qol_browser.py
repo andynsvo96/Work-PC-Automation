@@ -33,12 +33,16 @@ class OrderQolBrowserTests(unittest.TestCase):
         if not driver_path:
             raise unittest.SkipTest("No local ChromeDriver for offline QOL browser checks.")
         fixture = (ROOT / "tests/fixtures/order_qol_crm.html").read_bytes()
+        reorder_fixture = (ROOT / "tests/fixtures/reorder_history_crm.html").read_bytes()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                route = urlsplit(self.path).path
+                request = urlsplit(self.path)
+                route = request.path
                 data, mime = fixture, "text/html; charset=utf-8"
-                if route.startswith("/extension/"):
+                if "history-fixture" in request.query.split("&"):
+                    data = reorder_fixture
+                elif route.startswith("/extension/"):
                     name = route.rsplit("/", 1)[-1]
                     data = (EXTENSION / name).read_bytes()
                     mime = "text/css" if name.endswith(".css") else "application/javascript" if name.endswith(".js") else mime
@@ -89,6 +93,91 @@ class OrderQolBrowserTests(unittest.TestCase):
     def wait_for_button(self):
         WebDriverWait(self.driver, 5).until(lambda d: d.find_elements(By.CSS_SELECTOR, "#crm-order-all-header button"))
         return self.driver.find_element(By.CSS_SELECTOR, "#crm-order-all-header button")
+
+    def show_reorder(self, flags=""):
+        self.driver.get(self.url + "/app?history-fixture" + flags + "#/order/1234567")
+        self.driver.execute_script("sessionStorage.removeItem('reorder-fixture-save');")
+        self.driver.refresh()
+        for name in ("dark-mode.css", "order-qol.css"):
+            self.driver.execute_script(
+                "const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
+                (EXTENSION / name).read_text(encoding="utf-8"),
+            )
+        self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8")
+            for name in ("all-tabs-model.js", "all-orders-page.js", "order-reorder.js")))
+
+    def history_link(self):
+        return WebDriverWait(self.driver, 5).until(lambda d: d.find_element(
+            By.CSS_SELECTOR, '#order-form-prior-orders a[href$="/1234501"]'))
+
+    def reorder_status(self, message):
+        return WebDriverWait(self.driver, 5).until(lambda d: message in d.find_element(
+            By.CSS_SELECTOR, ".crm-order-reorder-status").text)
+
+    def test_reorder_history_auto_opens_and_related_link_finds_the_exact_card(self):
+        self.show_reorder()
+        self.history_link()
+        self.driver.find_element(By.CSS_SELECTOR, "research-prior-orders-button").click()
+        self.assertEqual(self.driver.find_elements(By.ID, "order-form-prior-orders"), [])
+        self.driver.find_element(By.CSS_SELECTOR, ".relatedOrders a medium").click()
+        self.reorder_status("Found #1234501")
+        match = self.history_link()
+        self.assertIn("crm-order-reorder-match", match.get_attribute("class"))
+        self.assertEqual(match.value_of_css_property("background-color"), "rgba(255, 235, 59, 1)")
+        self.driver.execute_script("document.documentElement.classList.add('crm-order-dark-mode');")
+        self.assertEqual(match.value_of_css_property("color"), "rgba(23, 23, 23, 1)")
+        self.assertTrue(self.driver.execute_script(
+            "return document.activeElement === arguments[0] && document.querySelector('#order-form-prior-orders').scrollTop > 0;", match))
+        self.assertEqual(self.driver.execute_script("return calls;"),
+                         dict(history=2, links=0, edits=0, approvals=0, saves=0))
+
+    def test_reorder_history_leaves_disabled_customer_stats_closed(self):
+        self.show_reorder("&first")
+        self.driver.find_element(By.CSS_SELECTOR, ".relatedOrders a").click()
+        self.reorder_status("Customer order history is unavailable")
+        self.assertEqual(self.driver.find_elements(By.ID, "order-form-prior-orders"), [])
+        self.assertEqual(self.driver.execute_script("return calls.history;"), 0)
+
+    def test_exact_reorder_uses_native_editor_once_and_verifies_both_saved_values(self):
+        self.show_reorder()
+        link = self.history_link()
+        self.driver.execute_script("arguments[0].click();", link)
+        self.assertEqual(self.driver.execute_script("return calls.saves;"), 0)
+        link.click()
+        self.reorder_status("Saved exact reorder of #1234501")
+        self.history_link().click()
+        self.reorder_status("already saved with Artwork Auto Approved")
+        self.assertEqual(self.driver.execute_script("return calls;"),
+                         dict(history=1, links=1, edits=1, approvals=1, saves=1))
+        self.assertEqual(len(self.driver.window_handles), 1)
+        self.driver.refresh()
+        self.assertEqual(self.driver.find_element(By.ID, "saved-notes").text, "Keep the existing Art Note. "
+                         "This is an EXACT reorder of 1234501. Please save old files in THIS order’s folder. "
+                         "ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.")
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "artwork-auto-approval .approval-success").is_displayed())
+
+    def test_exact_reorder_preserves_existing_art_draft_and_checked_approval(self):
+        self.show_reorder("&edit&approved")
+        self.driver.find_element(By.CSS_SELECTOR, "textarea").send_keys("Keep my unsaved Art Note.")
+        self.history_link().click()
+        self.reorder_status("Saved exact reorder of #1234501")
+        self.assertIn("Keep my unsaved Art Note. This is an EXACT reorder", self.driver.find_element(By.ID, "saved-notes").text)
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 1])
+
+    def test_exact_reorder_respects_disabled_approval_and_stops_on_uncertain_save(self):
+        self.show_reorder("&edit&restricted")
+        self.history_link().click()
+        self.reorder_status("Artwork Auto Approved checkbox is unavailable")
+        self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, "textarea").get_property("value"), "")
+        self.assertEqual(self.driver.execute_script("return calls.saves;"), 0)
+
+        self.show_reorder("&fail")
+        self.history_link().click()
+        self.reorder_status("Review this order in CRM before trying again")
+        self.history_link().click()
+        self.reorder_status("Review the previous Save Order")
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[role="dialog"]').is_displayed())
+        self.assertEqual(self.driver.execute_script("return calls.saves;"), 1)
 
     def open_hidden_sections_popup(self):
         self.driver.switch_to.default_content()

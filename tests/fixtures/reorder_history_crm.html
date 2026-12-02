@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Offline reorder history</title>
+<style>
+  body { font: 16px Arial, sans-serif; margin: 24px; }
+  .ng-hide { display: none; }
+  research-prior-orders-button { display: block; width: 260px; padding: 12px; background: #6700bc; color: white; cursor: pointer; }
+  research-prior-orders-button[disabled] { background: #718093; }
+  research-prior-orders-list { display: block; }
+  .approval-success { background: #4f4; }
+  #order-form-prior-orders { float: left; width: 300px; height: 270px; overflow-y: auto; }
+  .research-prior-orders-list-order { height: 80px; margin: 5px; border: 1px solid #ccc; padding: 5px; }
+  #content { margin-left: 320px; }
+</style>
+<main id="view-orders-index">
+  <header id="main-header">
+    <button ng-click="editModeOn();">Edit Order</button>
+    <button ng-click="saveOrder();">Save Order</button>
+  </header>
+  <div id="order-info-panel">
+    <research-prior-orders-button ng-click="canUseResearchCenter() &amp;&amp; togglePriorOrders();">Orders: 12</research-prior-orders-button>
+  </div>
+  <div id="content">
+    <div id="order-design-details"><div class="relatedOrders">
+      <strong>Related Design Studio Orders</strong>
+      <a href="/app#/order/1234501" target="_blank"><medium>#1234501</medium></a>
+      <a href="/app#/order/1234502" target="_blank"><medium>#1234502</medium></a>
+    </div></div>
+    <div id="order-notes-art-notes">
+      <strong>Art Notes</strong>
+      <artwork-auto-approval>
+        <strong>Artwork Auto Approved?</strong>
+        <strong class="approval-success" ng-show="approval">YES</strong>
+        <strong ng-show="!approval">NO</strong>
+        <input type="checkbox" ng-model="ArtworkAutoApprovalController.ArtworkAutoApprovalService.artworkAutoApproval">
+      </artwork-auto-approval>
+      <div id="saved-notes"></div>
+      <textarea ng-model="order.getResource().addArtNotes"></textarea>
+      <textarea ng-model="order.getResource().addArtNotes" class="ng-hide" disabled></textarea>
+    </div>
+  </div>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const saved = JSON.parse(sessionStorage.getItem("reorder-fixture-save") || "null") ||
+    { artNotes: "Keep the existing Art Note.", approval: params.has("approved") };
+  const resource = { id: "1234567", artNotes: saved.artNotes, addArtNotes: "" };
+  const scope = { order: { getResource: () => resource }, editMode: params.has("edit"), savingOrder: false, saveOrder };
+  window.angular = { element: () => ({ scope: () => scope }) };
+  window.calls = { history: 0, links: 0, edits: 0, approvals: 0, saves: 0 };
+  const stats = document.querySelector("research-prior-orders-button");
+  const edit = document.querySelector('button[ng-click="editModeOn();"]');
+  const save = document.querySelector('button[ng-click="saveOrder();"]');
+  const note = document.querySelector("textarea");
+  const approval = document.querySelector('input[type="checkbox"]');
+  let approved = saved.approval;
+  if (params.has("first")) stats.setAttribute("disabled", "disabled");
+  if (params.has("restricted")) approval.disabled = true;
+  stats.onclick = () => {
+    if (stats.hasAttribute("disabled")) return;
+    const existing = document.getElementById("order-form-prior-orders");
+    if (existing) { existing.remove(); return; }
+    calls.history++;
+    const panel = document.createElement("div");
+    panel.id = "order-form-prior-orders";
+    document.getElementById("content").before(panel);
+    setTimeout(() => {
+      const list = document.createElement("research-prior-orders-list");
+      for (const id of ["1234567", "1234550", "1234540", "1234530", "1234520", "1234501"]) {
+        const card = document.createElement("div");
+        card.className = "research-prior-orders-list-order";
+        card.innerHTML = `<div><div><span>Order </span><strong><a href="/app#/order/${id}" target="_blank">#${id}</a></strong></div>Design preview</div>`;
+        list.append(card);
+      }
+      panel.append(list);
+    }, 220);
+  };
+  document.querySelector("main").addEventListener("click", event => {
+    if (!event.target.closest("a[href]")) return;
+    calls.links++;
+    event.preventDefault();
+  });
+  edit.onclick = () => { calls.edits++; scope.editMode = true; render(); };
+  save.onclick = saveOrder;
+  note.oninput = () => { resource.addArtNotes = note.value; };
+  approval.onchange = () => { calls.approvals++; approved = approval.checked; render(); };
+
+  function saveOrder() {
+    calls.saves++;
+    scope.savingOrder = true;
+    render();
+    setTimeout(() => {
+      scope.savingOrder = false;
+      if (params.has("fail")) {
+        document.querySelector("main").insertAdjacentHTML("beforeend", '<div role="dialog">Save error</div>');
+      } else {
+        if (resource.addArtNotes) resource.artNotes += "\n" + resource.addArtNotes;
+        resource.addArtNotes = "";
+        scope.editMode = false;
+        sessionStorage.setItem("reorder-fixture-save", JSON.stringify({ artNotes: resource.artNotes, approval: approved }));
+      }
+      render();
+    }, 180);
+  }
+
+  function render() {
+    edit.classList.toggle("ng-hide", scope.editMode);
+    save.classList.toggle("ng-hide", !scope.editMode);
+    save.disabled = scope.savingOrder;
+    note.classList.toggle("ng-hide", !scope.editMode);
+    note.value = resource.addArtNotes;
+    approval.classList.toggle("ng-hide", !scope.editMode);
+    approval.checked = approved;
+    document.querySelector('[ng-show="approval"]').classList.toggle("ng-hide", !approved);
+    document.querySelector('[ng-show="!approval"]').classList.toggle("ng-hide", approved);
+    document.querySelector("#saved-notes").textContent = resource.artNotes;
+  }
+  render();
+</script></html>

@@ -1,5 +1,5 @@
-// MAIN world, CRM only. Invoked exclusively by chrome.scripting from the popup's
-// coordinator; deliberately has no DOM-event, postMessage, or local-app bridge.
+// MAIN world, CRM only. The popup coordinator invokes execute via chrome.scripting.
+// Other order-page controls can read whether All Orders owns the editor.
 var CRMAllOrdersPage = (() => {
   "use strict";
   if (window.CRMAllOrdersPage) return window.CRMAllOrdersPage;
@@ -506,8 +506,15 @@ var CRMAllOrdersPage = (() => {
       throw Error("Unknown All Orders action.");
     } finally { writing = false; }
   }
-  return { async execute(command) {
-    try { return await execute(command); }
-    catch (error) { return { success: false, orderId: command.orderId, message: error.message }; }
-  } };
+  return {
+    ownsEditor(orderId) {
+      const ctx = context(orderId);
+      return Boolean(ctx && (writing ||
+        (ctx.scope.editMode && ctx.resource === session?.model.resource && session.phase !== "saved")));
+    },
+    async execute(command) {
+      try { return await execute(command); }
+      catch (error) { return { success: false, orderId: command.orderId, message: error.message }; }
+    }
+  };
 })();

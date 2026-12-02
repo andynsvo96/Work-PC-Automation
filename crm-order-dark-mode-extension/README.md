@@ -15,6 +15,23 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Exact reorders from customer history - 1.8.41
+
+The extension opens customer history when an order loads with the purple
+customer stats panel. Click an order number under **Related Design Studio
+Orders** to scroll to and highlight that order in the history on the left.
+
+Click an earlier order number in the left panel to append the exact-reorder
+Art Note to the current order, turn on **Artwork Auto Approved?**, and save.
+The extension enters **Edit Order** if needed. If the editor is already open,
+**Save Order** also saves your other changes in that editor. Saved Art Notes
+are preserved. Use Ctrl+click (Cmd+click on Mac) to open a previous order
+normally. If the save needs review, check the current order in CRM and refresh
+the tab before trying again.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
+order tabs. The local Automation app can stay running.
+
 ## Date edits with existing duplicate print areas - 1.8.40
 
 **All Orders editor** can apply **Due Date** and **Production Date** changes to
