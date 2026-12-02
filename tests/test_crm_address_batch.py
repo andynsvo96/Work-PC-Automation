@@ -9398,6 +9398,17 @@ class CrmAddressBatchWorkerTests(unittest.TestCase):
         self.assertTrue(assessment["street_match"])
         self.assertTrue(assessment["house_match"])
 
+    def test_validation_suffix_check_accepts_trace_abbreviation(self):
+        address = {
+            "address": "108 Example Trace",
+            "city": "Mesa",
+            "state": "Arizona",
+            "zip": "85201",
+        }
+        self.assertTrue(crm_validate_address._validation_candidate_has_compatible_suffix(
+            address, "108 EXAMPLE TRCE MESA AZ 85201-1234",
+        ))
+
     def test_assess_address_text_accepts_matching_zip_prefix_when_rest_matches(self):
         address = {
             "address": "257 Example Ave",

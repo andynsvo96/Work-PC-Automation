@@ -874,12 +874,20 @@ Click the modal button whose text contains:
 - `Save & Verify Address`
 - `Save and Verify Address`
 
-Then wait for the Address Validation result modal or an inline valid state.
+Then wait for the Address Validation result modal or an inline valid state. Find
+the candidate dialog by its title and Select button, since CRM can replace the
+shipping editor while opening the dialog.
 
 Handle outcomes:
 
 - Existing saved address: select it if it matches the current address.
-- Suggested validated address: select only if it matches closely enough.
+- Suggested validated address: select only if it matches closely enough. When
+  the worker infers a missing house number from Address (cont), it rejects
+  conflicting street suffixes and recognizes abbreviations such as Trace and
+  TRCE. If the popup has no selectable candidates
+  or none match, the manual-review report retains the original address without
+  needing to read the previous shipping editor. The next worker run loads this
+  change.
 - APO/FPO or override path: set validation override when allowed.
 - PO Box restrictions: apply `Issue - Shipping` for rush orders and for all Canadian orders, regardless of rush status. Other non-rush PO Boxes may use the allowed override path.
 

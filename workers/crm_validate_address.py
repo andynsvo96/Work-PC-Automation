@@ -277,6 +277,17 @@ FINAL_SAVE_BUTTON_SELECTORS = [
     (By.XPATH, ".//button[translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='save']"),
     (By.XPATH, ".//input[@type='submit' and translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='save']"),
 ]
+VALIDATION_SELECT_BUTTON_XPATH = ".//button[normalize-space()='select' or normalize-space()='Select']"
+VALIDATION_POPUP_SELECTORS = [
+    (
+        By.XPATH,
+        "//*[normalize-space(.)='Address Validation' or text()[normalize-space(.)='Address Validation']]"
+        "/ancestor::*[self::dialog or @role='dialog' or "
+        "contains(concat(' ', normalize-space(@class), ' '), ' modal-content ') or "
+        "contains(concat(' ', normalize-space(@class), ' '), ' modal ')]"
+        f"[{VALIDATION_SELECT_BUTTON_XPATH}][1]",
+    ),
+]
 GLOBAL_FINAL_SAVE_BUTTON_SELECTORS = [
     (By.XPATH, "//button[translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='save']"),
     (By.XPATH, "//input[@type='submit' and translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='save']"),
@@ -431,6 +442,7 @@ TEXT_TOKEN_MAP = {
     "PKY": "PKWY", "PKWY": "PKWY", "HWY": "HWY", "HIWAY": "HWY",
     "CIRCLE": "CIR", "CIR": "CIR", "CENTER": "CTR", "CENTRE": "CTR", "CTR": "CTR",
     "TRAIL": "TRL", "TRL": "TRL", "SQUARE": "SQ", "SQ": "SQ",
+    "TRACE": "TRCE", "TRACES": "TRCE",
     "ZERO": "0", "ONE": "1", "TWO": "2", "THREE": "3", "FOUR": "4", "FIVE": "5",
     "SIX": "6", "SEVEN": "7", "EIGHT": "8", "NINE": "9", "TEN": "10",
     "ELEVEN": "11", "TWELVE": "12",
@@ -438,7 +450,7 @@ TEXT_TOKEN_MAP = {
 
 STREET_SUFFIX_TOKENS = {
     "ST", "AVE", "RD", "DR", "CT", "LN", "BLVD", "TER", "PL", "PKWY", "HWY", "RT",
-    "WAY", "CIR", "CTR", "TRL", "SQ",
+    "WAY", "CIR", "CTR", "TRL", "SQ", "TRCE",
 }
 SECONDARY_ADDRESS_UNIT_TOKENS = {
     "APT", "APARTMENT", "UNIT", "STE", "SUITE", "FLOOR", "FL", "ROOM", "RM",
@@ -1458,6 +1470,13 @@ def _validation_candidate_primary_address_line(address_fields, candidate_text):
         if address_line:
             return address_line
     return ""
+
+
+def _validation_candidate_has_compatible_suffix(address_fields, candidate_text):
+    current_suffixes = _street_suffix_tokens(address_fields.get("address"))
+    option_tokens = _street_tokens_from_validation_candidate(address_fields, candidate_text)
+    option_suffixes = STREET_SUFFIX_TOKENS.intersection(option_tokens)
+    return not (current_suffixes and option_suffixes and current_suffixes.isdisjoint(option_suffixes))
 
 
 def _validation_street_matches(address_fields, comparison_text):
@@ -3857,10 +3876,6 @@ def _close_modal_with_generic_button(driver, modal):
 
 
 def _wait_for_validation_result(driver, shipping_modal, timeout=8):
-    validation_selectors = [
-        (By.XPATH, "//*[contains(normalize-space(.), 'Address Validation')]/ancestor::div[1]"),
-        (By.XPATH, "//div[contains(@class, 'modal') and .//*[contains(normalize-space(.), 'Address Validation')]]"),
-    ]
     error_selectors = [
         (By.XPATH, "//*[contains(normalize-space(.), 'There were some errors:')]/ancestor::div[1]"),
         (By.XPATH, "//*[contains(normalize-space(.), 'Please tell a manager')]/ancestor::div[1]"),
@@ -3870,8 +3885,12 @@ def _wait_for_validation_result(driver, shipping_modal, timeout=8):
     while time.time() < deadline:
         if _dismiss_business_warning_if_present(driver):
             continue
-        if _address_is_valid(shipping_modal):
-            return {"kind": "address_valid"}
+        try:
+            if _address_is_valid(shipping_modal):
+                return {"kind": "address_valid"}
+        except StaleElementReferenceException:
+            # CRM can replace the shipping editor while it opens the result popup.
+            pass
         error_modal = _visible_elements(driver, error_selectors)
         if error_modal:
             text = _normalize_space(error_modal[0].text)
@@ -3881,7 +3900,7 @@ def _wait_for_validation_result(driver, shipping_modal, timeout=8):
             if INVALID_FIELD_TEXT.lower() in lowered:
                 return {"kind": "invalid_field", "modal": error_modal[0], "message": text}
             return {"kind": "error", "modal": error_modal[0], "message": text}
-        validation_modal = _visible_elements(driver, validation_selectors)
+        validation_modal = _visible_elements(driver, VALIDATION_POPUP_SELECTORS)
         if validation_modal:
             return {"kind": "validation_popup", "modal": validation_modal[0]}
         time.sleep(0.2)
@@ -4228,10 +4247,6 @@ def _allow_override_after_no_candidates(address_fields):
 
 
 def _close_validation_popup_without_selecting(driver, validation_modal):
-    validation_selectors = [
-        (By.XPATH, "//*[contains(normalize-space(.), 'Address Validation')]/ancestor::div[1]"),
-        (By.XPATH, "//div[contains(@class, 'modal') and .//*[contains(normalize-space(.), 'Address Validation')]]"),
-    ]
     close_selectors = list(GENERIC_CLOSE_BUTTON_SELECTORS) + [
         (By.XPATH, ".//button[contains(@class, 'close')]"),
         (By.XPATH, ".//*[self::button or self::a or self::span][normalize-space()='×' or normalize-space()='x']"),
@@ -4241,24 +4256,20 @@ def _close_validation_popup_without_selecting(driver, validation_modal):
     def _wait_until_closed():
         deadline = time.time() + 2.5
         while time.time() < deadline:
-            if not _visible_elements(driver, validation_selectors):
-                return True
-            try:
-                if not validation_modal.is_displayed():
-                    return True
-            except StaleElementReferenceException:
-                return True
-            except Exception:
+            if not _visible_elements(driver, VALIDATION_POPUP_SELECTORS):
                 return True
             time.sleep(0.2)
-        return not _visible_elements(driver, validation_selectors)
+        return not _visible_elements(driver, VALIDATION_POPUP_SELECTORS)
 
-    for root in (validation_modal, driver):
-        for button in _visible_elements(root, close_selectors):
+    for button in _visible_elements(validation_modal, close_selectors):
+        try:
             text = _normalize_space(button.text).lower()
             if text and text not in {"cancel", "close", "×", "x"}:
                 continue
             _click_with_fallback(driver, button)
+            if _wait_until_closed():
+                return True
+        except StaleElementReferenceException:
             if _wait_until_closed():
                 return True
 
@@ -4725,7 +4736,7 @@ def _attempt_validation_candidate_selection(driver, shipping_modal, validation_m
 
     select_button = _wait_for_any(
         validation_modal,
-        [(By.XPATH, ".//button[normalize-space()='select' or normalize-space()='Select']")],
+        [(By.XPATH, VALIDATION_SELECT_BUTTON_XPATH)],
         timeout=6,
         condition="clickable",
     )
@@ -5624,6 +5635,7 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
         validation_modal = validation["modal"]
         candidates = _collect_validation_candidates(driver, validation_modal)
         if not candidates:
+            _close_validation_popup_without_selecting(driver, validation_modal)
             return _result_for(
                 order_id,
                 "validation_popup_empty",
@@ -5633,10 +5645,17 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
                 manual_review=True,
                 warnings=warnings,
                 original_address=original_address,
-                final_address=_extract_current_address(shipping_modal),
+                final_address=original_address,
             )
-        assessed_candidates = _assessed_validation_candidates(current_address, candidates)
-        best_candidate, saw_zip_plus4_only = _pick_validation_candidate(current_address, candidates)
+        matching_candidates = candidates
+        if recovered_street_number_from_cont:
+            # A number taken from Address (cont) is only a possible house number.
+            matching_candidates = [
+                candidate for candidate in candidates
+                if _validation_candidate_has_compatible_suffix(current_address, candidate["text"])
+            ]
+        assessed_candidates = _assessed_validation_candidates(current_address, matching_candidates)
+        best_candidate, saw_zip_plus4_only = _pick_validation_candidate(current_address, matching_candidates)
         postal_extension_bug_candidates = _postal_extension_bug_candidates(current_address, assessed_candidates)
         compact_runon_zip_plus4_override_line = _compact_runon_zip_plus4_override_line(
             current_address,
@@ -5763,7 +5782,7 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
                 manual_review=True,
                 warnings=warnings,
                 original_address=original_address,
-                final_address=_extract_current_address(shipping_modal),
+                final_address=original_address,
             )
         if (
             len(postal_extension_bug_candidates) == 1
@@ -5863,13 +5882,13 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
             return _result_for(
                 order_id,
                 "validated_candidate_mismatch",
-                "Skipped because the suggested validated address did not match the original shipping address closely enough.",
+                "CRM's address suggestions did not match the shipping address closely enough. Confirm the street and house number before retrying.",
                 success=False,
                 resolution="manual_review",
                 manual_review=True,
                 warnings=warnings,
                 original_address=original_address,
-                final_address=_extract_current_address(shipping_modal),
+                final_address=original_address,
             )
         validated_ready, use_scope_send = _attempt_validation_candidate_selection(
             driver,
