@@ -5521,10 +5521,8 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
 
     if validation["kind"] == "no_candidates":
         _close_modal_with_generic_button(driver, validation["modal"])
-        final_address = _merge_address_fields(_extract_current_address(shipping_modal), panel_address)
         warnings.append("Validator reported no address candidates.")
         if recovered_street_number_from_cont:
-            final_address["address_cont"] = ""
             return _handle_shipping_issue(
                 driver,
                 shipping_modal,
@@ -5534,8 +5532,9 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
                 dry_run=dry_run,
                 warnings=warnings,
                 original_address=original_address,
-                final_address=final_address,
+                final_address=original_address,
             )
+        final_address = _merge_address_fields(_extract_current_address(shipping_modal), panel_address)
         if had_valid_existing_modal_state and best_existing is not None:
             existing_result = _try_resolve_with_existing_address(
                 driver,
@@ -5650,9 +5649,11 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
         matching_candidates = candidates
         if recovered_street_number_from_cont:
             # A number taken from Address (cont) is only a possible house number.
+            inferred_house_number = _normalize_postal(recovered_street_number_from_cont)
             matching_candidates = [
                 candidate for candidate in candidates
-                if _validation_candidate_has_compatible_suffix(current_address, candidate["text"])
+                if _house_token(candidate["text"]) == inferred_house_number
+                and _validation_candidate_has_compatible_suffix(current_address, candidate["text"])
             ]
         assessed_candidates = _assessed_validation_candidates(current_address, matching_candidates)
         best_candidate, saw_zip_plus4_only = _pick_validation_candidate(current_address, matching_candidates)
@@ -5833,6 +5834,19 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
             if saw_zip_plus4_only:
                 warnings.append("Validator suggested a ZIP+4 variant, but no candidate met the full matching rules.")
             warnings.extend([candidate["text"] for candidate in candidates[:3]])
+            if recovered_street_number_from_cont:
+                warnings.append("CRM's suggestions did not confirm the house number inferred from Address (cont).")
+                return _handle_shipping_issue(
+                    driver,
+                    shipping_modal,
+                    order_id,
+                    MISSING_STREET_NUMBER_SALES_NOTE,
+                    "missing_street_number",
+                    dry_run=dry_run,
+                    warnings=warnings,
+                    original_address=original_address,
+                    final_address=original_address,
+                )
             current_po_box_profile = _classify_po_box_address(current_address)
             if current_po_box_profile.get("mixed_po_box_and_street") and _looks_clearly_valid_for_override(current_address):
                 warnings.append("Validator candidates changed the city or postal code for a mixed street/box address, so the original complete address was preserved with override.")

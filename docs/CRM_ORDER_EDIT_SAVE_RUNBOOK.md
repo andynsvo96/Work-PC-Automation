@@ -882,12 +882,14 @@ Handle outcomes:
 
 - Existing saved address: select it if it matches the current address.
 - Suggested validated address: select only if it matches closely enough. When
-  the worker infers a missing house number from Address (cont), it rejects
-  conflicting street suffixes and recognizes abbreviations such as Trace and
-  TRCE. If the popup has no selectable candidates
-  or none match, the manual-review report retains the original address without
-  needing to read the previous shipping editor. The next worker run loads this
-  change.
+  the worker infers a missing house number from Address (cont), a candidate
+  must start with that house number and have a compatible street suffix. The
+  worker recognizes abbreviations such as Trace and TRCE. If CRM reports no
+  candidates or the suggestions cannot confirm the inferred number, the worker
+  discards its address edits, saves the Sales Note **Incomplete shipping
+  address**, and applies **Issue - Shipping**. An empty popup or a mismatch on
+  an address that already had a house number goes to manual review with the
+  original address. The next worker run loads this change.
 - APO/FPO or override path: set validation override when allowed.
 - PO Box restrictions: apply `Issue - Shipping` for rush orders and for all Canadian orders, regardless of rush status. Other non-rush PO Boxes may use the allowed override path.
 
