@@ -15,6 +15,15 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Customer history on order load - 1.8.42
+
+Customer history opens automatically on orders with enabled purple customer
+stats, including when CRM takes longer to initialize the history button.
+Closing the panel manually keeps it closed for that visit.
+
+After resolving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order tabs. The local Automation app can stay running.
+
 ## Exact reorders from customer history - 1.8.41
 
 The extension opens customer history when an order loads with the purple

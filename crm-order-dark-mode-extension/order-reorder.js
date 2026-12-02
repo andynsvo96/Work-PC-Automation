@@ -2,8 +2,11 @@
 (() => {
   "use strict";
   const statsSelector = "#order-info-panel research-prior-orders-button";
+  const historyPanelSelector = "#order-form-prior-orders";
   const relatedSelector = "#order-design-details .relatedOrders a[href]";
-  const historySelector = "#order-form-prior-orders .research-prior-orders-list-order > div:first-child > div > strong > a[href]";
+  const historySelector = `${historyPanelSelector} .research-prior-orders-list-order > div:first-child > div > strong > a[href]`;
+  const historyRetryMs = 500;
+  const historyStartupMs = 30000;
   const artSelector = "#order-notes-art-notes";
   const approvalSelector = `${artSelector} artwork-auto-approval`;
   const addNoteField = 'textarea[ng-model="order.getResource().addArtNotes"]';
@@ -29,11 +32,11 @@
     } catch (_) { return ""; }
   }
 
-  function view() {
+  function view(needsEditor = true) {
     const id = orderId(location);
     if (current?.id !== id) {
       current?.status?.remove();
-      current = id ? { id } : null;
+      current = id ? { id, historyStartupUntil: Date.now() + historyStartupMs } : null;
     }
     const root = document.getElementById("view-orders-index");
     if (!current || !root || !window.angular?.element) return null;
@@ -41,7 +44,7 @@
     try { scope = window.angular.element(root).scope(); } catch (_) { return null; }
     for (let hops = 0; scope && hops < 12; hops++, scope = scope.$parent) {
       const resource = scope.order?.getResource?.();
-      if (String(resource?.id) === id && typeof scope.saveOrder === "function") {
+      if (String(resource?.id) === id && (!needsEditor || typeof scope.saveOrder === "function")) {
         return { state: current, root, scope, resource };
       }
     }
@@ -61,19 +64,39 @@
     state.status.dataset.tone = tone;
   }
 
-  function openHistory(ctx) {
-    if (visible(ctx.root.querySelector("#order-form-prior-orders"))) return true;
+  function historyRequested(ctx) {
+    return ctx.scope.showPriorOrders === true || ctx.root.classList.contains("showPriorOrders") ||
+      visible(ctx.root.querySelector(historyPanelSelector));
+  }
+
+  function requestHistory(ctx) {
+    if (historyRequested(ctx)) return true;
     const stats = ctx.root.querySelector(statsSelector);
     if (!visible(stats) || !enabled(stats)) return false;
-    stats.click();
+    if (document.querySelector(".crm-order-picker-toolbar")) return true;
+    const now = Date.now();
+    if (now >= (ctx.state.nextHistoryClick || 0)) {
+      ctx.state.nextHistoryClick = now + historyRetryMs;
+      stats.click();
+    }
     return true;
   }
 
   function sync() {
     timer = null;
-    if (document.querySelector(".crm-order-picker-toolbar")) return;
-    const ctx = view();
-    if (ctx && !ctx.state.autoOpened && openHistory(ctx)) ctx.state.autoOpened = true;
+    const ctx = view(false);
+    if (!current || current.autoOpened) return;
+    if (ctx) {
+      if (visible(ctx.root.querySelector(historyPanelSelector))) {
+        current.autoOpened = true;
+        return;
+      }
+      requestHistory(ctx);
+    }
+    // CRM can finish linking the control without changing the DOM. A click
+    // only counts after the panel is visible, and a native open in progress
+    // must settle before another toggle.
+    if (Date.now() < current.historyStartupUntil) timer = setTimeout(sync, historyRetryMs);
   }
 
   function schedule() {
@@ -84,19 +107,20 @@
     const { state } = ctx;
     const search = state.search = {};
     ctx.root.querySelectorAll(".crm-order-reorder-match").forEach(node => node.classList.remove("crm-order-reorder-match"));
-    if (!openHistory(ctx)) {
+    if (!requestHistory(ctx)) {
       status(state, "Customer order history is unavailable for this order.", "review");
       return;
     }
-    state.autoOpened = true;
     status(state, `Finding #${previousId} in customer history…`, "working");
     const until = Date.now() + 12000;
     while (Date.now() < until) {
       const latest = view();
       if (latest?.state !== state || state.search !== search) return;
+      requestHistory(latest);
       const matches = [...latest.root.querySelectorAll(historySelector)]
         .filter(candidate => visible(candidate) && linkedOrder(candidate) === previousId);
       if (matches.length === 1) {
+        state.autoOpened = true;
         const [match] = matches;
         link.classList.add("crm-order-reorder-match");
         match.classList.add("crm-order-reorder-match");
@@ -255,10 +279,16 @@
     const stats = event.target.closest(statsSelector);
     const link = event.target.closest(`${relatedSelector}, ${historySelector}`);
     if (!stats && !link) return;
-    const ctx = view();
+    const ctx = view(!stats);
     if (!ctx?.root.contains(link || stats)) return;
     if (stats) {
-      if (enabled(stats) && !event.target.closest(".customer-notes-wrapper, a, button, input, textarea")) ctx.state.autoOpened = true;
+      if (enabled(stats) && !event.target.closest(".customer-notes-wrapper, a, button, input, textarea")) {
+        if (historyRequested(ctx)) {
+          ctx.state.autoOpened = true;
+          ctx.state.search = null;
+        }
+        ctx.state.nextHistoryClick = Date.now() + historyRetryMs;
+      }
       return;
     }
     const id = linkedOrder(link);
@@ -274,5 +304,6 @@
     attributes: true, attributeFilter: ["class", "disabled", "aria-disabled", "hidden"] });
   window.addEventListener("hashchange", schedule);
   window.addEventListener("popstate", schedule);
+  document.addEventListener("visibilitychange", schedule);
   schedule();
 })();

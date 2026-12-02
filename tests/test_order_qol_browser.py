@@ -40,7 +40,10 @@ class OrderQolBrowserTests(unittest.TestCase):
                 request = urlsplit(self.path)
                 route = request.path
                 data, mime = fixture, "text/html; charset=utf-8"
-                if "history-fixture" in request.query.split("&"):
+                if route == "/reorder-startup-fixture":
+                    data = (b'<iframe id="crm" style="width:100%;height:900px" '
+                            b'src="/app?history-fixture&amp;late-stats&amp;late-panel#/order/1234567"></iframe>')
+                elif "history-fixture" in request.query.split("&"):
                     data = reorder_fixture
                 elif route.startswith("/extension/"):
                     name = route.rsplit("/", 1)[-1]
@@ -137,6 +140,33 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.reorder_status("Customer order history is unavailable")
         self.assertEqual(self.driver.find_elements(By.ID, "order-form-prior-orders"), [])
         self.assertEqual(self.driver.execute_script("return calls.history;"), 0)
+
+    def test_reorder_history_retries_a_startup_click_until_the_panel_opens(self):
+        script = self.driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
+            "source": (EXTENSION / "order-reorder.js").read_text(encoding="utf-8"),
+        })
+        self.addCleanup(self.driver.execute_cdp_cmd, "Page.removeScriptToEvaluateOnNewDocument", script)
+        self.driver.get(self.url + "/reorder-startup-fixture")
+        self.driver.switch_to.frame("crm")
+        self.history_link()
+        self.assertEqual(self.driver.execute_script("return calls.history;"), 1)
+        self.driver.find_element(By.CSS_SELECTOR, "research-prior-orders-button").click()
+        # A native close must stay closed even after a retry would have fired.
+        self.assertTrue(self.driver.execute_async_script("""
+            const done = arguments[0];
+            setTimeout(() => done(!document.getElementById("order-form-prior-orders") && calls.history === 1), 1100);
+        """))
+        self.driver.switch_to.default_content()
+        self.driver.refresh()
+        self.driver.switch_to.frame("crm")
+        self.history_link()
+        self.assertEqual(self.driver.execute_script("return calls.history;"), 1)
+        self.driver.switch_to.default_content()
+
+    def test_reorder_history_auto_opens_when_the_order_has_no_edit_access(self):
+        self.show_reorder("&readonly")
+        self.history_link()
+        self.assertEqual(self.driver.execute_script("return calls.history;"), 1)
 
     def test_exact_reorder_uses_native_editor_once_and_verifies_both_saved_values(self):
         self.show_reorder()

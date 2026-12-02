@@ -52,14 +52,40 @@
   const save = document.querySelector('button[ng-click="saveOrder();"]');
   const note = document.querySelector("textarea");
   const approval = document.querySelector('input[type="checkbox"]');
+  const root = document.getElementById("view-orders-index");
   let approved = saved.approval;
+  let statsReady = !params.has("late-stats");
+  let statsLoading = false;
+  if (params.has("readonly")) delete scope.saveOrder;
   if (params.has("first")) stats.setAttribute("disabled", "disabled");
   if (params.has("restricted")) approval.disabled = true;
   stats.onclick = () => {
+    if (!statsReady) {
+      // The native guard can ignore the first click while customer stats load.
+      // Readiness can change without a DOM mutation.
+      if (!statsLoading) {
+        statsLoading = true;
+        setTimeout(() => { statsReady = true; }, 700);
+      }
+      return;
+    }
     if (stats.hasAttribute("disabled")) return;
-    const existing = document.getElementById("order-form-prior-orders");
-    if (existing) { existing.remove(); return; }
+    scope.showPriorOrders = !scope.showPriorOrders;
+    root.classList.toggle("showPriorOrders", scope.showPriorOrders);
+    if (!scope.showPriorOrders) {
+      document.getElementById("order-form-prior-orders")?.remove();
+      return;
+    }
     calls.history++;
+    if (params.has("late-panel")) {
+      setTimeout(renderHistory, 900);
+    } else {
+      renderHistory();
+    }
+  };
+
+  function renderHistory() {
+    if (!scope.showPriorOrders) return;
     const panel = document.createElement("div");
     panel.id = "order-form-prior-orders";
     document.getElementById("content").before(panel);
@@ -73,7 +99,7 @@
       }
       panel.append(list);
     }, 220);
-  };
+  }
   document.querySelector("main").addEventListener("click", event => {
     if (!event.target.closest("a[href]")) return;
     calls.links++;
