@@ -194,7 +194,7 @@ var CRMAllOrdersPage = (() => {
       }
     }
   }
-  async function applyDates(ctx, plan) {
+  function applyDates(ctx, plan) {
     if (plan.changes.includes("due")) {
       const input = dateInput("due");
       if (!input) throw Error("CRM's native Due Date control became unavailable.");
@@ -219,11 +219,7 @@ var CRMAllOrdersPage = (() => {
         nativeModel.$render();
       });
     }
-    if (plan.changes.length) {
-      const settled = await stable(ctx.orderId, value => value.scope.editMode && !busy(value));
-      if (settled.resource !== ctx.resource) throw Error("CRM replaced the native order editor while applying the dates.");
-    }
-    verifyDates(ctx, plan.target);
+    if (!plan.changes.length || !busy(ctx)) verifyDates(ctx, plan.target);
   }
   function describe(ctx, area) {
     return model.clean(area.description || area.printAreaDescription || area.printArea?.description || area.printAreaTemplate?.description || helper(ctx.scope, "setPrintAreaTemplateDescription")?.(area));
@@ -246,7 +242,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 7, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 8, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: hasPendingEdits(ctx), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
@@ -346,6 +342,31 @@ var CRMAllOrdersPage = (() => {
       items: serialize(design.designItems), areas: active(design.printAreas).map(area => ({ location: describe(ctx, area), method: method(ctx, area),
         protected: serialize(protectedArea(area)) })) })) };
   }
+  function finishApply(ctx, target, summary, changedDates) {
+    if (serialize(savedNoteFields(ctx.resource)) !== session.savedNotes) throw Error("CRM changed existing notes while adding a draft.");
+    session.expected = target;
+    session.changedDates = changedDates;
+    session.phase = "applied";
+    session.version = serialize(ctx.resource);
+    delete session.pendingApply;
+    return { success: true, expected: target, summary, dateWarning: changedDates && hasDialog() };
+  }
+  function applyStatus(command) {
+    const ctx = context(command.orderId);
+    if (!ctx || session?.batchId !== command.batchId || session.phase !== "applying" ||
+        !ctx.scope.editMode || ctx.resource !== session.model.resource) {
+      throw Error("The original CRM editor is no longer available. Review this order.");
+    }
+    if (busy(ctx)) return { success: true, pending: true };
+    const { target, designs, summary } = session.pendingApply;
+    verifyDates(ctx, target.dates);
+    if (serialize(ctx.resource.designs) !== designs ||
+        kinds.some(kind => String(ctx.resource[field(kind)] || "") !== (target.notes[kind].trim() ? target.notes[kind] : "")) ||
+        window.__crmAllTabsHasPendingChanges?.()) {
+      throw Error("Products, print areas, or notes changed while CRM was checking shipping. Review this order.");
+    }
+    return finishApply(ctx, target, summary, true);
+  }
   function verify(ctx, target) {
     if (ctx.scope.editMode || busy(ctx)) throw Error("The order still has an open editor or save in progress. Its page has not been refreshed.");
     const actual = expected(ctx, target.notes, target.before);
@@ -405,14 +426,15 @@ var CRMAllOrdersPage = (() => {
             input.dispatchEvent(new Event("change", { bubbles: true }));
             if (ctx.resource[field(kind)] !== note) throw Error(`CRM did not accept the new ${kind} note.`);
           }
-          await applyDates(ctx, dates);
-          if (serialize(savedNoteFields(ctx.resource)) !== session.savedNotes) throw Error("CRM changed existing notes while adding a draft.");
-          session.expected = expected(ctx, command.draft.notes, session.before, dates.target);
-          session.changedDates = dates.changes.length > 0;
-          session.phase = "applied";
-          session.version = serialize(ctx.resource);
-          return { success: true, expected: session.expected, summary: details,
-            dateWarning: session.changedDates && hasDialog() };
+          applyDates(ctx, dates);
+          const target = expected(ctx, command.draft.notes, session.before, dates.target);
+          if (dates.changes.length) {
+            session.pendingApply = { target, designs: serialize(ctx.resource.designs), summary: details };
+            session.version = serialize(ctx.resource);
+            session.phase = "applying";
+            return { success: true, pending: true };
+          }
+          return finishApply(ctx, target, details, false);
         } catch (error) {
           if (context(command.orderId)?.resource !== ctx.resource || busy(ctx)) throw error;
           angularRun(ctx, () => {
@@ -429,6 +451,7 @@ var CRMAllOrdersPage = (() => {
           throw Error(`${error.message} This order's unsaved batch changes were rolled back.`);
         }
       }
+      if (command.op === "apply-status") return applyStatus(command);
       if (command.op === "save") {
         owned(command, "applied");
         if (session.skipSave) throw Error("This order has no changes to save.");

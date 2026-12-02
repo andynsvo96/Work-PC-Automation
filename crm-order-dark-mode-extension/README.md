@@ -15,6 +15,18 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Recheck slow shipping checks - 1.8.39
+
+In **All Orders editor**, **Apply changes** gives CRM up to two minutes per
+order to finish the shipping check triggered by a bulk date change. Orders that
+reach the limit stay pending with their unsaved edits in place. Select **Recheck
+orders** to check those same open editors again. It reads the current CRM state
+without reapplying the draft, saving, or refreshing tabs. Once all included
+orders finish applying, review any CRM dialogs and use **Save All**.
+
+After resolving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh the CRM order tabs. The local Automation app can stay running.
+
 ## Supplier links in Edit Order - 1.8.35
 
 In **Edit Order**, **Check Stock** shows **S&S / Sanmar** for the selected

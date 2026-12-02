@@ -249,14 +249,18 @@ function renderButtons() {
   const busy = state.busy || localRequest;
   const selected = state.orders.filter(order => order.selected);
   const editable = ["prepared", "previewed"].includes(state.phase);
+  const pendingApply = selected.some(order => order.status === "apply-pending");
   byId("scan").disabled = busy;
   byId("order-all").disabled = busy;
   byId("edit").disabled = busy || !selected.length || !["scanned", "prepared"].includes(state.phase) || selected.every(order => order.status === "prepared");
   byId("apply").disabled = busy || !selected.length || !editable || !hasChanges(state.draft) || selected.some(order => order.status !== "prepared");
+  byId("apply").hidden = pendingApply;
+  byId("recheck").hidden = !pendingApply;
+  byId("recheck").disabled = busy || !pendingApply;
   byId("save").disabled = busy || !selected.length || state.phase !== "applied";
   byId("discard").disabled = busy || !editable || !hasChanges(state.draft);
   byId("cancel").disabled = busy || !selected.length || !["prepared", "previewed", "applied", "review"].includes(state.phase);
-  byId("verify").disabled = busy || !selected.some(order => order.expected && order.status !== "verified");
+  byId("verify").disabled = busy || pendingApply || !selected.some(order => order.expected && order.status !== "verified");
   byId("add").disabled = busy || !selected.length || !editable;
   byId("expand").disabled = localRequest;
   for (const kind of noteKinds) byId("note-" + kind).disabled = busy || !selected.length || !editable;
@@ -321,7 +325,7 @@ function render() {
   document.querySelector(".orders-scroll").scrollTop = scroll;
 }
 
-for (const [id, name] of Object.entries({ scan: "scan", edit: "prepare", "order-all": "order-all", expand: "expand", apply: "apply", save: "save", cancel: "cancel", verify: "verify" })) {
+for (const [id, name] of Object.entries({ scan: "scan", edit: "prepare", "order-all": "order-all", expand: "expand", apply: "apply", recheck: "recheck", save: "save", cancel: "cancel", verify: "verify" })) {
   byId(id).addEventListener("click", () => action(name));
 }
 byId("add").addEventListener("click", () => {

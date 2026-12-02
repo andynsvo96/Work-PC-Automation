@@ -121,6 +121,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
   `chrome://extensions` and refresh the CRM order tabs. The local app can stay running.
   See the [Save All guide](crm-order-dark-mode-extension/README.md#slow-order-saves---1822).
 
+- **Recheck slow shipping checks:** In CRM Order Assistant **1.8.39**,
+  **Apply changes** waits up to two minutes per order after a bulk date edit.
+  Use **Recheck orders** to check pending orders without reapplying the draft.
+  After resolving open edits, reload the extension at `chrome://extensions` and
+  refresh the CRM order tabs. The local app can stay running.
+  See the [shipping check guide](crm-order-dark-mode-extension/README.md#recheck-slow-shipping-checks---1839).
+
 - **Bulk order dates:** CRM Order Assistant **1.8.20** fills blank Due Dates and
   Production Dates in **All Orders editor**. Earlier dates move forward to the
   selected day. Click a blue date button to clear its staged date. **Apply

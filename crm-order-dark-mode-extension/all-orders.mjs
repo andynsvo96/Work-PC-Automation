@@ -2,8 +2,9 @@ import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl,
 import { assertStockIdle, runWindowOrderAll } from "./window-order-all.mjs";
 
 export const EDITOR_PREFIX = "crm-all-orders-editor:";
-const saveWaitMs = 120000;
-const savePollMs = 1000;
+const nativeWaitMs = 120000;
+const nativePollMs = 1000;
+const pendingApplyMessage = "CRM is still checking shipping. Select Recheck orders when it finishes.";
 const pendingSaveMessage = "Waiting for CRM to confirm this save. Select Check save status to see the latest result.";
 const pendingBatchMessage = "Some saves are still unconfirmed. Select Check save status to see the latest results.";
 
@@ -176,7 +177,7 @@ export class AllOrdersController {
       await this.persist(state);
       return structuredClone(state);
     }
-    if (!["scan", "prepare", "preview", "apply", "save", "verify", "cancel", "order-all"].includes(action)) throw Error("Unknown All Orders action.");
+    if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all"].includes(action)) throw Error("Unknown All Orders action.");
     if (action === "order-all") {
       await assertStockIdle(this, state);
       state.stock = { id: this.id(), phase: "ordering", orders: [], message: "Reading stock on all orders in this window…" };
@@ -189,12 +190,16 @@ export class AllOrdersController {
     }
     if (["preview", "apply"].includes(action) && !["prepared", "previewed"].includes(state.phase)) throw Error("Enter Edit Order on every included order first.");
     if (["preview", "apply"].includes(action) && !hasChanges(state.draft)) throw Error("Choose a date or print-area change, or enter a new note.");
+    const pendingApply = this.selected(state).some(order => order.status === "apply-pending");
+    if (action === "recheck" && !pendingApply) throw Error("No included orders are waiting for a CRM shipping check.");
+    if (action === "verify" && pendingApply) throw Error("Recheck the pending edits before checking saves.");
     if (action === "save" && state.phase !== "applied") throw Error("Apply and review the changes before Save All.");
     if (!["scan", "order-all"].includes(action) && !state.orders.some(order => order.selected)) throw Error("Select at least one CRM order.");
     state.busy = true;
     state.operation = action;
     if (action !== "order-all") state.message = ({ scan: "Reading orders in this window…", prepare: "Opening native Edit Order on the included orders…",
-      preview: "Validating every order…", apply: "Applying changes to the native editors…", save: "Saving orders through CRM…",
+      preview: "Validating every order…", apply: "Applying changes to the native editors…",
+      recheck: "Rechecking pending CRM shipping checks…", save: "Saving orders through CRM…",
       verify: "Checking saved orders without submitting any changes…", cancel: "Canceling unsaved edits through CRM…" })[action];
     await this.persist(state);
     const task = Promise.resolve().then(() => this.run(state, action)).catch(error => {
@@ -259,7 +264,7 @@ export class AllOrdersController {
     if (found.length !== 1) throw Error("The CRM order frame is missing or ambiguous. Reload the extension, refresh the order page, and scan again.");
     const response = found[0].result;
     if (response.success !== true) throw Error(response.message || "CRM rejected the action. Review this order.");
-    if (discover && response.adapterVersion !== 7) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
+    if (discover && response.adapterVersion !== 8) throw Error("Refresh this CRM order page to load the updated All Orders controls, then scan again.");
     if (discover) { order.frameId = found[0].frameId; order.documentId = found[0].documentId; }
     return response;
   }
@@ -330,16 +335,21 @@ export class AllOrdersController {
     order.message = "Current page values match the applied changes. No refresh was requested.";
   }
 
-  async waitForSave(order, state) {
-    const until = Date.now() + saveWaitMs;
-    let result = await this.execute(order, state, { op: "save" });
+  async waitForNativeStatus(order, state, command) {
+    const until = Date.now() + nativeWaitMs;
+    let result = await this.execute(order, state, command);
     // Short read-only calls let the service worker monitor slow tabs after the popup closes.
     while (result.pending) {
       const remaining = until - Date.now();
       if (remaining <= 0) break;
-      await this.sleep(Math.min(savePollMs, remaining));
-      result = await this.execute(order, state, { op: "save-status" });
+      await this.sleep(Math.min(nativePollMs, remaining));
+      result = await this.execute(order, state, { op: command.op + "-status" });
     }
+    return result;
+  }
+
+  async waitForSave(order, state) {
+    const result = await this.waitForNativeStatus(order, state, { op: "save" });
     if (result.pending) {
       order.status = "save-pending";
       order.message = pendingSaveMessage;
@@ -372,6 +382,42 @@ export class AllOrdersController {
     try { await this.execute(order, state, { op: "cancel", unchangedOnly }); }
     catch (error) { if (!error.transportLost) throw error; }
     await this.confirmCanceled(order, state);
+  }
+
+  async applyOrder(order, state, recheck = false) {
+    try {
+      const result = recheck ? await this.execute(order, state, { op: "apply-status" }) :
+        await this.waitForNativeStatus(order, state, { op: "apply", draft: state.draft });
+      if (result.pending) {
+        order.status = "apply-pending";
+        order.message = pendingApplyMessage;
+      } else {
+        order.expected = result.expected;
+        order.skipSave = result.skipSave === true;
+        order.status = "applied";
+        order.message = order.skipSave ? "No changes needed. This order will be skipped." :
+          result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
+          "Applied to the native editor; not saved yet.";
+      }
+    } catch (error) {
+      order.status = "review";
+      order.message = error.message;
+    }
+    await this.persist(state);
+  }
+
+  finishApplying(state, orders) {
+    if (orders.some(order => order.status === "apply-pending")) {
+      state.phase = "review";
+      state.message = "Some shipping checks are still pending. Select Recheck orders to see the latest results.";
+    } else if (orders.some(order => order.status !== "applied")) {
+      state.phase = "review";
+      state.message = "Some edits need review. Inspect the affected orders or cancel the unsaved batch.";
+    } else {
+      state.phase = "applied";
+      state.message = orders.every(order => order.skipSave) ? "No orders need changes. Choose Save All to close the batch." :
+        "Changes are applied to the native editors. Save All to keep them.";
+    }
   }
 
   async run(state, action) {
@@ -413,46 +459,32 @@ export class AllOrdersController {
         state.message = "Every included order validates. Review the affected orders and tabs, then Apply changes.";
         return;
       }
-      const applyOrder = async order => {
-        try {
-          const result = await this.execute(order, state, { op: "apply", draft: state.draft });
-          order.expected = result.expected;
-          order.skipSave = result.skipSave === true;
-          order.status = "applied";
-          order.message = order.skipSave ? "No changes needed. This order will be skipped." :
-            result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
-            "Applied to the native editor; not saved yet.";
-        } catch (error) {
-          order.status = "review";
-          order.message = error.message;
-        }
-        await this.persist(state);
-      };
       if (state.draft.dates?.due || state.draft.dates?.production) {
         // Record every intent before starting native edits. A production date
         // can trigger a shipping-method check, including when restored after a due date change.
         for (const order of orders) order.status = "applying";
         state.message = "Applying dates and waiting for CRM shipping checks…";
         await this.persist(state);
-        const outcomes = await Promise.allSettled(orders.map(applyOrder));
+        const outcomes = await Promise.allSettled(orders.map(order => this.applyOrder(order, state)));
         const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
         if (recordingFailure) throw recordingFailure.reason;
       } else {
         for (const order of orders) {
           order.status = "applying";
           await this.persist(state);
-          await applyOrder(order);
+          await this.applyOrder(order, state);
           if (order.status === "review") break;
         }
       }
-      if (orders.some(order => order.status === "review")) {
-        state.phase = "review";
-        state.message = "Some edits need review. Inspect the affected orders or cancel the unsaved batch.";
-        return;
-      }
-      state.phase = "applied";
-      state.message = orders.every(order => order.skipSave) ? "No orders need changes. Choose Save All to close the batch." :
-        "Changes are applied to the native editors. Save All to keep them.";
+      this.finishApplying(state, orders);
+      return;
+    }
+    if (action === "recheck") {
+      const pending = orders.filter(order => order.status === "apply-pending");
+      const outcomes = await Promise.allSettled(pending.map(order => this.applyOrder(order, state, true)));
+      const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
+      if (recordingFailure) throw recordingFailure.reason;
+      this.finishApplying(state, orders);
       return;
     }
     if (action === "save") {
@@ -508,6 +540,7 @@ export class AllOrdersController {
       for (const order of orders.filter(order => !closedEditorStatuses.includes(order.status) && order.status !== "save-pending")) {
         try {
           const read = await this.inspect(order, state);
+          if (read.busy && order.status === "apply-pending") continue;
           if (read.busy) throw Error("CRM is still saving. Wait and review this order.");
           if (read.editMode) {
             order.status = "canceling";
@@ -520,7 +553,8 @@ export class AllOrdersController {
       }
       const unfinished = orders.filter(order => !closedEditorStatuses.includes(order.status));
       state.phase = unfinished.length ? savePhase(unfinished) : "complete";
-      state.message = state.phase === "save-pending" ? pendingBatchMessage :
+      state.message = unfinished.some(order => order.status === "apply-pending") ? pendingApplyMessage :
+        state.phase === "save-pending" ? pendingBatchMessage :
         "Unsaved batch edits were canceled where CRM could confirm ownership. Review any remaining order errors.";
     }
   }

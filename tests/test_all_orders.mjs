@@ -72,7 +72,7 @@ function fixture(options = {}) {
       }
       events.push([command.op, page.id]);
       let result;
-      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 6 : 7, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
+      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 7 : 8, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
       if (command.op === "begin") {
         if (page.beginWait) await page.beginWait;
         if (page.failBegin) throw Error("Edit unavailable");
@@ -82,7 +82,13 @@ function fixture(options = {}) {
         if (page.failPreview) throw Error("Duplicate Front-Left Chest on tabs 2");
         result = { success: true, summary: { changed: 1, added: 0, removed: 0, tabs: [1], notes: Object.keys(command.draft.notes).filter(kind => command.draft.notes[kind]) } };
       }
-      if (command.op === "apply") { page.applied = true; result = { success: true, expected: { orderId: page.orderId, notes: command.draft.notes } }; }
+      if (command.op === "apply") {
+        page.applied = true;
+        page.expected = { orderId: page.orderId, notes: command.draft.notes };
+      }
+      if (command.op === "apply" || command.op === "apply-status") {
+        result = page.shippingPending ? { success: true, pending: true } : { success: true, expected: page.expected };
+      }
       if (command.op === "check") { if (page.changed) throw Error("The order changed after preview"); result = { success: true }; }
       if (command.op === "save") {
         page.saved++;
@@ -321,6 +327,37 @@ test("an unconfirmed save stays pending at the deadline and can be verified late
   slow.editMode = false;
   assert.equal((await f.run("verify")).phase, "complete");
   assert.equal(slow.saved, 1);
+  assert.ok(!f.events.some(([op]) => ["cancel", "reload"].includes(op)));
+});
+
+test("date edits wait beyond 15 seconds and pending shipping checks can be rechecked without repeating edits", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture({ sleep: async ms => {
+    now += ms;
+    if (now >= 31000) f.pages.get(1).shippingPending = false;
+  } });
+  await f.run("scan"); await f.run("prepare");
+  const draft = emptyDraft();
+  draft.dates.production = "2026-12-03";
+  draft.notes.sales = "Shared note";
+  await f.request("draft", { revision: (await f.request("get")).revision + 1, draft });
+  f.pages.get(1).shippingPending = f.pages.get(2).shippingPending = true;
+
+  const state = await f.run("apply");
+  assert.equal(now, 120000);
+  assert.deepEqual(state.orders.map(order => order.status), ["applied", "apply-pending"]);
+  await assert.rejects(f.request("save"), /Apply and review/);
+  await assert.rejects(f.request("verify"), /Recheck/);
+  const before = f.events.length;
+  assert.equal((await f.run("recheck")).orders[1].status, "apply-pending");
+  f.pages.get(2).shippingPending = false;
+  assert.equal((await f.run("recheck")).phase, "applied");
+  assert.deepEqual(f.events.slice(before), [["apply-status", 2], ["apply-status", 2]]);
+  assert.deepEqual(f.events.filter(([op]) => op === "apply"), [["apply", 1], ["apply", 2]]);
+  assert.equal((await f.run("save")).phase, "complete");
+  assert.equal(f.pages.get(1).saved, 1);
+  assert.equal(f.pages.get(2).saved, 1);
   assert.ok(!f.events.some(([op]) => ["cancel", "reload"].includes(op)));
 });
 

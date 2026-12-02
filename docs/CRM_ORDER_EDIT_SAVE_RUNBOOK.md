@@ -360,6 +360,11 @@ session ends. See the [All Orders guide](../crm-order-dark-mode-extension/README
 for the workflow, permission/reload requirements, and local fixture checks.
 
 In 1.8.2, Apply performs the validation without a separate Preview button.
+Starting with 1.8.39, bulk date edits wait up to two minutes for each CRM
+shipping check. **Recheck orders** checks pending edits in their original
+open editors without applying the batch again. These edits stay unsaved
+until **Save All**.
+
 Native Cancel answers **No** only on the exact review-and-save discard warning
 for an unchanged, batch-owned editor, then verifies the pre-edit baseline.
 Unrelated or ambiguous dialogs remain for review. The optional expanded editor

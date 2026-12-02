@@ -85,12 +85,12 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.wait = WebDriverWait(self.driver, 12)
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureScope;"))
 
-    def execute(self, op, **extra):
+    def execute(self, op, *, settle=True, **extra):
         command = {"op": op, "orderId": "1000001", "batchId": "browser-batch", **extra}
         result = self.driver.execute_async_script("const done=arguments[arguments.length-1]; CRMAllOrdersPage.execute(arguments[0]).then(done);", command)
-        if op == "save" and result.get("pending"):
+        if settle and op in ("apply", "save") and result.get("pending"):
             def settled(_):
-                status = self.execute("save-status")
+                status = self.execute(f"{op}-status", orderId=command["orderId"])
                 return status if not status.get("pending") else False
 
             return self.wait.until(settled)
@@ -277,6 +277,21 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return [fixtureResource.scheduledPrintDate, fixtureResource.addSalesNotes, fixtureResource.designs[0].printAreas[0].description];"),
                          ["2026-11-29", "", "Front"])
 
+    def test_shipping_status_preserves_manual_edits_and_blocks_saving_if_a_draft_changed(self):
+        self.assertTrue(self.execute("begin")["success"])
+        self.driver.execute_script("window.fixtureHoldShipping = true;")
+        result = self.execute("apply", settle=False, draft=self.draft() | {"dates": {"due": "2026-12-03"}})
+        self.assertTrue(result["pending"])
+        self.driver.execute_script("""
+          fixtureFinishShipping();
+          fixtureScope.$apply(() => fixtureResource.addSalesNotes = 'Manual note');
+        """)
+        status = self.execute("apply-status")
+        self.assertFalse(status["success"], status)
+        self.assertIn("changed while CRM was checking shipping", status["message"])
+        self.assertFalse(self.execute("save")["success"])
+        self.assertEqual(self.driver.execute_script("return [fixtureResource.addSalesNotes, fixtureSaveCount];"), ["Manual note", 0])
+
     def test_cancel_chooses_no_on_the_exact_native_warning_and_preserves_saved_notes(self):
         prepared = self.execute("begin")
         self.assertTrue(self.execute("apply", draft=self.draft())["success"])
@@ -349,6 +364,47 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.execute_script("document.getElementById('tab-2').contentWindow.fixtureFinishShipping();")
         self.popup()
         self.wait.until(lambda d: d.find_element(By.ID, "orders-save").is_enabled())
+        self.click_wait("orders-save", "completed native Save Order")
+
+    def test_popup_rechecks_a_late_shipping_check_without_reapplying_the_date_or_note(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("""
+          document.getElementById('tab-2').contentWindow.fixtureHoldShipping = true;
+          const realNow = Date.now;
+          const wait = fixtureController.sleep;
+          let offset = 0;
+          Date.now = () => realNow() + offset;
+          fixtureController.sleep = async ms => {
+            await wait(ms);
+            offset = 120000;
+          };
+        """)
+        self.popup()
+        self.click_wait("orders-edit", "Choose your shared edits")
+        self.driver.find_element(By.ID, "orders-date-due").click()
+        self.driver.find_element(By.CSS_SELECTOR, '[data-calendar-key="2026-12-04"]').click()
+        self.driver.find_element(By.ID, "orders-note-sales").send_keys("Shared date note")
+        self.click_wait("orders-apply", "shipping checks are still pending")
+        self.assertFalse(self.driver.find_element(By.ID, "orders-save").is_enabled())
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".order-row.apply-pending")), 1)
+        self.driver.find_element(By.ID, "orders-recheck").click()
+        self.wait.until(lambda d: d.find_element(By.ID, "orders-recheck").is_enabled())
+        self.assertFalse(self.driver.find_element(By.ID, "orders-save").is_enabled())
+
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('tab-2').contentWindow.fixtureFinishShipping();")
+        self.popup()
+        self.click_wait("orders-recheck", "Changes are applied")
+        self.assertFalse(self.driver.find_element(By.ID, "orders-recheck").is_displayed())
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("""
+          return [1, 2].map(id => {
+            const tab = document.getElementById('tab-' + id).contentWindow;
+            return [tab.fixtureDateChanges, tab.fixtureResource.addSalesNotes, tab.fixtureSaveCount];
+          });
+        """), [[["due", "production"], "Shared date note", 0]] * 2)
+        self.popup()
         self.click_wait("orders-save", "completed native Save Order")
 
     def test_popup_outlines_today_in_both_calendars_using_the_local_date(self):
