@@ -122,7 +122,7 @@ async function refreshHiddenSections() {
     const hidden = sectionPreferences.filter(section => isSectionHidden(values[section.key]));
     for (const [key, value] of Object.entries(values)) {
       const rule = readCustomRule(key, value);
-      if (rule) hidden.push({ key, label: rule.label, custom: true });
+      if (rule) hidden.push({ key, label: rule.mode === "edit" ? `${rule.label} (Edit Order)` : rule.label, custom: true });
     }
     hidden.sort((a, b) => readHiddenAt(values[b.key]) - readHiddenAt(values[a.key]));
     hiddenSectionsStatus.classList.remove("error");
@@ -226,7 +226,7 @@ pickElement.addEventListener("click", async () => {
     const activeMatches = matches.filter(match => match.active);
     const targets = activeMatches.length ? activeMatches : matches;
     if (targets.length !== 1) {
-      throw Error(targets.length ? "More than one CRM order is visible in this tab." : "Open a CRM order in view mode to pick an element.");
+      throw Error(targets.length ? "More than one CRM order is visible in this tab." : "Open a CRM order to pick an element.");
     }
     const [{ target, orderId, active }] = targets;
     if (!active && sourceWindow !== null) await chrome.windows.update(tab.windowId, { focused: true });

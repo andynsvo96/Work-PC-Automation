@@ -102,6 +102,11 @@ window.resource = { id: '1234567', features: { approved: false, releasedToVendor
   designs: [0,1,2].map(index => ({ id: String(100 + index), designId: String(20000 + index),
     printAreas: ['Front','Back'].map((description, area) => ({id: String(1000+index*10+area), description, printMethodDescription: 'HD Digital', width: '12'})),
     designItems: [{id: String(500 + index), productId: '10', colorId: '20', quantity: 1, sizes: []}] })) };
+const quickEditKey = new URLSearchParams(location.search).get('quick-edits');
+const quickEditStorage = quickEditKey && `fixture-quick-edits:${quickEditKey}`;
+if (quickEditStorage && sessionStorage.getItem(quickEditStorage)) {
+  window.resource = JSON.parse(sessionStorage.getItem(quickEditStorage));
+}
 window.fixtureStock = JSON.parse(sessionStorage.getItem('fixture-native-stock') || 'null') ||
   { ordered: [true, false, false], disabled: [false, false, false], hidden: [false, false, false] };
 window.fixtureVendorCellTag = 'th';
@@ -130,7 +135,27 @@ window.orderScope = {
   order: { getResource: () => resource }, editMode: new URLSearchParams(location.search).has('edit'), activeDesignIndex: 1, transfersOnly: false,
   ENV_CONFIG: { rushorderteesURL: 'https://preview.example.test/' },
   user: { isAny: role => fixtureVendor && role === 'vendor' },
-  saveOrder() { this.editMode = false; renderFixture(); },
+  STATICS: {
+    printAreaTemplates: ['Front', 'Front-Left Chest', 'Front-Right Chest', 'Back'].map(description => ({ description, active: '1' })),
+    printMethods: [{ description: 'HD Digital' }, { description: 'Screen Printing' }]
+  },
+  $apply(fn) { try { return fn(); } finally { renderFixture(); } },
+  addPrintArea(design) { design.printAreas.push({ crudAction: 'c' }); },
+  updateAreaTemplate(area, template) { area.description = template.description; },
+  updateAreaMethod(area, method) { area.printMethodDescription = method.description; },
+  saveOrder() {
+    if (quickEditStorage) {
+      window.fixtureQuickSaves = (window.fixtureQuickSaves || 0) + 1;
+      if (this.fixtureSaveError) {
+        document.querySelector('#view-orders-index').insertAdjacentHTML('beforeend', '<div role="alertdialog">Save failed</div>');
+        return;
+      }
+      sessionStorage.setItem(quickEditStorage, JSON.stringify(resource));
+      window.resource = JSON.parse(sessionStorage.getItem(quickEditStorage));
+    }
+    this.editMode = false;
+    renderFixture();
+  },
   editModeOn() { this.editMode = true; renderFixture(); }
 };
 window.inventoryService = {
@@ -159,6 +184,7 @@ window.inventoryScopes = resource.designs.map((design, index) => ({
 }));
 window.angular = { element: node => ({
   scope() {
+    if (node.fixturePrintAreaScope) return node.fixturePrintAreaScope;
     const inventory = node?.closest?.('[order-inventory]');
     if (!inventory) return orderScope;
     const owner = inventoryScopes[Number(inventory.dataset.designIndex)];
@@ -167,7 +193,7 @@ window.angular = { element: node => ({
   },
   isolateScope() { const inventory = node?.closest?.('[order-inventory]'); return inventory ? inventoryScopes[Number(inventory.dataset.designIndex)] : null; },
   injector: () => ({ get(name) { if (name !== 'orders/inventory/InventorySrv') throw new Error('Unknown service'); return inventoryService; } })
-}) };
+}), copy: value => structuredClone(value) };
 window.fixtureResetStock = () => {
   nativeCalls = []; nativeReloads = 0;
   fixtureStock = { ordered: [true,false,false], disabled:[false,false,false], hidden:[false,false,false] };
@@ -350,7 +376,10 @@ function renderFixture() {
       const column = document.createElement('div');
       column.className = 'col-md-6 print-area-column';
       column.setAttribute('ng-repeat', '(areaIndex, area) in design.printAreas');
-      column.innerHTML = `<div class="panel printarea"><h3>${area.description} / ${area.printMethodDescription}</h3><label>Width <input value="${area.width}"></label><p>Keep print area notes and artwork</p></div>`;
+      column.fixturePrintAreaScope = { area, design, $parent: orderScope };
+      if (area.crudAction === 'd') column.classList.add('ng-hide');
+      column.innerHTML = `<div class="panel"><div class="panel-heading"><strong>${area.description} / ${area.printMethodDescription}</strong></div>
+        <div class="panel-body printarea"><label>Width <input value="${area.width || ''}"></label><p>Keep print area notes and artwork</p></div></div>`;
       areas.append(column);
     }
     form.append(areas);

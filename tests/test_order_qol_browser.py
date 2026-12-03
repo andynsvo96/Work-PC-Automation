@@ -90,7 +90,10 @@ class OrderQolBrowserTests(unittest.TestCase):
         for name in ("all-tabs.css", "order-qol.css", "dark-mode.css"):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
-        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "order-element-picker.js"] if automation else []) + ["all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js"]
+        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "order-element-picker.js"] if automation else []) + [
+            "all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js",
+            "all-orders-page.js", "order-quick-edits.js",
+        ]
         self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8") for name in scripts))
 
     def wait_for_button(self):
@@ -119,11 +122,18 @@ class OrderQolBrowserTests(unittest.TestCase):
 
     def test_reorder_history_auto_opens_and_related_link_finds_the_exact_card(self):
         self.show_reorder()
+        self.driver.execute_script("""
+          Object.defineProperty(navigator, 'clipboard', { value: { async writeText(text) {
+            window.copiedOrder = {text, activated: navigator.userActivation.isActive};
+          } } });
+        """)
         self.history_link()
         self.driver.find_element(By.CSS_SELECTOR, "research-prior-orders-button").click()
         self.assertEqual(self.driver.find_elements(By.ID, "order-form-prior-orders"), [])
         self.driver.find_element(By.CSS_SELECTOR, ".relatedOrders a medium").click()
         self.reorder_status("Found #1234501")
+        self.reorder_status("Copied to clipboard")
+        self.assertEqual(self.driver.execute_script("return copiedOrder;"), dict(text="1234501", activated=True))
         match = self.history_link()
         self.assertIn("crm-order-reorder-match", match.get_attribute("class"))
         self.assertEqual(match.value_of_css_property("background-color"), "rgba(255, 235, 59, 1)")
@@ -136,8 +146,18 @@ class OrderQolBrowserTests(unittest.TestCase):
 
     def test_reorder_history_leaves_disabled_customer_stats_closed(self):
         self.show_reorder("&first")
+        self.driver.execute_script("""
+          Object.defineProperty(navigator, 'clipboard', { value: { async writeText() { throw Error('Frame restriction'); } } });
+          document.execCommand = command => {
+            if (command !== 'copy') return false;
+            const input = document.activeElement;
+            window.copiedOrder = input.value.slice(input.selectionStart, input.selectionEnd);
+            return true;
+          };
+        """)
         self.driver.find_element(By.CSS_SELECTOR, ".relatedOrders a").click()
         self.reorder_status("Customer order history is unavailable")
+        self.assertEqual(self.driver.execute_script("return copiedOrder;"), "1234501")
         self.assertEqual(self.driver.find_elements(By.ID, "order-form-prior-orders"), [])
         self.assertEqual(self.driver.execute_script("return calls.history;"), 0)
 
@@ -208,6 +228,87 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.reorder_status("Review the previous Save Order")
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[role="dialog"]').is_displayed())
         self.assertEqual(self.driver.execute_script("return calls.saves;"), 1)
+
+    def quick_edit(self, preset, index=0):
+        wait = WebDriverWait(self.driver, 5)
+        toggles = wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, ".tab-pane.active .crm-order-quick-toggle"))
+        toggles[index].click()
+        menu_id = toggles[index].get_attribute("aria-controls")
+        self.driver.find_element(By.XPATH, f'//*[@id="{menu_id}"]/button[text()="{preset}"]').click()
+
+    def quick_status(self, message):
+        WebDriverWait(self.driver, 5).until(lambda d: message in d.find_element(
+            By.CSS_SELECTOR, ".crm-order-quick-status").text)
+
+    def test_quick_left_chest_saves_only_the_clicked_front_area(self):
+        route = "/order/1234567?quick-edits=left"
+        self.show(route)
+        self.driver.execute_script("""
+          const design = resource.designs[1];
+          design.printAreas.push({id:'other-front', description:'Front', printMethodDescription:'Screen Printing',
+                                  note:'Keep this area note', designFiles:[{id:'file-to-keep'}], width:'10'});
+          resource.artNotes = 'Keep the order note.';
+          renderFixture();
+        """)
+        toggle = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(By.CSS_SELECTOR, ".crm-order-quick-toggle"))
+        self.assertEqual(self.driver.execute_script("""
+          document.documentElement.classList.add('crm-order-dark-mode');
+          const style = getComputedStyle(arguments[0]);
+          return [style.color, style.backgroundColor];
+        """, toggle), ["rgb(255, 255, 255)", "rgb(45, 45, 48)"])
+        self.quick_edit("Left Chest", index=1)
+        self.quick_status("Quick Edit saved.")
+        self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
+        self.driver.refresh()
+        self.assertEqual(self.driver.execute_script("return resource.designs[1].printAreas.map(area => area.description);"),
+                         ["Front", "Back", "Front-Left Chest"])
+        self.assertEqual(self.driver.execute_script("return resource.designs[1].printAreas[2];"), {
+            "id": "other-front", "description": "Front-Left Chest", "printMethodDescription": "Screen Printing",
+            "note": "Keep this area note", "designFiles": [{"id": "file-to-keep"}], "width": "10",
+        })
+        self.assertEqual(self.driver.execute_script("return [resource.designs[0].printAreas[0].description, resource.artNotes];"),
+                         ["Front", "Keep the order note."])
+
+    def test_quick_zipper_adds_the_opposite_chest_and_respects_an_existing_editor(self):
+        self.show("/order/1234567?quick-edits=right&edit")
+        self.driver.execute_script("""
+          resource.designs[1].printAreas[0].description = 'Front-Right Chest';
+          resource.addArtNotes = 'My draft';
+          renderFixture();
+        """)
+        self.quick_edit("Zipper")
+        self.quick_status("Use Save Order to keep it")
+        self.quick_edit("Zipper")
+        self.quick_status("already applied")
+        self.assertEqual(self.driver.execute_script("""
+          return [orderScope.editMode, window.fixtureQuickSaves || 0, resource.addArtNotes,
+                  resource.designs[1].printAreas.map(area => [area.description, area.printMethodDescription])];
+        """), [True, 0, "My draft", [["Front-Right Chest", "HD Digital"], ["Back", "HD Digital"], ["Front-Left Chest", "HD Digital"]]])
+
+    def test_quick_zipper_from_front_and_pants_from_front(self):
+        self.show("/order/1234567?quick-edits=zipper")
+        self.quick_edit("Zipper")
+        self.quick_status("Quick Edit saved.")
+        self.assertEqual(self.driver.execute_script("return resource.designs[1].printAreas.map(area => area.description);"),
+                         ["Front-Left Chest", "Back", "Front-Right Chest"])
+
+        self.show("/order/1234567?quick-edits=pants")
+        self.quick_edit("Pants")
+        self.quick_status("Quick Edit saved.")
+        self.quick_edit("Pants")
+        self.quick_status("already applied")
+        self.assertEqual(self.driver.execute_script("return [fixtureQuickSaves, resource.designs[1].printAreas.map(area => area.description)];"),
+                         [1, ["Front", "Back", "Front"]])
+
+    def test_quick_edits_stop_on_an_uncertain_save(self):
+        self.show("/order/1234567?quick-edits=failure")
+        self.driver.execute_script("orderScope.fixtureSaveError = true;")
+        self.quick_edit("Pants")
+        self.quick_status("CRM showed a dialog or error after Save Order")
+        self.driver.execute_script("document.querySelector('[role=alertdialog]').remove();")
+        self.quick_edit("Pants")
+        self.quick_status("Review the previous Save Order")
+        self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
 
     def open_hidden_sections_popup(self):
         self.driver.switch_to.default_content()
@@ -944,6 +1045,39 @@ class OrderQolBrowserTests(unittest.TestCase):
         """)
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, second).is_displayed())
         self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, second).text, "Show available promotions")
+
+    def test_edit_order_picker_hides_fields_and_controls_only_while_editing(self):
+        self.show("/order/1234567?edit")
+        wait = WebDriverWait(self.driver, 5)
+        event_date = "#fixture-event-date"
+        control = '#contact-panel button[ng-click="addAccount()"]'
+        self.driver.execute_script("""
+          window.fixtureNativeClicks = 0;
+          document.querySelector('#contact-panel button').onclick = () => fixtureNativeClicks++;
+        """)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, event_date + " strong").click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, event_date).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, control).click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, control).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        self.assertTrue(self.driver.execute_script("return orderScope.editMode && fixtureNativeClicks === 0;"))
+        ActionChains(self.driver).send_keys(Keys.ESCAPE).perform()
+        self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, event_date).is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, control).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
+        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, event_date).is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, control).is_displayed())
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Event Date (Edit Order)"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, event_date).is_displayed())
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, control).is_displayed())
 
     def test_associations_hide_by_title_and_persist_across_counts_and_orders(self):
         self.show("/order/1234567?associations=1")

@@ -15,6 +15,35 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Quick Edits, order number copy, and edit-mode visibility - 1.8.45
+
+Click an order number under **Related Design Studio Orders** to copy its
+digits and highlight the matching order in customer history.
+
+Use the square **Quick Edits** arrow on a Front or chest print-area heading.
+Each preset applies to that design tab:
+
+- **Left Chest** changes the selected area to **Front-Left Chest**.
+- **Zipper** changes a selected **Front** area to **Front-Left Chest** and
+  adds **Front-Right Chest** if needed. Starting from either chest area keeps
+  it in place and adds the opposite chest if it is missing.
+- **Pants** adds a second **Front** area when the design has only one.
+
+New areas use the selected area's print method.
+From the order view, the extension opens the native editor, saves, and checks
+the resulting order. If **Edit Order** is already open, the preset applies
+in the editor for you to review and keep with **Save Order**. If CRM shows
+a save error or the saved changes cannot be verified, review the order before
+trying the preset again.
+
+In **Edit Order**, use the **Order visibility** eyedropper to pick elements
+you want to hide while editing. **Unhide** lists these picks with an
+**(Edit Order)** label. Picks made in the order view apply there. Press **Esc**
+or click **Done** to finish picking.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local Automation app can stay running.
+
 ## Toggle the element picker - 1.8.44
 
 On a CRM order in view mode, open **Order visibility** and click the

@@ -41,11 +41,11 @@
   function isSectionHidden(value) {
     return value === true || readHiddenAt(value) > 0;
   }
-  function customKey(scope, label) {
-    return `${customPrefix}${scope}:${label.toLowerCase()}`;
+  function customKey(scope, label, mode) {
+    return `${customPrefix}${mode === "edit" ? "edit:" : ""}${scope}:${label.toLowerCase()}`;
   }
-  function customElementKey(selector, fingerprint) {
-    return `${customPrefix}element:${selector}:${fingerprint}`;
+  function customElementKey(selector, fingerprint, mode) {
+    return `${customPrefix}${mode === "edit" ? "edit:" : ""}element:${selector}:${fingerprint}`;
   }
   function readCustomRule(key, value) {
     if (!key.startsWith(customPrefix) || !value || typeof value.label !== "string") return null;
@@ -53,10 +53,10 @@
       const { selector, fingerprint, label } = value;
       return typeof selector === "string" && selector.startsWith(":scope ") && selector.length <= 1400
         && !selector.includes(",") && typeof fingerprint === "string" && /^(?:[0-9a-f]{8})?$/.test(fingerprint)
-        && /^[a-z][a-z\d -]{1,119}$/i.test(label) && key === customElementKey(selector, fingerprint) ? value : null;
+        && /^[a-z][a-z\d -]{1,119}$/i.test(label) && key === customElementKey(selector, fingerprint, value.mode) ? value : null;
     }
     return Object.hasOwn(customScopes, value.scope) && /^[a-z][a-z &'?()/-]{1,59}$/i.test(value.label)
-      && key === customKey(value.scope, value.label) ? value : null;
+      && key === customKey(value.scope, value.label, value.mode) ? value : null;
   }
   globalThis.CRMOrderSections = Object.freeze({
     sections: Object.freeze(sections),

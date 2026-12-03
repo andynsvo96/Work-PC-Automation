@@ -8,7 +8,7 @@
   const rootSelector = "#view-orders-index";
   const pickerHint = "Click elements to hide them. Press Esc when finished.";
   const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
-  const protectedSelector = '.edit-btn, .save-btn, [ng-click^="editModeOn("], [ng-click^="saveOrder("], .modal, [role="dialog"], .ngdialog-content';
+  const protectedSelector = '.edit-btn, .save-btn, .cancel-btn, [ng-click^="editModeOn("], [ng-click^="editModeOff("], [ng-click^="saveOrder("], .modal, [role="dialog"], [role="alertdialog"], .ngdialog-content';
   const ignoredSelector = 'script, style, iframe, [data-crm-order-menu-control], .crm-order-section-hide, .crm-order-all-control';
   const transientClass = /^(?:ng-|crm-order-|active$|disabled$|selected$|open$|show$|hide$|hidden$|in$|out$|collapse$|collapsed$)/i;
   const stableName = /^[a-z][a-z-]{1,55}$/i;
@@ -24,13 +24,17 @@
   }
 
   function canPick(root) {
-    if (!root?.getClientRects().length || root.querySelector(editButton)) return false;
+    if (!root?.getClientRects().length) return false;
     const frame = window.frameElement;
     return !frame || Boolean(frame.getClientRects().length);
   }
 
+  function orderMode(root) {
+    return root?.querySelector(editButton) ? "edit" : "view";
+  }
+
   function pickerIsCurrent(root) {
-    return root === picker.root && picker.url === location.href && canPick(root);
+    return root === picker.root && picker.url === location.href && picker.mode === orderMode(root) && canPick(root);
   }
 
   function fieldNodes(region, heading) {
@@ -57,12 +61,19 @@
     return row.nextElementSibling?.matches("br") ? [row, row.nextElementSibling] : [row];
   }
 
-  function findFields(root, includeDetails) {
+  function findFields(root, includeDetails, mode) {
     const fields = [];
     if (includeDetails) {
       for (const { key, label, pickSelector } of pickableDetails) {
         for (const node of root.querySelectorAll(pickSelector)) {
-          fields.push({ key, label, value: true, nodes: [node] });
+          if (!canHideElement(root, node)) continue;
+          if (mode === "edit") {
+            const selector = `:scope ${pickSelector}`;
+            fields.push({ key: customElementKey(selector, "", mode), label,
+              value: { scope: "element", selector, fingerprint: "", label, mode }, nodes: [node] });
+          } else {
+            fields.push({ key, label, value: true, nodes: [node] });
+          }
         }
       }
     }
@@ -74,11 +85,11 @@
           if (!text.endsWith(":")) continue;
           const label = text.slice(0, -1).trim();
           if (builtInLabels.has(label.toLowerCase())) continue;
-          const key = customKey(scope, label);
-          const rule = { scope, label };
+          const key = customKey(scope, label, mode);
+          const rule = { scope, label, mode };
           if (!readCustomRule(key, rule)) continue;
           const nodes = fieldNodes(region, heading);
-          if (nodes) fields.push({ key, label, value: rule, nodes });
+          if (nodes?.every(node => canHideElement(root, node))) fields.push({ key, label, value: rule, nodes });
         }
       }
     }
@@ -118,7 +129,7 @@
     return (hash >>> 0).toString(16).padStart(8, "0");
   }
 
-  function elementRule(root, node, label) {
+  function elementRule(root, node, label, mode) {
     const segments = [];
     let anchor = "";
     let positional = false;
@@ -143,22 +154,23 @@
     }
     const selector = ":scope" + anchor + (segments.length ? ` > ${segments.join(" > ")}` : "");
     const fingerprint = positional ? elementFingerprint(node) : "";
-    const key = customElementKey(selector, fingerprint);
-    const value = { scope: "element", selector, fingerprint, label };
+    const key = customElementKey(selector, fingerprint, mode);
+    const value = { scope: "element", selector, fingerprint, label, mode };
     return readCustomRule(key, value) ? { key, value } : null;
   }
 
   function refresh() {
     const root = orderRoot();
     if (picker && !pickerIsCurrent(root)) stopPicking();
-    const hasFieldRules = [...savedRules.values()].some(rule => rule.scope !== "element");
-    const fields = root && (picker || hasFieldRules) ? findFields(root, Boolean(picker)) : [];
+    const mode = orderMode(root);
+    const rules = [...savedRules.values()].filter(rule => (rule.mode || "view") === mode);
+    const fields = root && (picker || rules.some(rule => rule.scope !== "element")) ? findFields(root, Boolean(picker), mode) : [];
     if (picker) picker.fields = fields;
     const hidden = new Set();
     for (const field of fields) {
       if (savedRules.has(field.key)) for (const node of field.nodes) hidden.add(node);
     }
-    if (root) for (const rule of savedRules.values()) {
+    if (root) for (const rule of rules) {
       if (rule.scope !== "element") continue;
       try {
         for (const node of root.querySelectorAll(rule.selector)) {
@@ -167,7 +179,7 @@
       } catch (_error) { /* An unavailable selector leaves the order visible. */ }
     }
     for (const node of marked) if (!hidden.has(node)) node.removeAttribute(hideAttribute);
-    for (const node of hidden) if (!marked.has(node)) node.setAttribute(hideAttribute, "");
+    for (const node of hidden) if (node.getAttribute(hideAttribute) !== mode) node.setAttribute(hideAttribute, mode);
     marked = hidden;
   }
 
@@ -188,7 +200,8 @@
   }
 
   function pointedField(event) {
-    if (!(event.target instanceof Element) || !picker.root.contains(event.target)) return null;
+    if (!(event.target instanceof Element) || !picker.root.contains(event.target) ||
+        event.target.closest(`${ignoredSelector}, ${protectedSelector}`)) return null;
     const specific = picker.fields.find(({ nodes }) => nodes.some(
       node => !node.matches("br") && node.contains(event.target) && node.getClientRects().length
     ));
@@ -215,6 +228,7 @@
   }
 
   function startPicking(root) {
+    const mode = orderMode(root);
     const listeners = new AbortController();
     const toolbar = document.createElement("div");
     toolbar.className = "crm-order-picker-toolbar";
@@ -230,7 +244,7 @@
     toolbar.setAttribute("role", "region");
     toolbar.setAttribute("aria-label", "Order element picker");
     document.body.append(toolbar, outline);
-    picker = { root, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root, true), saving: false };
+    picker = { root, mode, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root, true, mode), saving: false };
     done.focus();
     const options = { capture: true, signal: listeners.signal };
     const swallow = event => {
@@ -257,7 +271,7 @@
       const field = pointedField(event);
       if (!field) return;
       const current = picker;
-      const preference = field.target ? elementRule(root, field.target, field.label) : field;
+      const preference = field.target ? elementRule(root, field.target, field.label, mode) : field;
       if (!preference) {
         current.caption.textContent = "Point at a smaller element to pick it.";
         return;

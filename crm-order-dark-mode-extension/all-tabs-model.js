@@ -131,6 +131,49 @@ var CRMAllTabsModel = (() => {
         ...creates.map(create => create.record.tab)])].sort((a, b) => a - b) };
   }
 
+  function frontLocation(value) {
+    const name = key(value).replace(/\s*-\s*/g, " ");
+    if (name === "front") return "front";
+    if (name === "front left chest" || name === "left chest") return "left";
+    if (name === "front right chest" || name === "right chest") return "right";
+    return "";
+  }
+
+  function planQuickEdit(session, design, area, action, statics) {
+    const record = session.designs.find(tab => tab.design === design);
+    const member = record?.areas.find(candidate => candidate.area === area);
+    const source = frontLocation(member?.description);
+    if (!source) throw Error("The selected front print area changed.");
+    const locations = record.areas.map(candidate => frontLocation(candidate.description));
+    const edits = [];
+    const creates = [];
+    const template = (location, label) => {
+      const matches = choices(statics.printAreaTemplates, true).filter(choice => frontLocation(choice.description) === location);
+      if (matches.length !== 1) throw Error(`Choose an available, unambiguous print-area location: ${label}.`);
+      return matches[0];
+    };
+    const add = (location, label) => {
+      creates.push({ record, template: template(location, label),
+        method: resolve(choices(statics.printMethods), member.method, "print method") });
+    };
+    if (action === "pants") {
+      if (source !== "front") throw Error("Choose a Front print area for Pants.");
+      if (locations.filter(location => location === "front").length < 2) add("front", "Front");
+    } else if (action === "left" || action === "zipper") {
+      if (source !== "left" && (action === "left" || source === "front")) {
+        const left = template("left", "Left Chest");
+        edits.push({ member, template: left, description: left.description, methodDescription: member.method });
+      }
+      if (action === "zipper") {
+        const opposite = source === "right" ? "left" : "right";
+        if (!locations.includes(opposite)) add(opposite, opposite === "left" ? "Left Chest" : "Right Chest");
+      }
+    } else {
+      throw Error("Unknown Quick Edits option.");
+    }
+    return { session, edits, removes: [], creates, affectedTabs: edits.length || creates.length ? [record.tab] : [] };
+  }
+
   function apply(plan, adapter, resource = plan.session.resource) {
     const { session, edits, removes, creates } = plan;
     assertFresh(session, resource);
@@ -207,7 +250,7 @@ var CRMAllTabsModel = (() => {
     return { changedAreas: edits.length, removedAreas: removes.length, addedAreas: creates.length, affectedTabs: plan.affectedTabs };
   }
 
-  return { clean, key, choices, createSession, assertFresh, plan, apply };
+  return { clean, key, choices, createSession, assertFresh, plan, frontLocation, planQuickEdit, apply };
 })();
 
 // Native catalog colors carry their own available size codes. Group by catalog

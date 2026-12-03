@@ -6,7 +6,7 @@
     color: #171717 !important;
     -webkit-text-fill-color: #171717 !important;
   }
-  .crm-order-reorder-status {
+  :is(.crm-order-reorder-status, .crm-order-quick-status) {
     position: fixed;
     left: 16px;
     bottom: 16px;
@@ -20,7 +20,53 @@
     font: 13px/1.4 system-ui, sans-serif;
     pointer-events: none;
   }
-  .crm-order-reorder-status[data-tone="review"] { border-color: #f4aa62; }
+  :is(.crm-order-reorder-status, .crm-order-quick-status)[data-tone="review"] { border-color: #f4aa62; }
+  .crm-order-quick-status { left: auto; right: 16px; }
+  #view-orders-index .crm-order-quick-edits {
+    --quick-edit-background: #fff;
+    --quick-edit-text: #17212c;
+    --quick-edit-hover: #eaf3ff;
+    float: right;
+    position: relative;
+    margin-left: 8px;
+  }
+  html.crm-order-dark-mode #view-orders-index .crm-order-quick-edits {
+    --quick-edit-background: #2d2d30;
+    --quick-edit-text: #fff;
+    --quick-edit-hover: #44444a;
+  }
+  html #view-orders-index .crm-order-quick-edits button {
+    background: var(--quick-edit-background) !important;
+    color: var(--quick-edit-text) !important;
+    -webkit-text-fill-color: var(--quick-edit-text) !important;
+    border: 1px solid #6b7785 !important;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  html #view-orders-index .crm-order-quick-edits button:hover:not(:disabled) { background: var(--quick-edit-hover) !important; }
+  #view-orders-index .crm-order-quick-edits button:disabled { opacity: .55; cursor: default; }
+  #view-orders-index .crm-order-quick-toggle { width: 26px; height: 26px; padding: 0; font: 700 16px/1 system-ui, sans-serif; }
+  #view-orders-index .crm-order-quick-options {
+    position: absolute;
+    top: calc(100% + 3px);
+    inset-inline-end: 0;
+    z-index: 10;
+    min-width: 120px;
+    padding: 4px;
+    background: var(--quick-edit-background) !important;
+    border: 1px solid #6b7785;
+    border-radius: 4px;
+    box-shadow: 0 3px 10px #0004;
+  }
+  #view-orders-index .crm-order-quick-options[hidden] { display: none !important; }
+  #view-orders-index .crm-order-quick-options button {
+    display: block;
+    width: 100%;
+    padding: 5px 8px;
+    border-color: transparent !important;
+    text-align: left;
+    white-space: nowrap;
+  }
   .crm-edit-previews { clear: both; margin: 22px 0; padding: 16px; box-sizing: border-box; background: #f4f5f7; color: #263244; }
   .crm-edit-previews h4 { text-align: center; margin: 0 0 7px; font-size: 19px; }
   .crm-edit-previews-caption { text-align: center; color: #536276; }
@@ -36,10 +82,12 @@
   html.crm-order-dark-mode .crm-edit-previews { background: #252526; color: #e2e8f0; }
   #view-orders-index .crm-order-hideable-heading { position: relative; padding-right: 42px !important; }
   #view-orders-index [data-crm-order-section-hidden] { display: none !important; }
+  #view-orders-index:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))
+    [data-crm-order-custom-hidden="edit"] { display: none !important; }
   /* CRM keeps the date inputs mounted in view mode. Match their exact field
      wrappers and collapse the spacer after each hidden row when present. */
   #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
-    [data-crm-order-custom-hidden],
+    [data-crm-order-custom-hidden="view"],
     [data-crm-order-hidden-details~="event-date"] #order-notes > .col-md-4 > div:has(> div > input[ng-model="order.getResource().eventDate"]),
     [data-crm-order-hidden-details~="stock-checked"] #order-notes > .col-md-4 > div:has(> select[ng-model="order.getResource().stockWarehouse_id"]),
     [data-crm-order-hidden-details~="design-tags"] #order-design-details .record-design-tags,
@@ -114,6 +162,6 @@
 }
 @media print {
   .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
-  .crm-order-picker-toolbar, .crm-order-picker-outline, .crm-order-reorder-status,
+  .crm-order-picker-toolbar, .crm-order-picker-outline, .crm-order-reorder-status, .crm-order-quick-status, .crm-order-quick-edits,
   #crm-stock-issue-dialog { display: none !important; }
 }

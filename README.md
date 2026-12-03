@@ -52,6 +52,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Quick Edits and order visibility:** CRM Order Assistant **1.8.45** adds
+  **Left Chest**, **Zipper**, and **Pants** presets on Front print areas.
+  **Related Design Studio Orders** links also copy the order number, and
+  the **Order visibility** eyedropper works in **Edit Order**. Reload the
+  extension at `chrome://extensions` and refresh open CRM orders after
+  saving edits. See the [extension guide](crm-order-dark-mode-extension/README.md#quick-edits-order-number-copy-and-edit-mode-visibility---1845).
+
 - **Toggle the element picker:** CRM Order Assistant **1.8.44** keeps the
   **Order visibility** eyedropper active between picks. Press **Esc**, click
   **Done**, or click the eyedropper again to finish. Reload the extension at

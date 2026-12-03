@@ -52,7 +52,7 @@
   }
 
   function status(state, message, tone) {
-    const ctx = view();
+    const ctx = view(false);
     if (ctx?.state !== state) return;
     if (!state.status?.isConnected) {
       state.status = document.createElement("div");
@@ -103,7 +103,31 @@
     if (timer == null) timer = setTimeout(sync, 60);
   }
 
-  async function findInHistory(ctx, link, previousId) {
+  async function copyOrderNumber(id) {
+    try {
+      await navigator.clipboard.writeText(id);
+      return true;
+    } catch (_) {
+      // Embedded order pages can have clipboard access restricted by the frame.
+      const focused = document.activeElement;
+      const input = document.createElement("textarea");
+      input.value = id;
+      input.setAttribute("readonly", "");
+      input.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.append(input);
+      try {
+        input.select();
+        return document.execCommand("copy");
+      } catch (_) {
+        return false;
+      } finally {
+        input.remove();
+        focused?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  async function findInHistory(ctx, link, previousId, copied) {
     const { state } = ctx;
     const search = state.search = {};
     ctx.root.querySelectorAll(".crm-order-reorder-match").forEach(node => node.classList.remove("crm-order-reorder-match"));
@@ -114,7 +138,7 @@
     status(state, `Finding #${previousId} in customer history…`, "working");
     const until = Date.now() + 12000;
     while (Date.now() < until) {
-      const latest = view();
+      const latest = view(false);
       if (latest?.state !== state || state.search !== search) return;
       requestHistory(latest);
       const matches = [...latest.root.querySelectorAll(historySelector)]
@@ -126,7 +150,11 @@
         match.classList.add("crm-order-reorder-match");
         match.scrollIntoView({ block: "center", inline: "nearest" });
         match.focus({ preventScroll: true });
-        status(state, `Found #${previousId}. Select it in customer history to save an exact reorder.`, "success");
+        const didCopy = await copied;
+        if (state.search === search && !state.saving) {
+          const feedback = didCopy ? "Copied to clipboard." : "Clipboard copy failed.";
+          status(state, `Found #${previousId}. ${feedback} Select it in customer history to save an exact reorder.`, "success");
+        }
         return;
       }
       await wait(150);
@@ -279,7 +307,8 @@
     const stats = event.target.closest(statsSelector);
     const link = event.target.closest(`${relatedSelector}, ${historySelector}`);
     if (!stats && !link) return;
-    const ctx = view(!stats);
+    const related = link?.matches(relatedSelector);
+    const ctx = view(!stats && !related);
     if (!ctx?.root.contains(link || stats)) return;
     if (stats) {
       if (enabled(stats) && !event.target.closest(".customer-notes-wrapper, a, button, input, textarea")) {
@@ -295,11 +324,13 @@
     if (!id || id === ctx.state.id) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (ctx.state.saving) return;
-    if (link.matches(relatedSelector)) void findInHistory(ctx, link, id);
-    else void saveReorder(ctx, id);
+    if (related) {
+      const copied = copyOrderNumber(id);
+      if (!ctx.state.saving) void findInHistory(ctx, link, id, copied);
+    } else if (!ctx.state.saving) void saveReorder(ctx, id);
   }, true);
 
+  window.__crmOrderReorderIsSaving = () => Boolean(current?.saving);
   new MutationObserver(schedule).observe(document, { subtree: true, childList: true,
     attributes: true, attributeFilter: ["class", "disabled", "aria-disabled", "hidden"] });
   window.addEventListener("hashchange", schedule);

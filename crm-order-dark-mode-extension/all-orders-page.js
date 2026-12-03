@@ -24,6 +24,7 @@ var CRMAllOrdersPage = (() => {
     return item;
   });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const quickEditsToReview = new Set();
   let session = null;
   let writing = false;
 
@@ -228,6 +229,11 @@ var CRMAllOrdersPage = (() => {
     return model.clean(area.printMethodDescription || area.methodDescription || area.printMethod?.description || area.printMethodTemplate?.description || helper(ctx.scope, "setPrintMethodDescription")?.(area));
   }
   function createModel(ctx) { return model.createSession(ctx.resource, area => describe(ctx, area), area => method(ctx, area)); }
+  function applyPrintAreas(ctx, plan) {
+    return angularRun(ctx, () => model.apply(plan, { updateAreaTemplate: helper(ctx.scope, "updateAreaTemplate"),
+      updateAreaMethod: helper(ctx.scope, "updateAreaMethod"), addPrintArea: helper(ctx.scope, "addPrintArea"),
+      removePrintArea: helper(ctx.scope, "removePrintArea"), copy: value => window.angular.copy(value), equals: window.angular.equals }, ctx.resource));
+  }
   function snapshot(ctx) {
     const value = createModel(ctx);
     return { tabCount: value.designs.length, groups: value.groups.map(group => ({ sourceKey: group.sourceKey, label: group.label,
@@ -384,6 +390,104 @@ var CRMAllOrdersPage = (() => {
     }
     return { success: true, orderId: ctx.orderId };
   }
+
+  function quickEditTarget(row) {
+    if (!row.isConnected || !visible(row)) return null;
+    const ctx = context();
+    if (!ctx) return null;
+    const { design, area } = window.angular.element(row).scope() || {};
+    if (!active(ctx.resource.designs).includes(design) || !active(design.printAreas).includes(area)) return null;
+    const location = model.frontLocation(describe(ctx, area));
+    return location ? { ctx, design, area, location } : null;
+  }
+
+  function checkQuickEdit(ctx) {
+    if (busy(ctx) || ctx.scope.UIBlocked || window.__crmOrderReorderIsSaving?.() ||
+        sessionStorage.getItem(`crm-order-process-active:${ctx.orderId}`) ||
+        sessionStorage.getItem(`crm-order-all-request:${ctx.orderId}`)) {
+      throw Error("Wait for the active CRM action to finish.");
+    }
+    if (hasDialog()) throw Error("Review the open CRM dialog before using Quick Edits.");
+    if ((ctx.scope.editMode && ctx.resource === session?.model.resource && session.phase !== "saved") ||
+        window.__crmAllTabsHasPendingChanges?.()) throw Error("Finish the pending All Orders or All Tabs edits first.");
+  }
+
+  function sameEditorItem(items, original) {
+    const matches = active(items).filter(item => item === original ||
+      (original.id != null && original.id !== "" && String(item.id) === String(original.id)));
+    if (matches.length !== 1) throw Error("The selected print area could not be identified in Edit Order.");
+    return matches[0];
+  }
+
+  async function quickEdit(row, action) {
+    if (writing) throw Error("A native order action is already in progress.");
+    const selection = quickEditTarget(row);
+    if (!selection) throw Error("The selected front print area changed.");
+    let { ctx, design, area } = selection;
+    const { orderId } = ctx;
+    if (quickEditsToReview.has(orderId)) throw Error("Review the previous Save Order in CRM and refresh this tab before trying again.");
+    checkQuickEdit(ctx);
+    writing = true;
+    let submitted = false;
+    let restore;
+    try {
+      const planFor = () => model.planQuickEdit(createModel(ctx), design, area, action, ctx.statics);
+      let plan = planFor();
+      if (!plan.affectedTabs.length) return "This preset is already applied to the design.";
+      const autoSave = !ctx.scope.editMode;
+      const notes = { sales: "", production: "", art: "" };
+      const before = histories(ctx.resource);
+      if (autoSave) {
+        assertNoDrafts(ctx);
+        const original = serialize(expected(ctx, notes, before));
+        nativeButton("editModeOn").click();
+        ctx = await stable(orderId, value => value.scope.editMode && !busy(value));
+        checkQuickEdit(ctx);
+        assertNoDrafts(ctx);
+        if (serialize(expected(ctx, notes, histories(ctx.resource))) !== original) {
+          throw Error("Order details changed while opening Edit Order. Review this order.");
+        }
+        design = sameEditorItem(ctx.resource.designs, design);
+        area = sameEditorItem(design.printAreas, area);
+        plan = planFor();
+      }
+      const originalNotes = serialize(savedNoteFields(ctx.resource));
+      restore = checkpoint(ctx.resource);
+      applyPrintAreas(ctx, plan);
+      const latest = context(orderId);
+      if (latest?.resource !== ctx.resource || !latest.scope.editMode) throw Error("The CRM editor changed. Review this order.");
+      if (serialize(savedNoteFields(ctx.resource)) !== originalNotes) throw Error("CRM changed existing notes while applying the preset.");
+      if (!autoSave) return "Quick Edit applied. Use Save Order to keep it.";
+      checkQuickEdit(latest);
+      assertNoDrafts(latest);
+      const target = expected(latest, notes, before);
+      const save = nativeButton("saveOrder");
+      const earlierErrors = saveErrors();
+      submitted = true;
+      save.click();
+      const saved = await stable(orderId, value => {
+        if (hasDialog() || [...saveErrors()].some(([node, message]) => earlierErrors.get(node) !== message)) {
+          throw Error("CRM showed a dialog or error after Save Order.");
+        }
+        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value);
+      });
+      verify(saved, target);
+      return "Quick Edit saved.";
+    } catch (error) {
+      if (submitted) {
+        quickEditsToReview.add(orderId);
+        throw Error(`${error.message} Review this order in CRM before trying again.`);
+      }
+      const latest = context(orderId);
+      if (restore && latest?.resource === ctx.resource && latest.scope.editMode && !busy(latest)) {
+        angularRun(latest, restore);
+      }
+      throw error;
+    } finally {
+      writing = false;
+    }
+  }
+
   async function execute(command) {
     if (command.op === "inspect") return inspect(command.orderId);
     if (writing) throw Error("A native order action is already in progress.");
@@ -417,11 +521,7 @@ var CRMAllOrdersPage = (() => {
         const productionScope = dates.selectProduction ? window.angular.element(dateInput("production")).scope() : null;
         const productionBefore = productionScope?.scheduledPrintDate;
         try {
-          if (plan) {
-            angularRun(ctx, () => model.apply(plan, { updateAreaTemplate: helper(ctx.scope, "updateAreaTemplate"),
-              updateAreaMethod: helper(ctx.scope, "updateAreaMethod"), addPrintArea: helper(ctx.scope, "addPrintArea"),
-              removePrintArea: helper(ctx.scope, "removePrintArea"), copy: value => window.angular.copy(value), equals: window.angular.equals }, ctx.resource));
-          }
+          if (plan) applyPrintAreas(ctx, plan);
           for (const kind of kinds) {
             const note = command.draft.notes[kind];
             if (!note.trim()) continue;
@@ -507,6 +607,8 @@ var CRMAllOrdersPage = (() => {
     } finally { writing = false; }
   }
   return {
+    quickEdit,
+    quickEditLocation: row => quickEditTarget(row)?.location,
     ownsEditor(orderId) {
       const ctx = context(orderId);
       return Boolean(ctx && (writing ||
