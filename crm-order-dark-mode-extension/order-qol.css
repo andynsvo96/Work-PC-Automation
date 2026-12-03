@@ -128,6 +128,16 @@
   .crm-stock-reachout input[type="checkbox"] { margin: 0 4px 2px 0; vertical-align: middle; }
   .crm-stock-reachout-section { padding: 9px 0 0 18px; }
   .crm-stock-reachout-section > label:not(.crm-stock-reachout-detail) { display: block; margin-bottom: 7px; }
+  .crm-stock-reachout-swap-arrow {
+    display: inline-block;
+    margin-inline: .12em;
+    color: #1d4ed8;
+    font-size: 1.65em;
+    font-weight: 800;
+    line-height: 1;
+    vertical-align: middle;
+  }
+  html.crm-order-dark-mode .crm-stock-reachout-swap-arrow { color: #93c5fd; }
   .crm-stock-reachout fieldset.crm-stock-reachout-product {
     margin: 9px 0 0;
     padding: 5px 10px 9px;

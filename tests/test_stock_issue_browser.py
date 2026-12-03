@@ -202,9 +202,19 @@ class StockIssueBrowserTests(unittest.TestCase):
 
     def test_opening_stock_swap_queues_every_verified_swap_without_using_the_checkboxes(self):
         saved = saved_swaps()
+        saved[0]["product"].update(style="220P", description="Bahama Performance Hooded Long Sleeve T-Shirt")
         self.show_reachout(swaps=saved, initial_issue="swap")
         WebDriverWait(self.driver, 5).until(
             lambda d: d.find_element(By.XPATH, '//button[.="Queue reachout"]').is_enabled())
+        rows = self.driver.find_elements(
+            By.XPATH, '//legend/label[normalize-space()="Stock Swap"]/../following-sibling::div/label')
+        self.assertEqual([row.text for row in rows], [
+            "5040 Black Bayside Performance T-Shirts → 220P Navy Bahama Performance Hooded Long Sleeve T-Shirt",
+            "5040 Black Bayside Performance T-Shirts → 5040 Navy Bayside Performance T-Shirts",
+        ])
+        arrow = rows[0].find_element(By.CSS_SELECTOR, ".crm-stock-reachout-swap-arrow")
+        self.assertGreater(float(arrow.value_of_css_property("font-size").removesuffix("px")),
+                           float(rows[0].value_of_css_property("font-size").removesuffix("px")))
         self.press("Queue reachout")
         queued, = self.driver.execute_script("return window.queued")
         self.assertEqual(queued["data"]["issues"], [{"kind": "swap", "swaps": saved}])

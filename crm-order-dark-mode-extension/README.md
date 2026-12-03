@@ -1158,6 +1158,11 @@ CRM order page; the local Automation app does not need a restart.
 
 ## Stock Issue Reachout - 1.8.36
 
+Version **1.8.47** shows only the product ID, color, and name for the original
+and replacement items in each **Stock Swap** row, with a larger blue arrow
+between them. Reload CRM Order Assistant at `chrome://extensions` and refresh
+open CRM order pages. The local Automation app can stay running.
+
 Version **1.8.46** automatically includes verified **Stock Swaps** from the
 original quote comparison. Reload CRM Order Assistant at `chrome://extensions`
 and refresh open CRM order pages. The local Automation app can stay running.
@@ -1457,8 +1462,9 @@ The worker prefers one warehouse, but checks a closer split before stopping when
 
 Save the replacement products in CRM first, then use **Reachout > Stock Swap**
 or check **Stock Swap** in the **Stock Issue** popup. The scan includes verified
-swaps by default and shows the affected sizes for review. Older standalone queue
-entries retain their original scope. The comparison reads the original items
+swaps by default. Each row shows the original and replacement product IDs,
+colors, and names. Older standalone queue entries retain their original scope.
+The comparison reads the original items
 from `https://crm2.legacy.printfly.com/app#/quotes/<linked-quote-id>` and the
 replacement items from the saved current order, including **Style Sub** fields.
 The product comparison reads both pages; the workflow records the confirmed

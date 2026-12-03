@@ -254,14 +254,11 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
         const fingerprint = JSON.stringify(record);
         if (seen.has(fingerprint)) continue;
         seen.add(fingerprint);
-        const description = (product) => {
-          const quantities = Object.entries(product.quantities).map(([label, count]) =>
-            label ? label + " × " + count : count + " units");
-          return stockReachoutProductName(product) + " (" + quantities.join(", ") + ")";
-        };
-        const text = (record.design ? record.design + " · " : "")
-          + description(record.stock) + " → " + description(record.product);
-        const input = checkbox(text, section.body, onChange);
+        const input = checkbox(stockReachoutProductName(record.stock), section.body, onChange);
+        const arrow = document.createElement("span");
+        arrow.className = "crm-stock-reachout-swap-arrow";
+        arrow.textContent = "→";
+        input.parentElement.append(" ", arrow, " " + stockReachoutProductName(record.product));
         const assignments = [record.stock, record.product].map(product =>
           stockReachoutAssignment(product, Object.keys(product.quantities).filter(Boolean)));
         section.swaps.push({ input, record, assignments });
