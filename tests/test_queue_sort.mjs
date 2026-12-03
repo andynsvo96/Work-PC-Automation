@@ -208,3 +208,33 @@ test("one toggle switches Manual and Routine while keeping independent sorting a
   context.toggleQueueView();
   assert.equal(elements.queueSortSelect.value, "errors");
 });
+
+test("Manual shows a running Routine with Cancel and Routine owns Remove", async () => {
+  const {context, elements} = dashboard();
+  const running = task("active-routine", "running", "15", {queue_mode: "routine"});
+  const idle = task("idle-routine", "idle", "20", {queue_mode: "routine"});
+  const manual = task("manual", "queued", "10");
+  const payload = {tasks: [running, idle, manual], running_tasks: [running]};
+  context.renderQueue(payload);
+  assert.deepEqual(renderedIds(elements), ["active-routine", "manual"]);
+  assert.match(elements.queueList.innerHTML, /Cancel this Routine run/);
+  assert.match(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
+  assert.doesNotMatch(elements.queueList.innerHTML, /deleteQueueTask\('active-routine'\)/);
+
+  let confirmation;
+  context.confirm = message => { confirmation = message; return false; };
+  await context.clearQueueView();
+  assert.match(confirmation, /active Routine run will stop/);
+  assert.match(confirmation, /schedule will stay active/);
+
+  context.renderQueue({...payload, tasks: [{...running, cancel_requested: true}, idle, manual]});
+  assert.match(elements.queueList.innerHTML, /Cancel requested/);
+  assert.doesNotMatch(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
+
+  context.toggleQueueView();
+  assert.deepEqual(renderedIds(elements), ["idle-routine", "active-routine"]);
+  assert.match(elements.queueList.innerHTML, /deleteQueueTask\('active-routine'\)">Remove/);
+  context.toggleQueueView();
+  context.renderQueue({tasks: [{...running, status: "idle"}, idle, manual], running_tasks: []});
+  assert.deepEqual(renderedIds(elements), ["manual"]);
+});

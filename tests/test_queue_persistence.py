@@ -419,11 +419,102 @@ class QueuePersistenceTests(unittest.TestCase):
             with server.automation_queue_condition:
                 server._automation_queue_promote_due_idle_locked()
                 self.assertTrue(server._start_automation_queue_task_locked(routine))
-            self.assertTrue(server.delete_automation_queue_task(routine["id"])[0])
+            self.assertFalse(server.delete_automation_queue_task(routine["id"], view="manual")[0])
+            self.assertTrue(server.delete_automation_queue_task(routine["id"], view="routine")[0])
             self.assertTrue(next(row for row in self.saved() if row["id"] == routine["id"])["remove_after_run"])
             self.assertEqual(routine["status"], "running")
             server._finish_automation_queue_task(routine, True, "Done")
             self.assertEqual([row["id"] for row in self.restart()], [manual["id"]])
+
+    def test_cancel_routine_stops_only_its_worker_then_restores_next_occurrence(self):
+        with mock.patch.object(server, "datetime", RoutineTestClock), mock.patch.object(
+            RoutineTestClock, "current", datetime(2026, 12, 4, 12)
+        ):
+            routine = self.enqueue(queue_mode="routine", routine_schedule={
+                "frequency": "weekly", "time": "13:00", "weekdays": [1, 2, 3, 4, 5],
+            })
+            RoutineTestClock.current = datetime(2026, 12, 4, 13)
+            with server.automation_queue_condition:
+                server._automation_queue_promote_due_idle_locked()
+                self.assertTrue(server._start_automation_queue_task_locked(routine))
+            workers = {101: {"task_id": routine["id"]}, 102: {"task_id": "another-task"}}
+            with (
+                mock.patch.object(server, "active_automation_processes", workers),
+                mock.patch.object(server, "force_stopped_process_pids", set()),
+                mock.patch.object(server, "_kill_process_tree") as stop_process,
+                mock.patch.object(server, "force_stop_automation") as force_stop,
+            ):
+                self.assertTrue(server.cancel_automation_queue_task(routine["id"])[0])
+                self.assertTrue(server.cancel_automation_queue_task(routine["id"])[0])
+                stop_process.assert_called_once_with(101)
+                force_stop.assert_not_called()
+            self.assertTrue(routine["routine_stop_event"].is_set())
+            self.assertTrue(self.saved()[0]["cancel_requested"])
+            self.assertEqual(routine["status"], "running")
+            server._finish_automation_queue_task(routine, False, "Worker stopped.")
+            restored, = self.restart()
+            self.assertEqual(restored["id"], routine["id"])
+            self.assertEqual(restored["status"], "idle")
+            self.assertEqual(restored["next_run_at"], "2026-12-07T13:00:00")
+            self.assertFalse(restored["cancel_requested"])
+            self.assertTrue(restored["run_history"][0]["canceled"])
+            self.assertFalse(server.cancel_automation_queue_task(restored["id"])[0])
+
+    def test_manual_clear_cancels_only_running_routines_and_keeps_their_schedules(self):
+        with mock.patch.object(server, "datetime", RoutineTestClock), mock.patch.object(
+            RoutineTestClock, "current", datetime(2026, 12, 4, 12)
+        ):
+            running = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+            waiting = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "15:00"})
+            manual = self.enqueue()
+            RoutineTestClock.current = datetime(2026, 12, 4, 13)
+            with server.automation_queue_condition:
+                server._automation_queue_promote_due_idle_locked()
+                self.assertTrue(server._start_automation_queue_task_locked(running))
+            with (
+                mock.patch.object(server, "_stop_queue_task_processes") as stop,
+                mock.patch.object(server, "_write_json_file_atomic", side_effect=OSError("Disk unavailable")),
+            ):
+                self.assertFalse(server.clear_automation_queue("manual")[0])
+                self.assertFalse(running["cancel_requested"])
+                self.assertFalse(running["routine_stop_event"].is_set())
+                self.assertIn(manual, server.automation_queue_tasks)
+                stop.assert_not_called()
+            with mock.patch.object(server, "_stop_queue_task_processes") as stop:
+                self.assertTrue(server.clear_automation_queue("manual")[0])
+                stop.assert_called_once_with(running["id"])
+            self.assertTrue(running["cancel_requested"])
+            self.assertFalse(running.get("remove_after_run"))
+            self.assertFalse(waiting["cancel_requested"])
+            self.assertEqual(waiting["next_run_at"], "2026-12-04T15:00:00")
+            self.assertNotIn(manual, server.automation_queue_tasks)
+            server._finish_automation_queue_task(running, False, "Worker stopped.")
+            restored = {row["id"]: row for row in self.restart()}
+            self.assertEqual(set(restored), {running["id"], waiting["id"]})
+            self.assertEqual(restored[running["id"]]["next_run_at"], "2026-12-05T13:00:00")
+
+    def test_routine_cancellation_waits_for_processing_cleanup_and_blocks_late_launch(self):
+        routine = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+        with server.automation_queue_condition:
+            self.assertTrue(server._start_automation_queue_task_locked(routine))
+        with mock.patch.object(server, "_stop_queue_task_processes"):
+            self.assertTrue(server.cancel_automation_queue_task(routine["id"])[0])
+        token = server._automation_routine_run.set((routine["id"], routine["routine_stop_event"]))
+        try:
+            with mock.patch.object(server.subprocess, "Popen") as launch:
+                ok, _message, payload = server._run_script("fixture.py", [], "Routine fixture")
+                self.assertFalse(ok)
+                self.assertTrue(payload["stopped"])
+                launch.assert_not_called()
+            status = mock.Mock(side_effect=[
+                {"running": True},
+                {"running": False, "runtime": {"lastSuccess": False, "lastMessage": "Worker stopped."}},
+            ])
+            with mock.patch.object(server.time, "sleep"):
+                self.assertEqual(server._wait_for_queued_run_result(status, "Queued"), (False, "Worker stopped.", {}))
+            self.assertEqual(status.call_count, 2)
+        finally:
+            server._automation_routine_run.reset(token)
 
     def test_clear_only_removes_the_selected_view_and_rolls_back_if_saving_fails(self):
         routine = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})

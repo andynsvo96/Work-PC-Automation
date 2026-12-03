@@ -28,6 +28,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar, copy_context
 from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -496,6 +497,7 @@ automation_queue_condition = threading.Condition(automation_queue_lock)
 automation_queue_tasks = []
 automation_queue_worker_started = False
 automation_queue_current_task_id = None
+_automation_routine_run = ContextVar("automation_routine_run", default=None)
 # Enabled only by real startup (or an explicit restore), keeping imports and
 # isolated route/worker tests from reading or replacing the machine's queue.
 automation_queue_persistence_enabled = False
@@ -2895,6 +2897,7 @@ def _automation_queue_next_idle_wait_seconds_locked():
 def _automation_queue_append_run_history(task, ok, message, started_at, completed_at, duration_seconds):
     if task.get("queue_mode") not in {"repeat", "routine"}:
         return
+    canceled = task.get("queue_mode") == "routine" and bool(task.get("cancel_requested"))
     history = task.get("run_history") if isinstance(task.get("run_history"), list) else []
     history.insert(
         0,
@@ -2903,7 +2906,8 @@ def _automation_queue_append_run_history(task, ok, message, started_at, complete
             "started_at": started_at,
             "completed_at": completed_at,
             "duration_seconds": duration_seconds,
-            "success": bool(ok),
+            "success": bool(ok) and not canceled,
+            "canceled": canceled,
             "message": str(message),
             "details": task.get("details"),
             "automation_signature": task.get("automation_signature"),
@@ -2937,6 +2941,8 @@ def _start_automation_queue_task_locked(task, worker_slot=None):
         task.clear()
         task.update(before_start)
         return False
+    if task.get("queue_mode") == "routine":
+        task["routine_stop_event"] = threading.Event()
     if not automation_queue_current_task_id:
         automation_queue_current_task_id = task["id"]
     return True
@@ -2971,18 +2977,20 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
             _automation_queue_append_run_history(task, ok, message, started_at, completed_at, task["duration_seconds"])
             if task.get("remove_after_run"):
                 automation_queue_tasks.remove(task)
-            elif canceled:
-                task.update(status="canceled", success=False, cancel_requested=False)
             elif task.get("queue_mode") == "routine":
-                if not ok and _automation_queue_result_requires_review(task, message):
+                task.pop("routine_stop_event", None)
+                if not canceled and not ok and _automation_queue_result_requires_review(task, message):
                     task.update(status="failed", next_run_at=None)
                 else:
                     now = datetime.now()
                     occurrence = _automation_queue_parse_datetime(task.get("next_run_at")) or now
                     next_run_at = next_routine_occurrence(task["routine_schedule"], max(now, occurrence))
                     task.update(status="idle", idle_reason="routine_wait", next_run_at=next_run_at.isoformat(),
-                                started_at=None, completed_at=None)
+                                started_at=None, completed_at=None, cancel_requested=False,
+                                success=None if canceled else bool(ok))
                     task["message"] = _automation_queue_idle_message(task)
+            elif canceled:
+                task.update(status="canceled", success=False, cancel_requested=False)
             elif str(task.get("queue_mode") or "").strip().lower() == "repeat" and not (
                 not ok and _automation_queue_result_requires_review(task, message)
             ):
@@ -3160,15 +3168,22 @@ def _automation_queue_worker_loop():
             continue
         ok, message = False, "Task did not run."
         worker_result_payload = None
+        stop_event = next_task.get("routine_stop_event")
+        routine_context = _automation_routine_run.set((next_task["id"], stop_event) if stop_event else None)
         try:
             log_automation_event("automation.queue", "STARTED", str(next_task.get("label") or "Queued task"), source="server.py")
-            result = next_task["fn"]()
-            ok, message = _automation_queue_coerce_result(result)
-            if isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
-                worker_result_payload = result[2]
+            if stop_event and stop_event.is_set():
+                message = "Routine run canceled before the worker started."
+            else:
+                result = next_task["fn"]()
+                ok, message = _automation_queue_coerce_result(result)
+                if isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
+                    worker_result_payload = result[2]
         except Exception as exc:
             logger.exception("Queued automation task failed unexpectedly")
             message = str(exc)
+        finally:
+            _automation_routine_run.reset(routine_context)
         _finish_automation_queue_task(next_task, ok, message, worker_result_payload=worker_result_payload)
 
 
@@ -3296,7 +3311,16 @@ def cancel_automation_queue_task(task_id):
         if not task:
             return False, "Queue task was not found."
         status = task.get("status")
-        if status in {"queued", "idle"}:
+        routine = _automation_queue_view(task) == "routine"
+        if routine:
+            if status != "running" or task.get("remove_after_run"):
+                return False, "There is no active Routine run to cancel."
+            if task.get("cancel_requested"):
+                return True, "The Routine run is already stopping."
+            if not _remove_queue_entries_locked([], routine_runs_to_stop=[task]):
+                return False, automation_queue_persistence_error
+            running_cancel = True
+        elif status in {"queued", "idle"}:
             task["status"] = "canceled"
             task["success"] = False
             task["cancel_requested"] = False
@@ -3307,7 +3331,7 @@ def cancel_automation_queue_task(task_id):
             automation_queue_condition.notify_all()
             log_automation_event("automation.queue", "CANCELED", f"{task.get('label')} canceled before start.", source="server.py")
             return True, f"Canceled {task.get('label')}."
-        if status == "running":
+        elif status == "running":
             task["cancel_requested"] = True
             task["message"] = "Cancel requested by user."
             _persist_automation_queue_locked()
@@ -3315,6 +3339,9 @@ def cancel_automation_queue_task(task_id):
         else:
             return False, "Only queued, idle, or running tasks can be canceled."
     if running_cancel:
+        if routine:
+            _stop_queue_task_processes(task_id)
+            return True, "Stopping this run. The Routine will wait for its next scheduled time."
         if task.get("worker_slot"):
             return _stop_queue_task_processes(task_id)
         ok, msg = force_stop_automation()
@@ -3453,23 +3480,33 @@ def cancel_all_automation_queue_tasks():
     return True, msg
 
 
-def _remove_queue_entries_locked(entries):
+def _remove_queue_entries_locked(entries, *, routine_runs_to_stop=()):
     original = list(automation_queue_tasks)
     removals = {task["id"] for task in entries if task["status"] != "running"}
     running = [task for task in entries if task["status"] == "running" and not task.get("remove_after_run")]
+    stopping = [(task, dict(task)) for task in routine_runs_to_stop]
     for task in running:
         task["remove_after_run"] = True
+    for task, _before in stopping:
+        task.update(cancel_requested=True, message="Cancel requested by user.")
     automation_queue_tasks[:] = [task for task in automation_queue_tasks if task["id"] not in removals]
     if not _persist_automation_queue_locked():
         automation_queue_tasks[:] = original
         for task in running:
             task.pop("remove_after_run", None)
+        for task, before in stopping:
+            task.clear()
+            task.update(before)
         return False
+    for task, _before in stopping:
+        stop_event = task.get("routine_stop_event")
+        if stop_event:
+            stop_event.set()
     automation_queue_condition.notify_all()
     return True
 
 
-def delete_automation_queue_task(task_id):
+def delete_automation_queue_task(task_id, view="manual"):
     task_id = str(task_id or "").strip()
     if not task_id:
         return False, "Missing queue task ID."
@@ -3477,7 +3514,10 @@ def delete_automation_queue_task(task_id):
         task = next((item for item in automation_queue_tasks if item.get("id") == task_id), None)
         if not task:
             return False, "Queue task was not found."
-        routine = _automation_queue_view(task) == "routine"
+        task_view = _automation_queue_view(task)
+        if task_view != view:
+            return False, f"Remove this entry from the {task_view.title()} queue."
+        routine = task_view == "routine"
         if not routine and task.get("status") in {"queued", "running", "idle"}:
             return False, "Only finished or failed tasks can be deleted. Cancel active tasks instead."
         if not _remove_queue_entries_locked([task]):
@@ -3492,12 +3532,21 @@ def clear_automation_queue(view):
         return False, "Choose the Manual or Routine queue to clear."
     with automation_queue_condition:
         entries = [task for task in automation_queue_tasks if _automation_queue_view(task) == view]
-        if not _remove_queue_entries_locked(entries):
+        routine_runs_to_stop = [
+            task for task in automation_queue_tasks
+            if _automation_queue_view(task) == "routine" and task["status"] == "running"
+            and not task.get("remove_after_run") and not task.get("cancel_requested")
+        ] if view == "manual" else []
+        if not _remove_queue_entries_locked(entries, routine_runs_to_stop=routine_runs_to_stop):
             return False, automation_queue_persistence_error
         running = any(task.get("remove_after_run") for task in entries)
     message = f"{view.title()} queue cleared."
     if running:
         message = f"{view.title()} queue cleared. Active entries will be removed when their current runs finish."
+    for task in routine_runs_to_stop:
+        _stop_queue_task_processes(task["id"])
+    if routine_runs_to_stop:
+        message += " Stopping the active Routine run. Its schedule stays active."
     return True, message
 
 
@@ -3550,7 +3599,10 @@ def _wait_for_status_completion(status_payload_fn, fallback_message="Queued task
 def _wait_for_queued_run_result(status_payload_fn, fallback_message):
     wait_started_at = time.time()
     while True:
-        if _automation_stop_is_blocking() or _automation_stop_requested_since(wait_started_at):
+        # A Routine stays running until its worker has stopped and recorded its results.
+        if not _automation_routine_run.get() and (
+            _automation_stop_is_blocking() or _automation_stop_requested_since(wait_started_at)
+        ):
             return False, "Queued task canceled by user.", {}
         payload = status_payload_fn()
         runtime = payload.get("runtime") if isinstance(payload, dict) else {}
@@ -3575,6 +3627,9 @@ def _wait_for_queued_run_result(status_payload_fn, fallback_message):
 
 
 def _automation_stop_is_blocking():
+    routine = _automation_routine_run.get()
+    if routine and routine[1].is_set():
+        return True
     with automation_process_lock:
         return time.time() < automation_stop_block_until
 
@@ -3642,7 +3697,7 @@ def _kill_process_tree(pid):
 
 
 def _stop_queue_task_processes(task_id):
-    """Stop only this order; a cancellation flag also blocks a late launch."""
+    """Stop this task's workers. Its cancellation flag also blocks a late launch."""
     with automation_process_lock:
         active_items = [(pid, info) for pid, info in active_automation_processes.items() if info.get("task_id") == task_id]
         force_stopped_process_pids.update(pid for pid, _info in active_items)
@@ -3711,6 +3766,9 @@ def force_stop_automation():
 
 def _run_script(script_path, args, label, timeout=120, show_terminal=False, require_result=False,
                 result_path=None, status_path=None, env_overrides=None, task_id=None, stop_requested_after=None):
+    routine = _automation_routine_run.get()
+    if routine and task_id is None:
+        task_id = routine[0]
     started_at = time.time() if stop_requested_after is None else stop_requested_after
     # macOS LaunchAgents write the server's inherited stderr to a broad
     # launchd log.  When a worker fails during import/startup it cannot write
@@ -3725,6 +3783,8 @@ def _run_script(script_path, args, label, timeout=120, show_terminal=False, requ
     def read_worker_result():
         return _read_result_file_with_retry(path=result_path) if result_path else _read_result_file_with_retry()
     def canceled():
+        if routine and task_id == routine[0]:
+            return routine[1].is_set()
         if not task_id:
             return False
         with automation_queue_lock:
@@ -3807,7 +3867,7 @@ def _run_script(script_path, args, label, timeout=120, show_terminal=False, requ
                     with automation_queue_condition:
                         task = next((item for item in automation_queue_tasks if item.get("id") == task_id), None)
                         if task:
-                            task["message"] = "Worker timed out and is still stopping. Its order and slot remain reserved."
+                            task["message"] = "Worker timed out and is still stopping. The queue entry remains reserved."
                     try:
                         proc.wait(timeout=1)
                     except subprocess.TimeoutExpired:
@@ -11820,10 +11880,15 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
             result_options["custom_list_url"] = (processing_state or {}).get("custom_list_url")
             result_options["custom_input_type"] = (processing_state or {}).get("custom_input_type") or "link"
             result_options["custom_order_ids"] = (processing_state or {}).get("custom_order_ids")
-        state = _persist_crm_processing_run_result(overall_success, summary, selected_steps, step_results, **result_options)
-        _audit_result("crm.processing", overall_success, summary)
+        state = None
+        try:
+            state = _persist_crm_processing_run_result(overall_success, summary, selected_steps, step_results, **result_options)
+            _audit_result("crm.processing", overall_success, summary)
+        except Exception:
+            logger.exception("Could not save the Processing run report")
+            overall_success = False
+            summary = f"{summary} Could not save the Processing run report."
         with crm_processing_runtime_lock:
-            crm_processing_runtime["running"] = False
             crm_processing_runtime["completedAt"] = datetime.now().isoformat()
             crm_processing_runtime["currentStep"] = None
             crm_processing_runtime["completedSteps"] = list(step_results)
@@ -11831,8 +11896,9 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
             crm_processing_runtime["lastMessage"] = str(summary)
             crm_processing_runtime["lastSuccess"] = bool(overall_success)
             crm_processing_runtime["stateSnapshot"] = state
-        if crm_lock.locked():
-            crm_lock.release()
+            if crm_lock.locked():
+                crm_lock.release()
+            crm_processing_runtime["running"] = False
 
 
 def start_crm_processing_run(
@@ -11953,8 +12019,8 @@ def start_crm_processing_run(
         crm_processing_runtime["lastSuccess"] = None
 
     threading.Thread(
-        target=_crm_processing_run_thread,
-        args=(list(selected_steps), normalized_filter, normalized_retry_plan, state),
+        target=copy_context().run,
+        args=(_crm_processing_run_thread, list(selected_steps), normalized_filter, normalized_retry_plan, state),
         daemon=True,
     ).start()
     labels = ", ".join(_crm_processing_step_label(step) for step in selected_steps)
@@ -15015,7 +15081,9 @@ def api_queue_retry_task(task_id):
 
 @app.route("/api/queue/<task_id>/delete", methods=["POST"])
 def api_queue_delete_task(task_id):
-    ok, msg = delete_automation_queue_task(task_id)
+    data = request.get_json(silent=True)
+    view = data.get("view", "manual") if isinstance(data, dict) else "manual"
+    ok, msg = delete_automation_queue_task(task_id, view)
     payload = get_automation_queue_payload()
     payload.update({"success": ok, "message": msg})
     return jsonify(payload), (200 if ok else 400)

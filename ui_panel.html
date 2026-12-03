@@ -375,9 +375,9 @@ button.icon-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .tab-panel.active{display:block}
 .queue-panel{display:none;margin:0 0 12px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:10px;box-shadow:0 12px 28px rgba(15,23,42,.12)}
 .queue-panel.active{display:block}
-.queue-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
-.queue-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
-.queue-view-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:90px}
+.queue-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.queue-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.queue-view-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:90px;margin-left:auto}
 .schedule-at-time,.schedule-clock,.schedule-routine-days,.processing-repeat-controls{display:flex;align-items:center;gap:7px}
 .schedule-at-time,.schedule-routine-days,.processing-repeat-controls{flex-wrap:wrap}
 .schedule-routine-days[hidden]{display:none}
@@ -909,12 +909,8 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
 
 <div id='queuePanel' class='queue-panel'>
   <div class='queue-header'>
-    <div class='queue-heading'>
-      <h2>Automation Queue</h2>
-      <button class='secondary tiny queue-view-toggle' type='button' id='queueViewToggle' aria-controls='queueList'
-        aria-label='Manual queue. Switch to Routine queue' title='Switch to Routine queue' onclick='toggleQueueView()'><span>Manual</span><span aria-hidden='true'>⇄</span></button>
-    </div>
-    <div class='row' style='margin-bottom:0'>
+    <h2>Automation Queue</h2>
+    <div class='queue-toolbar'>
       <span class='muted' id='queueSummaryText'>Queue loading...</span>
       <div class='queue-sort-control'>
         <label class='muted' for='queueSortSelect'>Sort</label>
@@ -927,6 +923,8 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       <button class='secondary tiny' onclick='loadQueue(true)'>Refresh Queue</button>
       <button class='danger tiny' id='queueClearBtn' onclick='clearQueueView()'>Clear All</button>
     </div>
+    <button class='secondary tiny queue-view-toggle' type='button' id='queueViewToggle' aria-controls='queueList'
+      aria-label='Manual queue. Switch to Routine queue' title='Switch to Routine queue' onclick='toggleQueueView()'><span>Manual</span><span aria-hidden='true'>⇄</span></button>
   </div>
   <div id='queueList' class='queue-list'><div class='queue-empty'>Loading queue...</div></div>
 </div>
@@ -3383,13 +3381,14 @@ function queueRunHistoryHtml(task) {
       <thead><tr><th>Run</th><th>Finished</th><th>Duration</th><th>Status</th><th>Message</th>${reportHeading}</tr></thead>
       <tbody>${rows.map((row, rowIndex) => {
         const ok = row && row.success;
+        const status = row.canceled ? 'Canceled' : ok ? 'Completed' : 'Needs attention';
         const runNumber = row.run_number || Math.max(1, rows.length - rowIndex);
         const when = row.completed_at || row.timestamp || row.started_at;
         const processingReport = isProcessing
           ? `<td><button class='secondary tiny' type='button' onclick='event.stopPropagation();openCrmProcessingRunReport(${Number(row.processing_history_index)})'>View Report</button></td>`
           : '';
         const historyMessage = ok || task.queue_mode === 'routine' ? (row.message || '') : 'Failure detected';
-        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${ok ? 'ok' : 'bad'}'>${esc(ok ? 'Completed' : 'Needs attention')}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}</tr>`;
+        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${row.canceled ? 'muted' : ok ? 'ok' : 'bad'}'>${esc(status)}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}</tr>`;
       }).join('')}</tbody>
     </table>`;
 }
@@ -3431,7 +3430,10 @@ function platformIconHtml(osName, label = '') {
 }
 
 function queueTasksForView(tasks, view = queueView) {
-  return (Array.isArray(tasks) ? tasks : []).filter(task => (task.queue_mode === 'routine') === (view === 'routine'));
+  return (Array.isArray(tasks) ? tasks : []).filter(task => {
+    const isRoutine = task.queue_mode === 'routine';
+    return view === 'routine' ? isRoutine : !isRoutine || task.status === 'running';
+  });
 }
 
 function setQueueView(view) {
@@ -3499,13 +3501,8 @@ function renderQueue(payload) {
     const idleCount = queueTasksForView(queuePayload.idle).length;
     const runningTasks = queueTasksForView(queuePayload.running_tasks);
     const running = runningTasks[0];
-    const runningIsProcessing = running && String(running.label || '').toLowerCase().includes('processing');
-    const runningProgress = runningIsProcessing ? '' : queueTaskProgressLabel(running);
-    const runningMessage = running && running.message ? String(running.message) : '';
-    const runningDetail = [runningProgress, runningMessage].filter(Boolean).join(' | ');
-    let summaryText = running
-      ? `Running: ${running.label || 'Automation'}${runningDetail ? ` | ${runningDetail}` : ''} | ${queuedCount} waiting | ${idleCount} idle`
-      : (queuedCount || idleCount ? `${queuedCount} waiting | ${idleCount} idle` : 'No waiting tasks');
+    const waitingText = `${queuedCount} waiting | ${idleCount} idle`;
+    let summaryText = running ? `1 running | ${waitingText}` : (queuedCount || idleCount ? waitingText : 'No waiting tasks');
     if (runningTasks.length > 1 || (running && running.worker_slot)) {
       summaryText = `${runningTasks.length} / ${Number(queuePayload.parallel_worker_limit || 1)} workers running | ${queuedCount} waiting | ${idleCount} idle`;
     }
@@ -3529,8 +3526,10 @@ function renderQueue(payload) {
   root.innerHTML = tasks.map((task) => {
     const status = String(task.status || '').toLowerCase();
     const isRoutine = task.queue_mode === 'routine';
-    const canCancel = !isRoutine && !task.remove_after_run && ['queued', 'running', 'idle'].includes(status);
-    const canDelete = !task.remove_after_run && (isRoutine || ['completed', 'failed', 'canceled'].includes(status));
+    const canCancel = queueView === 'manual' && !task.remove_after_run && !task.cancel_requested
+      && (isRoutine ? status === 'running' : ['queued', 'running', 'idle'].includes(status));
+    const canDelete = !task.remove_after_run
+      && (isRoutine ? queueView === 'routine' : ['completed', 'failed', 'canceled'].includes(status));
     const canRetry = Boolean(task.retryable);
     const resultContext = task.result_context && typeof task.result_context === 'object' ? task.result_context : {};
     const taskReport = resultContext.report && typeof resultContext.report === 'object' ? resultContext.report : {};
@@ -3569,6 +3568,7 @@ function renderQueue(payload) {
     const progressLabel = isProcessingTask ? '' : queueTaskProgressLabel(task);
     const progressText = progressLabel && !String(messageText).includes(progressLabel) ? ` | ${progressLabel}` : '';
     if (task.remove_after_run) messageText = 'Removing after this run';
+    else if (task.cancel_requested) messageText = 'Cancel requested';
     else if (isRoutine && status === 'idle' && task.success === false) messageText = 'Last run needs attention';
     const msg = messageText ? ` | ${messageText}` : '';
     const canExpand = isRoutine || task.queue_mode === 'repeat';
@@ -3589,7 +3589,7 @@ function renderQueue(payload) {
           <div class='queue-meta'>${esc(task.category || 'Automation')}${esc(details)}${esc(advanced)}${esc(worker)}${sourceVisual}${runnerVisual} | ${esc(queueTimeText(task))}${esc(progressText)}${esc(msg)}</div>
         </div>
         <div class='queue-status ${esc(status)}'>${esc(queueStatusLabel(status))}</div>
-        <div class='queue-actions'>${canCancel ? `<button class='danger queue-cancel-btn' title='Cancel task' aria-label='Cancel task' onclick="cancelQueueTask('${esc(task.id || '')}')">X</button>` : finishedControl}</div>
+        <div class='queue-actions'>${canCancel ? `<button class='danger queue-cancel-btn' title='${isRoutine ? 'Cancel this Routine run' : 'Cancel task'}' aria-label='${isRoutine ? 'Cancel this Routine run' : 'Cancel task'}' onclick="cancelQueueTask('${esc(task.id || '')}')">X</button>` : finishedControl}</div>
         ${expanded ? `<div class='queue-runs'>${queueRunHistoryHtml(task)}</div>` : ''}
       </div>`;
   }).join('');
@@ -3743,7 +3743,11 @@ function closeQueueTaskReportDialog() {
 async function deleteQueueTask(taskId) {
   if (!taskId) return;
   try {
-    const d = await api(`/api/queue/${encodeURIComponent(taskId)}/delete`, { method: 'POST' });
+    const d = await api(`/api/queue/${encodeURIComponent(taskId)}/delete`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({view: queueView}),
+    });
     renderQueue(d);
   } catch (e) {
     setErrorStatus('Queue delete failed: ' + e.message);
@@ -3753,7 +3757,10 @@ async function deleteQueueTask(taskId) {
 async function clearQueueView() {
   const view = queueView;
   const name = view === 'routine' ? 'Routine' : 'Manual';
-  if (!confirm(`Clear all entries from the ${name} queue? Any active run will finish before its entry is removed.`)) return;
+  const activeRoutine = view === 'manual' && queueTasksForView(queuePayload?.running_tasks, 'routine')
+    .some(task => !task.remove_after_run);
+  const routineNote = activeRoutine ? ' The active Routine run will stop and its schedule will stay active.' : '';
+  if (!confirm(`Clear all entries from the ${name} queue? Any active ${name} entry will be removed when its run finishes.${routineNote}`)) return;
   try {
     const d = await api('/api/queue/clear', {
       method: 'POST',

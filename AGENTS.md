@@ -63,6 +63,7 @@ startup, remote-access, or clipboard changes.
   repeat waits for the initial schedule before repeating after each finish.
 - Daily and weekly Routine entries share worker locks with Manual tasks. Keep
   clearing, sorting, and active-entry removal scoped to the selected queue view.
+  Manual can cancel the active Routine run. Remove its schedule from Routine.
   Routines skip missed occurrences after restart and pause after interruption.
 - Follow the existing worker subprocess/result contract. Use shared result helpers
   and runtime paths, retaining `success`, `message`, and workflow-specific details.
