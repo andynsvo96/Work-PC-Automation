@@ -583,6 +583,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("document.getElementById('popup').remove();")
         self.driver.find_element(By.ID, "invoice").click()
         wait.until(lambda d: not d.find_element(By.ID, "invoice").is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".crm-order-picker-toolbar button").click()
         hide_section("order-cartons")
 
         self.driver.get(self.url + "/order/7654321")
@@ -763,6 +764,8 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertTrue(self.driver.find_element(By.CLASS_NAME, "crm-order-picker-outline").is_displayed())
         link.click()
         wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        ActionChains(self.driver).send_keys(Keys.ESCAPE).perform()
+        self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, preview).is_displayed())
         self.assertTrue(self.driver.current_url.endswith("/order/1234567"))
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".tab-pane.active strong").is_displayed())
@@ -784,7 +787,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, name).is_displayed())
 
-    def test_picker_targets_embedded_order_and_escape_cancels_without_clicking_crm_controls(self):
+    def test_embedded_picker_can_stop_with_escape_or_the_popup_toggle(self):
         self.show("/app#/reports/orders")
         wait = WebDriverWait(self.driver, 5)
         self.driver.execute_script("""
@@ -811,12 +814,24 @@ class OrderQolBrowserTests(unittest.TestCase):
         quantity = ".tab-pane.active .quantity"
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
         self.open_hidden_sections_popup()
-        self.driver.find_element(By.ID, "pick-order-element").click()
+        picker = self.driver.find_element(By.ID, "pick-order-element")
+        self.assertEqual(picker.get_attribute("aria-pressed"), "false")
+        picker.click()
         self.driver.switch_to.default_content()
         self.driver.execute_script("document.getElementById('popup').remove();")
         self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
         self.driver.find_element(By.CSS_SELECTOR, quantity).click()
         wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, quantity).is_displayed())
+        self.open_hidden_sections_popup()
+        picker = self.driver.find_element(By.ID, "pick-order-element")
+        wait.until(lambda d: picker.get_attribute("aria-pressed") == "true")
+        picker.click()
+        wait.until(lambda d: picker.get_attribute("aria-pressed") == "false")
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
+        self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
         self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()
         self.assertTrue(self.driver.execute_script("return orderScope.editMode;"))
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, quantity).is_displayed())
@@ -829,17 +844,19 @@ class OrderQolBrowserTests(unittest.TestCase):
         upload = ".tab-pane.active .btn-file-input"
         download = '.tab-pane.active a[href*="/downloadNames/"]'
         controls = {"Production Art (Testing)": production_art, "Upload Names and Numbers": upload}
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
         for label, selector in controls.items():
-            self.open_hidden_sections_popup()
-            self.driver.find_element(By.ID, "pick-order-element").click()
-            self.driver.switch_to.default_content()
-            self.driver.execute_script("document.getElementById('popup').remove();")
             element = self.driver.find_element(By.CSS_SELECTOR, selector)
             ActionChains(self.driver).move_to_element(element).perform()
             self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
             element.click()
             wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, selector).is_displayed())
             self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, download).is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, ".crm-order-picker-toolbar button").click()
+        self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
         self.assertEqual(self.driver.execute_script("return fixtureDesignActionClicks;"), [])
         self.assertEqual(self.driver.execute_script("""
           return [...document.querySelectorAll('.tab-pane.active .col-md-3 > br')].map(node => getComputedStyle(node).display);
@@ -880,11 +897,11 @@ class OrderQolBrowserTests(unittest.TestCase):
           document.querySelector('#invoice').onclick = () => fixtureNativeClicks++;
           document.querySelector('#contact-panel button[ng-click]').onclick = () => fixtureNativeClicks++;
         """)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
         for label, selector in controls.items():
-            self.open_hidden_sections_popup()
-            self.driver.find_element(By.ID, "pick-order-element").click()
-            self.driver.switch_to.default_content()
-            self.driver.execute_script("document.getElementById('popup').remove();")
             element = self.driver.find_element(By.CSS_SELECTOR, selector)
             ActionChains(self.driver).move_to_element(element).perform()
             self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)

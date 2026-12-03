@@ -52,6 +52,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Toggle the element picker:** CRM Order Assistant **1.8.44** keeps the
+  **Order visibility** eyedropper active between picks. Press **Esc**, click
+  **Done**, or click the eyedropper again to finish. Reload the extension at
+  `chrome://extensions` and refresh open CRM orders after saving edits.
+  See the [element picker guide](crm-order-dark-mode-extension/README.md#toggle-the-element-picker---1844).
+
 - **Stock Issue size selection:** CRM Order Assistant **1.8.43** adds a
   **Select All** / **Clear all** button to each product and color’s size group.
   Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM orders.

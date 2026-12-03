@@ -6,7 +6,7 @@
   const hideAttribute = "data-crm-order-custom-hidden";
   const editButton = '#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *)';
   const rootSelector = "#view-orders-index";
-  const pickerHint = "Point at an element and click to hide it. Esc cancels.";
+  const pickerHint = "Click elements to hide them. Press Esc when finished.";
   const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
   const protectedSelector = '.edit-btn, .save-btn, [ng-click^="editModeOn("], [ng-click^="saveOrder("], .modal, [role="dialog"], .ngdialog-content';
   const ignoredSelector = 'script, style, iframe, [data-crm-order-menu-control], .crm-order-section-hide, .crm-order-all-control';
@@ -27,6 +27,10 @@
     if (!root?.getClientRects().length || root.querySelector(editButton)) return false;
     const frame = window.frameElement;
     return !frame || Boolean(frame.getClientRects().length);
+  }
+
+  function pickerIsCurrent(root) {
+    return root === picker.root && picker.url === location.href && canPick(root);
   }
 
   function fieldNodes(region, heading) {
@@ -146,7 +150,7 @@
 
   function refresh() {
     const root = orderRoot();
-    if (picker && (root !== picker.root || picker.url !== location.href || !canPick(root))) stopPicking();
+    if (picker && !pickerIsCurrent(root)) stopPicking();
     const hasFieldRules = [...savedRules.values()].some(rule => rule.scope !== "element");
     const fields = root && (picker || hasFieldRules) ? findFields(root, Boolean(picker)) : [];
     if (picker) picker.fields = fields;
@@ -211,24 +215,23 @@
   }
 
   function startPicking(root) {
-    stopPicking();
     const listeners = new AbortController();
     const toolbar = document.createElement("div");
     toolbar.className = "crm-order-picker-toolbar";
     const caption = document.createElement("span");
     caption.textContent = pickerHint;
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.textContent = "Cancel";
+    const done = document.createElement("button");
+    done.type = "button";
+    done.textContent = "Done";
     const outline = document.createElement("div");
     outline.className = "crm-order-picker-outline";
     outline.hidden = true;
-    toolbar.append(caption, cancel);
+    toolbar.append(caption, done);
     toolbar.setAttribute("role", "region");
     toolbar.setAttribute("aria-label", "Order element picker");
     document.body.append(toolbar, outline);
     picker = { root, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root, true), saving: false };
-    cancel.focus();
+    done.focus();
     const options = { capture: true, signal: listeners.signal };
     const swallow = event => {
       event.preventDefault();
@@ -246,7 +249,7 @@
     }, options);
     window.addEventListener("click", async event => {
       swallow(event);
-      if (event.target === cancel || orderRoot() !== root || picker.url !== location.href || !canPick(root)) {
+      if (event.target === done || !pickerIsCurrent(orderRoot())) {
         stopPicking();
         return;
       }
@@ -263,22 +266,29 @@
       try {
         const { key, value } = preference;
         await chrome.storage.local.set({ [key]: value === true ? true : { ...value, hiddenAt: Date.now() } });
-        if (picker === current) stopPicking();
+        if (picker !== current) return;
+        current.outline.hidden = true;
+        current.caption.textContent = pickerHint;
       } catch (_error) {
         if (picker !== current) return;
         current.caption.textContent = "Could not save the hide rule. Click to retry or press Esc.";
+      } finally {
         current.saving = false;
       }
     }, options);
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
-    if (!["crm-order-picker:probe", "crm-order-picker:start"].includes(message?.type)) return false;
+    if (!["crm-order-picker:probe", "crm-order-picker:set-active"].includes(message?.type)) return false;
     const root = orderRoot();
     const orderId = currentOrderId();
+    if (picker && !pickerIsCurrent(root)) stopPicking();
     const ready = canPick(root) && (message.type === "crm-order-picker:probe" || message.orderId === orderId);
-    if (ready && message.type === "crm-order-picker:start") startPicking(root);
-    reply({ ready, orderId });
+    if (ready && message.type === "crm-order-picker:set-active") {
+      if (message.active === false) stopPicking();
+      if (message.active === true && !picker) startPicking(root);
+    }
+    reply({ ready, orderId, active: Boolean(picker) });
     return false;
   });
 

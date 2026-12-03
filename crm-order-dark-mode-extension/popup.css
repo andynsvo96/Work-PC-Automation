@@ -29,6 +29,7 @@ p { margin: 0; }
 .hidden-sections-heading h2 { margin: 0; }
 .hidden-sections-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .hidden-sections-actions button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 3px; background: transparent; color: inherit; }
+#pick-order-element[aria-pressed="true"] { background: #0e639c; color: #fff; border-color: #75beff; }
 .hidden-sections-lock[aria-pressed="true"] { color: #8fcbff; border-color: #75beff; }
 #hidden-sections-status { font-size: 12px; line-height: 1.4; }
 #hidden-sections-status:empty { display: none; }

@@ -15,6 +15,17 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Toggle the element picker - 1.8.44
+
+On a CRM order in view mode, open **Order visibility** and click the
+eyedropper. Click each highlighted element you want to hide. The picker stays
+active between clicks. To finish, press **Esc**, click **Done** on the order
+page, or reopen **Order visibility** and click the highlighted eyedropper.
+Each pick saves as you go and can be restored using the visibility controls.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local Automation app can stay running.
+
 ## Customer history on order load - 1.8.42
 
 Customer history opens automatically on orders with enabled purple customer
@@ -128,7 +139,7 @@ and refresh open CRM order pages. The local app can stay running.
 On a CRM order in view mode, open the **eye-slash menu** beside **Dark mode**
 and choose **Pick an element**. Point at a labeled field in the order notes
 or design summary, then click the highlighted field. For example, picking
-**Design Name** hides its label and links. Press **Esc** or click **Cancel**
+**Design Name** hides its label and links. Press **Esc** or click **Done**
 to exit the picker.
 
 A pick applies to matching fields across orders and design tabs in this

@@ -9,6 +9,7 @@ const hiddenSectionsLock = document.getElementById("hidden-sections-lock");
 const hiddenSectionsLockShackle = document.getElementById("hidden-sections-lock-shackle");
 const hiddenOrderDetails = document.getElementById("hidden-order-details");
 const pickElement = document.getElementById("pick-order-element");
+const sourceWindow = new URLSearchParams(location.search).get("sourceWindow");
 const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey,
   customPrefix, readCustomRule, isSectionHidden, readHiddenAt } = globalThis.CRMOrderSections;
 const visibilityKeys = [...sectionPreferences, ...detailPreferences].map(item => item.key);
@@ -17,6 +18,7 @@ const detailCheckboxes = new Map();
 let sectionControlsLocked = false;
 let savingSectionLock = false;
 let sectionPreferencesReadVersion = 0;
+let pickerReadVersion = 0;
 
 for (const detail of detailPreferences) {
   const label = document.createElement("label");
@@ -166,8 +168,12 @@ hiddenSectionsToggle.addEventListener("click", () => {
   const opening = hiddenSectionsPanel.hidden;
   hiddenSectionsPanel.hidden = !opening;
   hiddenSectionsToggle.setAttribute("aria-expanded", String(opening));
-  if (opening) void refreshHiddenSections();
+  if (opening) {
+    void refreshHiddenSections();
+    void refreshPickerState();
+  }
 });
+window.addEventListener("focus", () => void refreshPickerState());
 document.addEventListener("click", event => {
   // Unhide can remove the clicked row before the event reaches the document.
   if (!event.composedPath().includes(hiddenSectionsControl)) closeHiddenSections();
@@ -185,34 +191,56 @@ chrome.storage.onChanged.addListener((changes, area) => {
 function setStatus(message) { toggle.closest(".toggle").title = `${message} Print output stays light.`; }
 
 async function getActiveTab() {
-  const source = new URLSearchParams(location.search).get("sourceWindow");
-  const tabs = await chrome.tabs.query({ active: true, ...(source !== null && /^\d+$/.test(source) ? { windowId: Number(source) } : { currentWindow: true }) });
+  const tabs = await chrome.tabs.query({ active: true, ...(sourceWindow !== null && /^\d+$/.test(sourceWindow) ? { windowId: Number(sourceWindow) } : { currentWindow: true }) });
   return tabs[0];
 }
 
+async function getPickerTargets() {
+  const tab = await getActiveTab();
+  const frames = tab?.id != null ? await chrome.webNavigation.getAllFrames({ tabId: tab.id }) : [];
+  const matches = (await Promise.all((frames || []).map(async frame => {
+    const target = frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId };
+    const state = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:probe" }, target).catch(() => null);
+    return state?.ready ? { target, orderId: state.orderId, active: state.active === true } : null;
+  }))).filter(Boolean);
+  return { tab, matches };
+}
+
+function renderPickerState(active) {
+  pickElement.setAttribute("aria-pressed", String(active));
+  pickElement.title = active ? "Turn off element picker" : "Pick an element";
+}
+
+async function refreshPickerState() {
+  if (hiddenSectionsPanel.hidden || pickElement.disabled) return;
+  const version = ++pickerReadVersion;
+  const { matches } = await getPickerTargets().catch(() => ({ matches: [] }));
+  if (version === pickerReadVersion) renderPickerState(matches.some(match => match.active));
+}
+
 pickElement.addEventListener("click", async () => {
+  ++pickerReadVersion;
   pickElement.disabled = true;
   try {
-    const tab = await getActiveTab();
-    const frames = tab?.id ? await chrome.webNavigation.getAllFrames({ tabId: tab.id }) : [];
-    const matches = (await Promise.all((frames || []).map(async frame => {
-      const target = frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId };
-      const state = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:probe" }, target).catch(() => null);
-      return state?.ready ? { target, orderId: state.orderId } : null;
-    }))).filter(Boolean);
-    if (matches.length !== 1) {
-      throw Error(matches.length ? "More than one CRM order is visible in this tab." : "Open a CRM order in view mode to pick an element.");
+    const { tab, matches } = await getPickerTargets();
+    const activeMatches = matches.filter(match => match.active);
+    const targets = activeMatches.length ? activeMatches : matches;
+    if (targets.length !== 1) {
+      throw Error(targets.length ? "More than one CRM order is visible in this tab." : "Open a CRM order in view mode to pick an element.");
     }
-    const [{ target, orderId }] = matches;
-    if (new URLSearchParams(location.search).has("sourceWindow")) await chrome.windows.update(tab.windowId, { focused: true });
-    const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:start", orderId }, target);
-    if (!result?.ready) throw Error("The CRM order changed. Try again.");
-    if (window.top === window && !new URLSearchParams(location.search).has("sourceWindow")) window.close();
+    const [{ target, orderId, active }] = targets;
+    if (!active && sourceWindow !== null) await chrome.windows.update(tab.windowId, { focused: true });
+    const enabled = !active;
+    const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:set-active", orderId, active: enabled }, target);
+    if (!result?.ready || result.active !== enabled) throw Error("The CRM order changed. Try again.");
+    renderPickerState(result.active);
+    if (enabled && window.top === window && sourceWindow === null) window.close();
   } catch (error) {
     hiddenSectionsStatus.classList.add("error");
     hiddenSectionsStatus.textContent = error.message || "Could not open the element picker.";
   } finally {
     pickElement.disabled = false;
+    if (hiddenSectionsStatus.classList.contains("error")) void refreshPickerState();
   }
 });
 

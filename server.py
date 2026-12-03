@@ -12016,9 +12016,12 @@ def start_crm_processing_run(
         crm_processing_runtime["lastMessage"] = "Automate Processing queued."
         crm_processing_runtime["lastSuccess"] = None
 
+    target = _crm_processing_run_thread
+    if _automation_routine_run.get():
+        target = partial(copy_context().run, target)
     threading.Thread(
-        target=copy_context().run,
-        args=(_crm_processing_run_thread, list(selected_steps), normalized_filter, normalized_retry_plan, state),
+        target=target,
+        args=(list(selected_steps), normalized_filter, normalized_retry_plan, state),
         daemon=True,
     ).start()
     labels = ", ".join(_crm_processing_step_label(step) for step in selected_steps)
