@@ -18,7 +18,7 @@ function stockReachoutProductName(product) {
   return [product.style, product.color, product.description].join(" ");
 }
 
-function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") {
+function showStockIssueReachout(triggerButton, statusButton) {
   const existing = document.getElementById("crm-stock-issue-dialog");
   if (existing) {
     existing.querySelector("button")?.focus();
@@ -38,6 +38,10 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
   const actions = dialog.querySelector(".crm-stock-reachout-actions");
   const sections = new Map();
   const automation = { key: "stock_issue_reachout", label: "Stock Issue Reachout" };
+  const swapAutomation = STOCK_ISSUE_AUTOMATIONS.find(({ key }) => key === "stock_swap");
+  const standaloneSwapInfo = document.createElement("div");
+  standaloneSwapInfo.className = "crm-stock-reachout-section";
+  standaloneSwapInfo.textContent = "The queued task compares the saved order with the original quote and emails the verified swaps.";
   let products;
   let productError = "";
   let draft;
@@ -109,8 +113,9 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
   });
   const queue = addButton("Queue reachout", actions, async () => {
     if (busy || (!draft && issueCount() !== 1) || !validOrder()) return;
-    let request = draft;
-    if (!request) {
+    const standaloneSwap = !draft && sections.get("swap").toggle.checked;
+    let request = draft || {};
+    if (!draft && !standaloneSwap) {
       try {
         request = { issues: readSelections() };
       } catch (error) {
@@ -123,7 +128,8 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     refresh();
     try {
       const response = await queueManualOrderAutomation(
-        automation, triggerButton, statusButton, "", request, { surfacePageErrors: false });
+        standaloneSwap ? swapAutomation : automation, triggerButton, statusButton, "", request,
+        { surfacePageErrors: false });
       if (!validOrder()) return;
       if (!response?.success) throw new Error(response?.message || "Could not queue the stock reachout.");
       busy = false;
@@ -354,9 +360,12 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
 
   function refresh() {
     const reservations = selectedAssignments();
+    const selected = issueCount();
+    const swap = sections.get("swap");
+    standaloneSwapInfo.hidden = !swap.toggle.checked || selected !== 1;
     for (const section of sections.values()) {
       section.toggle.disabled = busy;
-      section.body.hidden = !section.toggle.checked;
+      section.body.hidden = !section.toggle.checked || (section === swap && selected === 1);
       for (const choice of choices(section)) {
         const owner = assignmentOwner(choice, section, reservations);
         choice.input.disabled = busy || Boolean(owner);
@@ -376,14 +385,11 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     }
     issuesPanel.hidden = Boolean(draft);
     previewPanel.hidden = !draft;
-    const selected = issueCount();
     preview.hidden = Boolean(draft) || selected < 2;
     edit.hidden = !draft;
     queue.hidden = !draft && selected !== 1;
-    const readingSwaps = swapsLoading && sections.get("swap").toggle.checked;
-    preview.disabled = busy || readingSwaps || selected < 2;
-    queue.disabled = busy || readingSwaps;
-    edit.disabled = back.disabled = busy;
+    preview.disabled = busy || (swapsLoading && swap.toggle.checked) || selected < 2;
+    queue.disabled = edit.disabled = back.disabled = busy;
   }
 
   for (const { key, label } of STOCK_ISSUE_AUTOMATIONS) {
@@ -398,15 +404,16 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     section.toggle = checkbox(label, legend, () => {
       if (!section.toggle.checked) {
         for (const choice of choices(section)) choice.input.checked = false;
-      } else if (kind === "swap") {
-        if (section.swaps.length) selectAvailableSwaps(section);
-        else void scanSwaps(section);
+      } else if (kind === "swap" && section.swaps.length) {
+        selectAvailableSwaps(section);
       }
+      const swap = sections.get("swap");
+      if (swap.toggle.checked && issueCount() > 1 && !swap.body.hasChildNodes()) void scanSwaps(swap);
       onChange();
     });
-    section.toggle.checked = initialIssue === kind;
     sections.set(kind, section);
-    if (kind !== "swap") addProductChoices(section);
+    if (kind === "swap") field.append(standaloneSwapInfo);
+    else addProductChoices(section);
   }
   overlay.addEventListener("keydown", event => {
     if (event.key !== "Tab") return;
@@ -421,8 +428,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     }
   });
   refresh();
-  (sections.get(initialIssue) || sections.values().next().value).toggle.focus();
-  if (initialIssue === "swap") void scanSwaps(sections.get("swap"));
+  sections.values().next().value.toggle.focus();
   void scanAllStockIssueProducts(() => {}, () => currentOrderId() === orderId).then(result => {
     products = result;
     if (!result.length) productError = "No positive-quantity products were found on this order.";

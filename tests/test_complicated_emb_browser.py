@@ -77,17 +77,26 @@ class ComplicatedEmbBrowserTests(unittest.TestCase):
 
     def test_stock_swap_queues_one_reachout_without_a_product_or_reason_picker(self):
         source = (ROOT / "crm-order-dark-mode-extension/content.js").read_text(encoding="utf-8")
-        choices = source[source.index("const REACHOUT_ORDER_AUTOMATIONS"):source.index("const STOCK_ISSUE_AUTOMATIONS")]
-        popup = source[source.index("function showOrderAutomationConfirmation"):source.index("function createOrderProcessMenuControl")]
+        choices = source[source.index("const CANCEL_ORDER_AUTOMATIONS"):source.index("function currentOrderId")]
+        close_menus = source[source.index("function closeOrderProcessMenu"):source.index("function queueManualOrderAutomation")]
+        controls = source[source.index("function showOrderAutomationConfirmation"):source.index("function ensureOrderProcessorControls")]
         for button in ("Back", "Queue task"):
             with self.subTest(button=button):
                 self.driver.get("about:blank")
                 self.driver.execute_script('''
                     window.queued = [];
-                    window.queueManualOrderAutomation = (...args) => window.queued.push({key: args[0].key, data: args[4]});
-                ''' + choices + popup + '''
-                    showOrderAutomationConfirmation(REACHOUT_ORDER_AUTOMATIONS.find(a => a.key === 'stock_swap'), null, null);
+                    const queueManualOrderAutomation = (...args) => window.queued.push({key: args[0].key, data: args[4]});
+                    const pendingOrderAutomationRequests = new Set();
+                    const currentOrderId = () => "1234567";
+                    const crmControlLabel = element => element.textContent.trim().toLowerCase();
+                    const manualOrderProcessorButton = () => null;
+                    const showStockIssueReachout = () => { throw new Error("Opened the Stock Issue picker"); };
+                    document.body.innerHTML = `<div id="contact-panel"><button ng-click="addAccount()">Add account</button></div>`;
+                ''' + choices + close_menus + controls + '''
+                    ensureSingleOrderSheetScannerControls();
                 ''')
+                self.driver.find_element(By.ID, "crm-order-reachout-button").click()
+                self.driver.find_element(By.CSS_SELECTOR, '[data-crm-order-automation="stock_swap"]').click()
                 dialog = self.driver.find_element(By.CSS_SELECTOR, '[role="dialog"]')
                 self.assertIn("Queue Stock Swap?", dialog.text)
                 self.assertFalse(dialog.find_elements(By.TAG_NAME, "p"))

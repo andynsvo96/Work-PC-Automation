@@ -52,11 +52,11 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
-- **Automatic Stock Swap selection:** CRM Order Assistant **1.8.46** compares
-  the original quote with the saved CRM order and includes verified swaps by
-  default. Review the results and choose **Queue reachout**. Reload the
-  extension at `chrome://extensions` and refresh open CRM order pages. See the
-  [Stock Issue popup guide](crm-order-dark-mode-extension/README.md#stock-issue-reachout---1836).
+- **Queue Stock Swap directly:** In CRM Order Assistant **1.8.48**, choose
+  **Reachout > Stock Swap > Queue task**. Once the task runs, it compares the
+  saved CRM order with the original quote and sends one email covering all
+  verified swaps. Reload the extension at `chrome://extensions` and refresh
+  open CRM orders. See the [Stock Swap guide](crm-order-dark-mode-extension/README.md#stock-swap-reachout).
 
 - **Quick Edits and order visibility:** CRM Order Assistant **1.8.45** adds
   **Left Chest**, **Zipper**, and **Pants** presets on Front print areas.

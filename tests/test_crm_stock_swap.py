@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -257,6 +258,23 @@ class StockSwapReceiptTests(unittest.TestCase):
     def confirmed_after_second_attempt(self):
         row = {"subject": self.draft["subject"], "sender": "Orders", "recipient": "Customer"}
         self.driver.execute_script.side_effect = iter([[], [], [], [], [row]])
+
+    def test_overlapping_stock_issue_reachout_blocks_standalone_swap_before_reserving_a_send(self):
+        combined = self.root / "stock_issue_reachouts" / "1234567" / "previous.json"
+        activity = self.root / stock.confirmation.EMAIL_CONFIRMATION_DIRECTORY / "previous.json"
+        combined.parent.mkdir(parents=True)
+        activity.parent.mkdir(parents=True)
+        replacement = swaps()[0]["product"]
+        items = [stock.affected_stock(replacement, "", sizes=stock._affected_sizes(replacement))]
+        combined.write_text(json.dumps({"items": items, "confirmation_file": activity.name}), encoding="utf-8")
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed):
+                activity.write_text(json.dumps({"activity_verified": confirmed}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "previous stock email covers"):
+                    self.send()
+                self.assertFalse((self.root / "stock_swap_emails" / "1234567.json").exists())
+        self.prepare.assert_not_called()
+        self.click.assert_not_called()
 
     def test_bounded_resend_and_title_edit_cannot_repeat_confirmed_email(self):
         self.confirmed_after_second_attempt()

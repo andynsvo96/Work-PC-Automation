@@ -1564,11 +1564,7 @@ function ensureSingleOrderSheetScannerControls() {
   ensureConfirmedOrderControl({
     controlId: "crm-order-reachout-control", buttonId: "crm-order-reachout-button", label: "Reachout",
     title: "Choose a customer-reachout workflow for this order.", color: "#15803d", border: "#166534",
-    automations: REACHOUT_ORDER_AUTOMATIONS, anchor: findAddAccountButton(),
-    onSelect: (automation, triggerButton, statusButton) => {
-      if (automation.key === "stock_swap") showStockIssueReachout(triggerButton, statusButton, "swap");
-      else showOrderAutomationConfirmation(automation, triggerButton, statusButton);
-    }
+    automations: REACHOUT_ORDER_AUTOMATIONS, anchor: findAddAccountButton()
   });
   ensureConfirmedOrderControl({
     controlId: "crm-order-stock-issue-control", buttonId: "crm-order-stock-issue-button", label: "Stock Issue",

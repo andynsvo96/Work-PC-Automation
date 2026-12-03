@@ -20,7 +20,7 @@ ensure_project_root_on_path()
 import crm_copyright_cancel as shared
 from runtime_paths import STATE_DIR
 from salesforce_templates import STOCK_SWAP_TEMPLATE_NAME, default_template_store
-from stock_issue_data import affected_stock
+from stock_issue_data import affected_stock, find_reachout_conflict
 from workers.crm_auto_splitter import _quote_scope
 from workers.crm_stock_issue_extension import _extension_size_text
 from workers import salesforce_activity_confirmation as confirmation
@@ -436,6 +436,15 @@ def _send_email(driver, crm_handle, order_id, customer_email, swaps, *, dry_run=
             raise StockSwapError("The previous Stock Swap receipt cannot be reused. Review Salesforce Activity before retrying.") from exc
         if previous.get("confirmed") is True:
             return {**previous["salesforce"], "skipped": True}
+    stock_items = [
+        affected_stock(swap["stock"], _product_label(swap["product"]), sizes=_affected_sizes(swap["stock"]))
+        for swap in swaps
+    ]
+    if previous is None and not dry_run:
+        # A recent Stock Issue reachout may already cover this swap. Check before
+        # reserving a new standalone attempt, including the replacement sizes.
+        replacements = [affected_stock(swap["product"], "", sizes=_affected_sizes(swap["product"])) for swap in swaps]
+        find_reachout_conflict(STATE_DIR, order_id, stock_items + replacements, combined_only=True)
     draft = _prepare_email(driver, crm_handle, order_id, customer_email, swaps, login_wait_seconds=login_wait_seconds)
     if dry_run:
         return draft
@@ -449,10 +458,7 @@ def _send_email(driver, crm_handle, order_id, customer_email, swaps, *, dry_run=
     result = confirmation.send_and_confirm(
         driver, order_id, draft["subject"], customer_email, shared._click_salesforce_send_button,
         body=draft["body"], receipt_scope=AUTOMATION_KEY,
-        stock_issue={"solution": "Stock swap", "items": [
-            affected_stock(swap["stock"], _product_label(swap["product"]), sizes=_affected_sizes(swap["stock"]))
-            for swap in swaps
-        ]},
+        stock_issue={"solution": "Stock swap", "items": stock_items},
         prepare_retry=lambda: _prepare_email(driver, crm_handle, order_id, customer_email, swaps,
                                              login_wait_seconds=login_wait_seconds),
     )
