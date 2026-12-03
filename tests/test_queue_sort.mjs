@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../ui_panel.html", import.meta.url), "utf8");
 const names = [
   "esc", "queueStatusLabel", "queueTaskProgressLabel", "setQueueSortOrder",
-  "queueTasksForView", "setQueueView", "toggleQueueView", "clearQueueView", "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
+  "queueTasksForView", "setQueueView", "toggleQueueView", "clearQueueView", "cancelQueueTask", "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
   "crmOrderUrl", "crmOrderLinkHtml", "crmOrderTextHtml",
 ];
 const functions = names.map((name) => {
@@ -21,7 +21,15 @@ const globals = [
 ].map((name) => source.match(new RegExp(`^let ${name} = .*;`, "m"))[0]).join("\n");
 
 function dashboard() {
+  const queueButtonClasses = new Map();
   const elements = {
+    tabBtnQueue: {
+      textContent: "Queue",
+      classList: {
+        toggle: (name, enabled) => queueButtonClasses.set(name, enabled),
+        contains: (name) => queueButtonClasses.get(name) === true,
+      },
+    },
     queueList: {innerHTML: ""},
     queueSortSelect: {value: ""},
     queueViewToggle: {
@@ -209,7 +217,7 @@ test("one toggle switches Manual and Routine while keeping independent sorting a
   assert.equal(elements.queueSortSelect.value, "errors");
 });
 
-test("Manual shows a running Routine with Cancel and Routine owns Remove", async () => {
+test("both views can cancel a running Routine, and only Routine offers Remove", async () => {
   const {context, elements} = dashboard();
   const running = task("active-routine", "running", "15", {queue_mode: "routine"});
   const idle = task("idle-routine", "idle", "20", {queue_mode: "routine"});
@@ -227,14 +235,59 @@ test("Manual shows a running Routine with Cancel and Routine owns Remove", async
   assert.match(confirmation, /active Routine run will stop/);
   assert.match(confirmation, /schedule will stay active/);
 
-  context.renderQueue({...payload, tasks: [{...running, cancel_requested: true}, idle, manual]});
-  assert.match(elements.queueList.innerHTML, /Cancel requested/);
-  assert.doesNotMatch(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
-
   context.toggleQueueView();
   assert.deepEqual(renderedIds(elements), ["idle-routine", "active-routine"]);
+  assert.match(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
   assert.match(elements.queueList.innerHTML, /deleteQueueTask\('active-routine'\)">Remove/);
-  context.toggleQueueView();
+
+  const calls = [];
+  const stopping = {...running, cancel_requested: true};
+  context.api = async (url, options) => {
+    calls.push([url, options.method]);
+    return {...payload, tasks: [stopping, idle, manual], running_tasks: [stopping]};
+  };
+  context.refreshAutomationStatusesAfterQueueChange = async () => {};
+  for (const view of ["manual", "routine"]) {
+    context.setQueueView(view);
+    context.renderQueue(payload);
+    await context.cancelQueueTask(running.id);
+    assert.match(elements.queueList.innerHTML, /Cancel requested/);
+    assert.doesNotMatch(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
+  }
+  assert.deepEqual(calls, Array(2).fill(["/api/queue/active-routine/cancel", "POST"]));
+
   context.renderQueue({tasks: [{...running, status: "idle"}, idle, manual], running_tasks: []});
+  assert.deepEqual(renderedIds(elements), ["idle-routine", "active-routine"]);
+  assert.doesNotMatch(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
+  context.toggleQueueView();
   assert.deepEqual(renderedIds(elements), ["manual"]);
+});
+
+test("the Queue button counts active Manual entries in either view", () => {
+  const {context, elements} = dashboard();
+  const routines = ["running", "queued", "idle"].map((status) =>
+    task(`routine-${status}`, status, "15", {queue_mode: "routine"}));
+  const manual = [
+    task("manual-running", "running", "10"),
+    task("manual-queued", "queued", "10"),
+    task("manual-scheduled", "idle", "10", {queue_mode: "scheduled"}),
+    task("manual-repeat", "idle", "10", {queue_mode: "repeat"}),
+  ];
+  const finished = tasks.filter((row) => ["completed", "failed", "canceled"].includes(row.status));
+  const button = elements.tabBtnQueue;
+  const render = (rows) => context.renderQueue({
+    tasks: rows,
+    queued_count: rows.filter((row) => row.status === "queued").length,
+    running_count: rows.filter((row) => row.status === "running").length,
+    idle_count: rows.filter((row) => row.status === "idle").length,
+  });
+  for (const view of ["manual", "routine"]) {
+    context.setQueueView(view);
+    render([...routines, ...manual, ...finished]);
+    assert.equal(button.textContent, "Queue (4)");
+    assert.equal(button.classList.contains("has-items"), true);
+    render([...routines, ...finished]);
+    assert.equal(button.textContent, "Queue");
+    assert.equal(button.classList.contains("has-items"), false);
+  }
 });
