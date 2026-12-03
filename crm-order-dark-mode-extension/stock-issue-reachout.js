@@ -266,6 +266,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
           stockReachoutAssignment(product, Object.keys(product.quantities).filter(Boolean)));
         section.swaps.push({ input, record, assignments });
       }
+      if (section.toggle.checked) selectAvailableSwaps(section);
     } catch (error) {
       if (!validOrder()) return;
       section.body.textContent = error.message;
@@ -283,7 +284,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
       const { kind, label } = section;
       if (kind === "swap") {
         const swaps = section.swaps.filter(choice => choice.input.checked).map(choice => choice.record);
-        if (!swaps.length) throw new Error("Choose which verified Stock Swaps to mention.");
+        if (!swaps.length) throw new Error("Include at least one verified swap or uncheck Stock Swap.");
         issues.push({ kind, swaps });
         continue;
       }
@@ -323,7 +324,7 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     return section.kind === "swap" ? section.swaps : section.rows.flatMap(row => row.affected);
   }
 
-  function refresh() {
+  function selectedAssignments() {
     const reservations = new Map();
     for (const section of sections.values()) {
       if (!section.toggle.checked) continue;
@@ -335,13 +336,32 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
         }
       }
     }
+    return reservations;
+  }
+
+  function assignmentOwner(choice, section, reservations) {
+    for (const { product, sizes } of choice.assignments) {
+      const owner = reservations.get(product)?.find(other => other.section !== section
+        && (!sizes.length || !other.sizes.length || sizes.some(size => other.sizes.includes(size))));
+      if (owner) return owner.section;
+    }
+    return null;
+  }
+
+  function selectAvailableSwaps(section) {
+    const reservations = selectedAssignments();
+    for (const choice of section.swaps) {
+      choice.input.checked = !assignmentOwner(choice, section, reservations);
+    }
+  }
+
+  function refresh() {
+    const reservations = selectedAssignments();
     for (const section of sections.values()) {
       section.toggle.disabled = busy;
       section.body.hidden = !section.toggle.checked;
       for (const choice of choices(section)) {
-        const owner = choice.assignments.flatMap(({ product, sizes }) =>
-          (reservations.get(product) || []).filter(other => other.section !== section
-            && (!sizes.length || !other.sizes.length || sizes.some(size => other.sizes.includes(size)))))[0]?.section;
+        const owner = assignmentOwner(choice, section, reservations);
         choice.input.disabled = busy || Boolean(owner);
         choice.input.parentElement.classList.toggle("crm-stock-reachout-assigned", Boolean(owner));
         choice.input.parentElement.title = owner ? "Assigned to " + owner.label : "";
@@ -363,8 +383,10 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     preview.hidden = Boolean(draft) || selected < 2;
     edit.hidden = !draft;
     queue.hidden = !draft && selected !== 1;
-    preview.disabled = busy || selected < 2;
-    queue.disabled = edit.disabled = back.disabled = busy;
+    const readingSwaps = swapsLoading && sections.get("swap").toggle.checked;
+    preview.disabled = busy || readingSwaps || selected < 2;
+    queue.disabled = busy || readingSwaps;
+    edit.disabled = back.disabled = busy;
   }
 
   for (const { key, label } of STOCK_ISSUE_AUTOMATIONS) {
@@ -379,8 +401,9 @@ function showStockIssueReachout(triggerButton, statusButton, initialIssue = "") 
     section.toggle = checkbox(label, legend, () => {
       if (!section.toggle.checked) {
         for (const choice of choices(section)) choice.input.checked = false;
-      } else if (kind === "swap" && !section.swaps.length) {
-        void scanSwaps(section);
+      } else if (kind === "swap") {
+        if (section.swaps.length) selectAvailableSwaps(section);
+        else void scanSwaps(section);
       }
       onChange();
     });

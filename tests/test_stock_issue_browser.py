@@ -27,6 +27,14 @@ def product(color="Black", sizes=None):
     }
 
 
+def saved_swaps():
+    return [
+        {"selection": index, "design": label, "stock": {**product(), "quantities": {size: 2}},
+         "product": {**product("Navy"), "quantities": {size: 2}}}
+        for index, (label, size) in enumerate((("PO-1", "S"), ("PO-2", "L")), 1)
+    ]
+
+
 class StockIssueBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -61,12 +69,12 @@ class StockIssueBrowserTests(unittest.TestCase):
         cls.styles = (ROOT / "crm-order-dark-mode-extension/order-qol.css").read_text(encoding="utf-8")
         cls.options = source[source.index("const STOCK_ISSUE_AUTOMATIONS"):source.index("function currentOrderId")]
 
-    def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>"):
+    def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>", initial_issue=""):
         self.driver.get("about:blank")
         self.driver.execute_script("""
             window.calls = [];
             window.queued = [];
-            const [products, swaps, body, styles] = arguments;
+            const [products, swaps, body, styles, initialIssue] = arguments;
             const style = document.createElement("style");
             style.textContent = styles;
             document.head.append(style);
@@ -89,8 +97,8 @@ class StockIssueBrowserTests(unittest.TestCase):
         ] + """
             function stockIssueCleanText(value) { return String(value || "").trim(); }
         """ + self.reachout + """
-            showStockIssueReachout(null, null);
-        """, products or [product()], swaps or [], body, self.styles)
+            showStockIssueReachout(null, null, initialIssue);
+        """, products or [product()], swaps or [], body, self.styles, initial_issue)
 
     def issue(self, text):
         label = self.driver.find_element(By.XPATH, f'//legend/label[normalize-space()="{text}"]')
@@ -192,21 +200,29 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return window.calls"), [])
         self.assertEqual(self.driver.execute_script("return window.queued"), [])
 
-    def test_swap_picker_sends_only_the_chosen_verified_swap_and_reserves_its_sizes(self):
-        saved = [
-            {"selection": index, "design": label, "stock": {**product(), "quantities": {size: 2}},
-             "product": {**product("Navy"), "quantities": {size: 2}}}
-            for index, (label, size) in enumerate((("PO-1", "S"), ("PO-2", "L")), 1)
-        ]
+    def test_opening_stock_swap_queues_every_verified_swap_without_using_the_checkboxes(self):
+        saved = saved_swaps()
+        self.show_reachout(swaps=saved, initial_issue="swap")
+        WebDriverWait(self.driver, 5).until(
+            lambda d: d.find_element(By.XPATH, '//button[.="Queue reachout"]').is_enabled())
+        self.press("Queue reachout")
+        queued, = self.driver.execute_script("return window.queued")
+        self.assertEqual(queued["data"]["issues"], [{"kind": "swap", "swaps": saved}])
+        self.assertEqual([call["operation"] for call in self.driver.execute_script("return window.calls")],
+                         ["scan", "scan-status"])
+
+    def test_excluding_a_verified_swap_releases_its_sizes_and_omits_it_from_the_reachout(self):
+        saved = saved_swaps()
         self.show_reachout(swaps=saved)
         swaps = self.issue("Stock Swap")
         options = WebDriverWait(self.driver, 5).until(
             lambda _: swaps.find_elements(By.CSS_SELECTOR, "input[type=checkbox]"))
         self.assertEqual(len(options), 2)
-        self.assertTrue(all(not option.is_selected() for option in options))
-        options[1].click()
+        self.assertTrue(all(option.is_selected() for option in options))
         extension = self.issue("Extension Required")
         self.assertFalse(self.choice(extension, "L").is_enabled())
+        self.assertFalse(self.choice(extension, "S").is_enabled())
+        options[0].click()
         self.assertTrue(self.choice(extension, "S").is_enabled())
         self.issue("Extension Required")
         self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Preview email"]').is_displayed())
@@ -216,6 +232,26 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertNotIn("preview_id", queued["data"])
         self.assertEqual([call["operation"] for call in self.driver.execute_script("return window.calls")],
                          ["scan", "scan-status"])
+
+    def test_scan_preselects_only_swaps_with_no_existing_issue_assignment(self):
+        saved = saved_swaps()
+        self.show_reachout([product(), product("Navy")], swaps=saved)
+        extension = self.issue("Extension Required")
+        navy = extension.find_elements(By.CSS_SELECTOR, ".crm-stock-reachout-product")[1]
+        small = self.choice(navy, "S")
+        small.click()
+        extension.find_element(By.CSS_SELECTOR, "input[type=number]").send_keys("3")
+        swaps = self.issue("Stock Swap")
+        excluded, included = WebDriverWait(self.driver, 5).until(
+            lambda _: swaps.find_elements(By.CSS_SELECTOR, "input[type=checkbox]"))
+        self.assertFalse(excluded.is_enabled())
+        self.assertFalse(excluded.is_selected())
+        self.assertTrue(included.is_selected())
+        self.assertTrue(small.is_selected())
+        self.assertTrue(small.is_enabled())
+        self.press("Preview email")
+        *_, preview = self.driver.execute_script("return window.calls")
+        self.assertEqual(preview["issues"][1], {"kind": "swap", "swaps": [saved[1]]})
 
     def test_scanner_detects_ordered_sizes_and_unions_matching_products(self):
         self.driver.get((ROOT / "tests/fixtures/stock_issue_crm.html").as_uri())

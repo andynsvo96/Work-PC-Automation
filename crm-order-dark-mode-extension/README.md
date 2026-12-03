@@ -1158,6 +1158,10 @@ CRM order page; the local Automation app does not need a restart.
 
 ## Stock Issue Reachout - 1.8.36
 
+Version **1.8.46** automatically includes verified **Stock Swaps** from the
+original quote comparison. Reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local Automation app can stay running.
+
 Version **1.8.43** adds a button at the right of each product and color’s size
 group. **Select All** checks every size available for that issue. When any size
 is checked, **Clear all** clears the group. Reload CRM Order Assistant at
@@ -1185,9 +1189,10 @@ to one issue is disabled in the other sections for that product and color.
 Clear its assignment to make it selectable again.
 
 Check **Stock Swap** to compare the saved CRM order with its original quote.
-Choose the individual verified replacements to mention. **Reachout > Stock
-Swap** opens the same popup with that section selected. Save any actual stock
-replacement in CRM before scanning for it.
+The scan includes every verified replacement by default, unless its style,
+color, and size are already assigned to another issue. Clear a swap’s checkbox
+to leave it out. **Reachout > Stock Swap** opens the same popup and starts the
+scan. Save any actual stock replacement in CRM before scanning for it.
 
 An extension names the affected sizes. It uses **in all other ordered sizes**
 when the extension includes every remaining size and the other selected issues
@@ -1450,10 +1455,10 @@ The worker prefers one warehouse, but checks a closer split before stopping when
 
 ## Stock Swap reachout
 
-Save the replacement products in CRM first, then use **Stock Issue > Stock
-Swap** to choose the verified swaps to mention. The earlier **Reachout > Stock
-Swap** action sent one email covering every detected swap and queued requests
-retain that scope. The comparison reads the original items
+Save the replacement products in CRM first, then use **Reachout > Stock Swap**
+or check **Stock Swap** in the **Stock Issue** popup. The scan includes verified
+swaps by default and shows the affected sizes for review. Older standalone queue
+entries retain their original scope. The comparison reads the original items
 from `https://crm2.legacy.printfly.com/app#/quotes/<linked-quote-id>` and the
 replacement items from the saved current order, including **Style Sub** fields.
 The product comparison reads both pages; the workflow records the confirmed
