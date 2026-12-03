@@ -3757,9 +3757,7 @@ async function deleteQueueTask(taskId) {
 async function clearQueueView() {
   const view = queueView;
   const name = view === 'routine' ? 'Routine' : 'Manual';
-  const activeRoutine = view === 'manual' && queueTasksForView(queuePayload?.running_tasks, 'routine')
-    .some(task => !task.remove_after_run);
-  const routineNote = activeRoutine ? ' The active Routine run will stop and its schedule will stay active.' : '';
+  const routineNote = view === 'manual' ? ' Any active Routine run will stop and its schedule will stay active.' : '';
   if (!confirm(`Clear all entries from the ${name} queue? Any active ${name} entry will be removed when its run finishes.${routineNote}`)) return;
   try {
     const d = await api('/api/queue/clear', {

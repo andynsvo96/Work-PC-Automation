@@ -2164,6 +2164,8 @@ def _stock_issue_extension_failure_message(result_payload, fallback="", workflow
 def _automation_queue_result_context(task, ok, message):
     existing = dict((task or {}).get("result_context") or {})
     task_type = str((task or {}).get("task_type") or "")
+    if (task.get("worker_result_payload") or {}).get("canceled_before_start"):
+        return {**existing, "report": {"success": False, "message": str(message)}}
     if task_type == "crm.reorder_batch":
         # Each completed order is already checkpointed. Retain that report if
         # startup, cancellation, or a subprocess exception stopped the batch.
@@ -3174,6 +3176,7 @@ def _automation_queue_worker_loop():
             log_automation_event("automation.queue", "STARTED", str(next_task.get("label") or "Queued task"), source="server.py")
             if stop_event and stop_event.is_set():
                 message = "Routine run canceled before the worker started."
+                worker_result_payload = {"canceled_before_start": True}
             else:
                 result = next_task["fn"]()
                 ok, message = _automation_queue_coerce_result(result)
@@ -3305,7 +3308,6 @@ def cancel_automation_queue_task(task_id):
     task_id = str(task_id or "").strip()
     if not task_id:
         return False, "Missing queue task ID."
-    running_cancel = False
     with automation_queue_condition:
         task = next((item for item in automation_queue_tasks if item.get("id") == task_id), None)
         if not task:
@@ -3319,7 +3321,6 @@ def cancel_automation_queue_task(task_id):
                 return True, "The Routine run is already stopping."
             if not _remove_queue_entries_locked([], routine_runs_to_stop=[task]):
                 return False, automation_queue_persistence_error
-            running_cancel = True
         elif status in {"queued", "idle"}:
             task["status"] = "canceled"
             task["success"] = False
@@ -3335,18 +3336,15 @@ def cancel_automation_queue_task(task_id):
             task["cancel_requested"] = True
             task["message"] = "Cancel requested by user."
             _persist_automation_queue_locked()
-            running_cancel = True
         else:
             return False, "Only queued, idle, or running tasks can be canceled."
-    if running_cancel:
-        if routine:
-            _stop_queue_task_processes(task_id)
-            return True, "Stopping this run. The Routine will wait for its next scheduled time."
-        if task.get("worker_slot"):
-            return _stop_queue_task_processes(task_id)
-        ok, msg = force_stop_automation()
-        return ok, f"Cancel requested for running task. {msg}"
-    return False, "Queue task could not be canceled."
+    if routine:
+        _stop_queue_task_processes(task_id)
+        return True, "Stopping this run. The Routine will wait for its next scheduled time."
+    if task.get("worker_slot"):
+        return _stop_queue_task_processes(task_id)
+    ok, msg = force_stop_automation()
+    return ok, f"Cancel requested for running task. {msg}"
 
 
 def retry_automation_queue_task(task_id):
