@@ -377,7 +377,7 @@ button.icon-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .queue-panel.active{display:block}
 .queue-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .queue-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
-.queue-view-toggle{display:flex;gap:5px}
+.queue-view-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:90px}
 .routine-schedule{margin-top:10px}
 .routine-schedule-inputs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .routine-schedule-inputs select,.routine-schedule-inputs input{width:auto}
@@ -911,10 +911,8 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
   <div class='queue-header'>
     <div class='queue-heading'>
       <h2>Automation Queue</h2>
-      <div class='queue-view-toggle' role='group' aria-label='Queue view'>
-        <button class='secondary tiny toggle-btn active' type='button' id='queueViewManual' aria-pressed='true' onclick="setQueueView('manual')">Manual</button>
-        <button class='secondary tiny toggle-btn' type='button' id='queueViewRoutine' aria-pressed='false' onclick="setQueueView('routine')">Routine</button>
-      </div>
+      <button class='secondary tiny queue-view-toggle' type='button' id='queueViewToggle' aria-controls='queueList'
+        aria-label='Manual queue. Switch to Routine queue' title='Switch to Routine queue' onclick='toggleQueueView()'><span>Manual</span><span aria-hidden='true'>⇄</span></button>
     </div>
     <div class='row' style='margin-bottom:0'>
       <span class='muted' id='queueSummaryText'>Queue loading...</span>
@@ -3459,6 +3457,10 @@ function setQueueView(view) {
   renderQueue(queuePayload || {});
 }
 
+function toggleQueueView() {
+  setQueueView(queueView === 'manual' ? 'routine' : 'manual');
+}
+
 function setQueueSortOrder(value) {
   queueSortOrders[queueView] = ['oldest', 'errors'].includes(value) ? value : 'latest';
   renderQueue(queuePayload || {});
@@ -3486,11 +3488,13 @@ function renderQueue(payload) {
   queuePayload = payload || {};
   const sortSelect = document.getElementById('queueSortSelect');
   if (sortSelect) sortSelect.value = queueSortOrders[queueView];
-  for (const [view, id] of [['manual', 'queueViewManual'], ['routine', 'queueViewRoutine']]) {
-    const control = document.getElementById(id);
-    if (!control) continue;
-    control.classList.toggle('active', view === queueView);
-    control.setAttribute('aria-pressed', String(view === queueView));
+  const viewToggle = document.getElementById('queueViewToggle');
+  if (viewToggle) {
+    const isRoutine = queueView === 'routine';
+    const current = isRoutine ? 'Routine' : 'Manual';
+    viewToggle.firstElementChild.textContent = current;
+    viewToggle.title = `Switch to ${isRoutine ? 'Manual' : 'Routine'} queue`;
+    viewToggle.setAttribute('aria-label', `${current} queue. ${viewToggle.title}`);
   }
   const panel = document.getElementById('queuePanel');
   const btn = document.getElementById('tabBtnQueue');

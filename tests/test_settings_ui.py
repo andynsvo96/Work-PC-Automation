@@ -285,8 +285,7 @@ class SettingsUiStructureTests(unittest.TestCase):
             "powerStatusBox",
             "clipboardAutoToggleBtn",
             "crmProcessingRunBtn",
-            "queueViewManual",
-            "queueViewRoutine",
+            "queueViewToggle",
         ):
             with self.subTest(element_id=element_id):
                 self.assertEqual(len(re.findall(rf"\bid=['\"]{element_id}['\"]", self.html)), 1)

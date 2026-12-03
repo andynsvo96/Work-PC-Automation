@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../ui_panel.html", import.meta.url), "utf8");
 const names = [
   "esc", "queueStatusLabel", "queueTaskProgressLabel", "setQueueSortOrder",
-  "queueTasksForView", "setQueueView", "clearQueueView", "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
+  "queueTasksForView", "setQueueView", "toggleQueueView", "clearQueueView", "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
   "crmOrderUrl", "crmOrderLinkHtml", "crmOrderTextHtml",
 ];
 const functions = names.map((name) => {
@@ -21,7 +21,14 @@ const globals = [
 ].map((name) => source.match(new RegExp(`^let ${name} = .*;`, "m"))[0]).join("\n");
 
 function dashboard() {
-  const elements = { queueList: { innerHTML: "" }, queueSortSelect: { value: "" } };
+  const elements = {
+    queueList: {innerHTML: ""},
+    queueSortSelect: {value: ""},
+    queueViewToggle: {
+      firstElementChild: {textContent: ""},
+      setAttribute(name, value) { this[name] = value; },
+    },
+  };
   const context = vm.createContext({
     document: { getElementById: (id) => elements[id] || null },
     applyPlatformCapabilities() {},
@@ -163,7 +170,8 @@ test("an empty queue stays empty in every sort mode", () => {
   }
 });
 
-test("Manual and Routine keep their own sorting and clear only the confirmed view", async () => {
+test("one toggle switches Manual and Routine while keeping independent sorting and clearing", async () => {
+  assert.match(source, /id='queueViewToggle'[^>]+onclick='toggleQueueView\(\)'/);
   const {context, elements} = dashboard();
   const payload = {tasks: [
     task("manual", "queued", "10"),
@@ -173,7 +181,11 @@ test("Manual and Routine keep their own sorting and clear only the confirmed vie
   context.renderQueue(payload);
   context.setQueueSortOrder("oldest");
   assert.deepEqual(renderedIds(elements), ["manual"]);
-  context.setQueueView("routine");
+  assert.equal(elements.queueViewToggle.firstElementChild.textContent, "Manual");
+  assert.equal(elements.queueViewToggle.title, "Switch to Routine queue");
+  context.toggleQueueView();
+  assert.equal(elements.queueViewToggle.firstElementChild.textContent, "Routine");
+  assert.equal(elements.queueViewToggle.title, "Switch to Manual queue");
   assert.equal(elements.queueSortSelect.value, "latest");
   assert.deepEqual(renderedIds(elements), ["routine-b", "routine-a"]);
   assert.match(elements.queueList.innerHTML, /deleteQueueTask\('routine-a'\)">Remove/);
@@ -190,8 +202,9 @@ test("Manual and Routine keep their own sorting and clear only the confirmed vie
   context.confirm = message => message.includes("Routine");
   await context.clearQueueView();
   assert.deepEqual(calls, [["/api/queue/clear", {view: "routine"}]]);
-  context.setQueueView("manual");
+  context.toggleQueueView();
+  assert.equal(elements.queueViewToggle.firstElementChild.textContent, "Manual");
   assert.equal(elements.queueSortSelect.value, "oldest");
-  context.setQueueView("routine");
+  context.toggleQueueView();
   assert.equal(elements.queueSortSelect.value, "errors");
 });
