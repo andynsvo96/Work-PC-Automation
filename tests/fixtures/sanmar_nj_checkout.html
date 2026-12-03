@@ -65,7 +65,8 @@ if (page === 'checkout') {
   };
 } else {
   const rows = JSON.parse(localStorage.getItem('fixture_rows') || '[]');
-  const notes = localStorage.getItem('fixture_notes') || '';
+  const noteCards = new URLSearchParams(location.search).has('noteCards');
+  const savedNoteCards = JSON.parse(localStorage.getItem('fixture_note_cards') || '[]');
   const due = localStorage.getItem('fixture_due') || '2026-12-07';
   const production = localStorage.getItem('fixture_production') || '2026-11-30';
   const dateLabel = value => value.slice(5, 7) + '/' + value.slice(8, 10) + '/' + value.slice(2, 4);
@@ -81,7 +82,7 @@ if (page === 'checkout') {
       <button id="manual-save">Save</button>
     </div></div>
     <section><h2>Sales Notes</h2><textarea id="sales-note-input" style="display:none">Existing sales note</textarea></section>
-    <section><h2>Production Notes</h2><pre id="notes"></pre>
+    <section ${noteCards ? 'id="order-notes-production-notes"' : ''}><h2>Production Notes</h2><div id="notes" style="white-space:pre-wrap"></div>
       <button id="edit">Edit Order</button><textarea id="note-input" style="display:none"></textarea>
       <button id="save-order" style="display:none">Save Order</button>
     </section>`;
@@ -98,7 +99,15 @@ if (page === 'checkout') {
     document.querySelector('#stock-rows').innerHTML = rows.map((po) => `<tr style="background:rgb(255,255,150)"><td>Sanmar ${escapeText(po)}-Sanmar</td></tr>`).join('');
   };
   renderRows();
-  document.querySelector('#notes').textContent = notes;
+  const renderNotes = () => {
+    const history = document.querySelector('#notes');
+    if (noteCards) {
+      history.innerHTML = savedNoteCards.map(note => `<div class="notes-envelope"><div class="notes-body">${escapeText(note).replace(/\n/g, '<br>')}</div></div>`).join('');
+    } else {
+      history.textContent = localStorage.getItem('fixture_notes') || '';
+    }
+  };
+  renderNotes();
   for (const id of ['order-goods', 'add-box']) {
     document.getElementById(id).onclick = () => {
       const clicks = JSON.parse(localStorage.getItem('fixture_clicks') || '[]');
@@ -117,7 +126,7 @@ if (page === 'checkout') {
   document.querySelector('#edit').onclick = () => {
     document.querySelector('#edit').style.display = 'none';
     document.querySelector('#note-input').style.display = 'block';
-    document.querySelector('#note-input').value = localStorage.getItem('fixture_notes') || '';
+    document.querySelector('#note-input').value = noteCards ? '' : (localStorage.getItem('fixture_notes') || '');
     document.querySelector('#sales-note-input').style.display = 'block';
     document.querySelector('#save-order').style.display = 'inline-block';
     document.querySelector('#due-input').style.display = 'inline-block';
@@ -127,9 +136,13 @@ if (page === 'checkout') {
     const note = document.querySelector('#note-input').value;
     const failures = Number(localStorage.getItem('fixture_note_save_failures') || '0');
     if (failures > 0) localStorage.setItem('fixture_note_save_failures', String(failures - 1));
-    else {
+    else if (noteCards) {
+      if (note) savedNoteCards.push(note);
+      localStorage.setItem('fixture_note_cards', JSON.stringify(savedNoteCards));
+      renderNotes();
+    } else {
       localStorage.setItem('fixture_notes', note);
-      document.querySelector('#notes').textContent = note;
+      renderNotes();
     }
     localStorage.setItem('fixture_sales_notes', document.querySelector('#sales-note-input').value);
     document.querySelector('#edit').style.display = 'inline-block';

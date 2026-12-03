@@ -306,6 +306,23 @@ document.body.innerHTML = `<div class="order-info row"><div class="header-row"><
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_notes');"), note)
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_sales_notes');"), "Existing sales note")
 
+    def test_multiline_production_note_rendered_as_breaks_is_saved_once(self):
+        self.driver.get(self.fixture + "?page=crm&noteCards=1")
+        note = "tab 1: Add box PO ADD-H-CJVillafra302\nAdd box for Navy PC54 for size XL (5 pc) from VA."
+        self.driver.execute_script("localStorage.setItem('fixture_note_cards', JSON.stringify(['Existing production note']));")
+        self.driver.refresh()
+        verify = worker._verify_crm_production_note
+        with (
+            mock.patch.object(worker, "_wait_for_order_goods_page_ready"),
+            mock.patch.object(worker, "_publish_status") as status,
+            mock.patch.object(worker.time, "sleep"),
+            mock.patch.object(worker, "_verify_crm_production_note", side_effect=lambda *args: verify(*args, timeout=0)),
+        ):
+            self.assertEqual(worker._save_and_verify_crm_production_note(self.driver, "5000001", note), "recorded")
+            self.assertEqual(worker._save_and_verify_crm_production_note(self.driver, "5000001", note), "already_present")
+        status.assert_not_called()
+        self.assertEqual(self.driver.execute_script("return JSON.parse(localStorage.getItem('fixture_note_cards'));"), ["Existing production note", note])
+
     def test_separator_waits_for_delayed_manual_order_control_after_one_reopen(self):
         order_url = self.fixture + "?page=crm"
         record = {"target_tab_number": 1, "po": "H-CJVillafra302", "vendor": "Sanmar"}

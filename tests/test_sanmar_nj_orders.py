@@ -517,6 +517,19 @@ class NjStockOrderTests(unittest.TestCase):
         self.crm.refresh.assert_not_called()
         self.mocks["safe_take_screenshot"].assert_called_once_with(self.crm, "crm_shipping_bypass_nj_error_5000001")
 
+    def test_unreadable_production_notes_after_reopening_prevent_a_second_save(self):
+        verify = worker._verify_crm_production_note
+        self.crm.execute_script.side_effect = [False, None]
+        with mock.patch.object(worker, "_verify_crm_production_note", side_effect=lambda *args: verify(*args, timeout=0)):
+            result = self.run_order()
+        self.assertFalse(result["success"])
+        self.assertIn("saved Production Notes could not be read", result["message"])
+        self.assertEqual(len(self.purchases()), 2)
+        self.mocks["_append_crm_production_note"].assert_called_once()
+        receipt = worker._load_nj_stock_order(self.order["order_id"], self.order["po"])
+        self.assertEqual([group["state"] for group in receipt["groups"]], ["recorded", "recorded"])
+        self.assertFalse(receipt["note_recorded"])
+
     def test_multi_tab_report_keeps_nj_add_confirmations_on_the_tab_that_purchased_them(self):
         result = self.run_order()
         result.update(stock_tab_index=2, stock_tab_count=2, stock_tab_label="Stock tab 2")

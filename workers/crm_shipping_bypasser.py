@@ -5246,29 +5246,7 @@ def _change_crm_due_date(driver, order_id, target_date):
     return saved_target_date
 
 
-def _append_crm_production_note(driver, order_id, note):
-    note = str(note or "").strip()
-    if not note:
-        return "no_note"
-    if driver.execute_script(r"""
-const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
-function visible(node) { return !!node && node.getClientRects().length > 0 && getComputedStyle(node).display !== 'none'; }
-const root = document.querySelector('#order-notes-production-notes');
-if (!root || !visible(root)) return false;
-const saving = Array.from(document.querySelectorAll('button,a,input[type="submit"]')).some(node => visible(node) && /^save\s+order$/i.test(normalize(node.innerText || node.value)));
-if (saving) return false;
-const persisted = root.cloneNode(true);
-persisted.querySelectorAll('textarea,input,button').forEach(node => node.remove());
-return normalize(persisted.textContent).includes(normalize(arguments[0]));
-""", note) is True:
-        return "already_present"
-    edit = _find_clickable_by_text(driver, r"edit\s+order")
-    if edit is None:
-        raise RuntimeError("CRM edit order button was not found for production note update.")
-    _click_with_fallback(driver, edit)
-    time.sleep(1.0)
-    script = r"""
-const note = arguments[0];
+_CRM_PRODUCTION_NOTE_DOM = r"""
 function normalize(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
 function isVisible(node) {
   if (!node) return false;
@@ -5280,6 +5258,59 @@ function isVisible(node) {
   }
   return true;
 }
+function productionNoteLabels() {
+  return Array.from(document.querySelectorAll('body *')).filter(node =>
+    isVisible(node) && /^Production\s+Notes\s*:?$/i.test(normalize(node.innerText || node.textContent))
+  );
+}
+function savedProductionNote(note) {
+  let panel = document.querySelector('#order-notes-production-notes');
+  if (!panel) {
+    const headings = productionNoteLabels().filter(node => !Array.from(node.children).some(child =>
+      /^Production\s+Notes\s*:?$/i.test(normalize(child.innerText || child.textContent))
+    ));
+    if (headings.length !== 1) return null;
+    panel = headings[0].closest('section,[role="region"]') || headings[0].parentElement;
+  }
+  if (!isVisible(panel)) return null;
+  const expected = normalize(note);
+  const bodies = Array.from(panel.querySelectorAll('.notes-body'));
+  if (bodies.length) {
+    const visibleBodies = bodies.filter(isVisible);
+    // Read each saved note on the live page so HTML line breaks remain whitespace.
+    return visibleBodies.length ? visibleBodies.some(body => normalize(body.innerText).includes(expected)) : null;
+  }
+  const saved = panel.cloneNode(true);
+  saved.querySelectorAll('textarea,input,button').forEach(node => node.remove());
+  saved.querySelectorAll('br').forEach(node => node.replaceWith(' '));
+  return normalize(saved.textContent).includes(expected);
+}
+"""
+
+
+def _read_crm_production_note(driver, note):
+    return driver.execute_script(_CRM_PRODUCTION_NOTE_DOM + r"""
+const saving = Array.from(document.querySelectorAll('button,a,input[type="submit"]')).some(node =>
+  isVisible(node) && /^save\s+order$/i.test(normalize(node.innerText || node.value))
+);
+return saving ? null : savedProductionNote(arguments[0]);
+""", note)
+
+
+def _append_crm_production_note(driver, order_id, note):
+    note = str(note or "").strip()
+    if not note:
+        return "no_note"
+    if _read_crm_production_note(driver, note) is True:
+        return "already_present"
+    edit = _find_clickable_by_text(driver, r"edit\s+order")
+    if edit is None:
+        raise RuntimeError("CRM edit order button was not found for production note update.")
+    _click_with_fallback(driver, edit)
+    time.sleep(1.0)
+    script = _CRM_PRODUCTION_NOTE_DOM + r"""
+const note = arguments[0];
+if (savedProductionNote(note) === true) return { success: true, savedNotePresent: true };
 const productionRoot = document.querySelector('#order-notes-production-notes');
 let textarea = null;
 if (productionRoot) {
@@ -5289,13 +5320,8 @@ if (productionRoot) {
   textarea = fields[0];
   const model = String(textarea.getAttribute('ng-model') || '');
   if (model && model !== 'order.getResource().addProductionNotes') return { success: false, message: 'Production Notes field model is unexpected; review before saving.' };
-  const persisted = productionRoot.cloneNode(true);
-  persisted.querySelectorAll('textarea,input,button').forEach(node => node.remove());
-  if (normalize(persisted.textContent).includes(normalize(note))) return { success: true, alreadyPresent: true };
 } else {
-const labels = Array.from(document.querySelectorAll('body *')).filter((node) =>
-  isVisible(node) && /^Production\s+Notes\s*:?$/i.test(normalize(node.innerText || node.textContent))
-);
+const labels = productionNoteLabels();
 const candidates = new Set();
 let ambiguous = false;
 for (const label of labels) {
@@ -5343,13 +5369,14 @@ return { success: true, alreadyPresent: false };
         time.sleep(0.25)
     if not isinstance(result, dict) or not result.get("success"):
         raise RuntimeError((result or {}).get("message") or "CRM production note could not be filled.")
-    save = _find_clickable_by_text(driver, r"save\s+order")
-    if save is None:
-        raise RuntimeError("CRM save order button was not found after production note update.")
-    _click_with_fallback(driver, save)
-    _wait_for_text(driver, r"edit\s+order", timeout=25)
+    if not result.get("savedNotePresent"):
+        save = _find_clickable_by_text(driver, r"save\s+order")
+        if save is None:
+            raise RuntimeError("CRM save order button was not found after production note update.")
+        _click_with_fallback(driver, save)
+        _wait_for_text(driver, r"edit\s+order", timeout=25)
     _reload_crm_order_for_production_verify(driver, order_id)
-    return "already_present" if result.get("alreadyPresent") else "recorded"
+    return "already_present" if result.get("savedNotePresent") or result.get("alreadyPresent") else "recorded"
 
 
 def _verify_sanmar_subcontractor_review_address(driver, destination):
@@ -6253,20 +6280,12 @@ class _CrmProductionNotePersistenceError(RuntimeError):
 def _verify_crm_production_note(driver, order_id, note, timeout=12):
     deadline = time.monotonic() + timeout
     while True:
-        if driver.execute_script(r"""
-const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-const note = normalize(arguments[0]);
-const root = document.querySelector('#order-notes-production-notes');
-if (root) {
-  const persisted = root.cloneNode(true);
-  persisted.querySelectorAll('textarea,input,button').forEach(node => node.remove());
-  return normalize(persisted.textContent).includes(note);
-}
-return normalize(document.body && (document.body.innerText || document.body.textContent)).includes(note)
-  || Array.from(document.querySelectorAll('textarea')).some((node) => normalize(node.value).includes(note));
-""", note) is True:
+        saved = _read_crm_production_note(driver, note)
+        if saved is True:
             return
         if time.monotonic() >= deadline:
+            if saved is not False:
+                raise RuntimeError(f"CRM saved Production Notes could not be read for order {order_id} after refreshing. Review before retrying.")
             raise _CrmProductionNotePersistenceError(f"CRM production note did not persist after save and refresh for order {order_id}.")
         time.sleep(0.5)
 
@@ -6280,11 +6299,17 @@ def _save_and_verify_crm_production_note(driver, order_id, note):
         except _CrmProductionNotePersistenceError as exc:
             if attempt:
                 raise _CrmProductionNotePersistenceError(f"{exc} Both production-note save attempts failed verification.") from exc
+            if not _reload_crm_order_for_production_verify(driver, order_id):
+                raise RuntimeError(f"CRM order {order_id} could not be reopened to check the saved Production Notes.") from exc
+            saved = _read_crm_production_note(driver, note)
+            if saved is True:
+                return "already_present"
+            if saved is not False:
+                raise RuntimeError(f"CRM saved Production Notes could not be read for order {order_id} after refreshing. Review before retrying.") from exc
             _publish_status(
-                f"Refreshing CRM order {order_id} and retrying the production-note save (2/2). Confirmed stock purchases will not be repeated.",
+                f"Retrying the production-note save for order {order_id} (2/2). Confirmed stock purchases will not be repeated.",
                 stage="retrying_production_note", order_id=order_id,
             )
-            _reload_crm_order_for_production_verify(driver, order_id)
 
 
 def _process_nj_stock_order(crm_driver, sanmar_driver, order, warehouse_plan=None, receipt=None, dry_run=False, stock_buffer=SANMAR_WAREHOUSE_STOCK_BUFFER):
