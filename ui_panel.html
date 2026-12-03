@@ -378,11 +378,11 @@ button.icon-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .queue-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .queue-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
 .queue-view-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:90px}
-.routine-schedule{margin-top:10px}
-.routine-schedule-inputs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.routine-schedule-inputs select,.routine-schedule-inputs input{width:auto}
-.routine-schedule fieldset{margin:8px 0 0;padding:4px 8px 8px;border:1px solid var(--rough-border);border-radius:7px}
-.routine-schedule fieldset .check{display:inline-flex;margin:2px 8px 2px 0}
+.schedule-at-time,.schedule-clock,.schedule-routine-days,.processing-repeat-controls{display:flex;align-items:center;gap:7px}
+.schedule-at-time,.schedule-routine-days,.processing-repeat-controls{flex-wrap:wrap}
+.schedule-routine-days[hidden]{display:none}
+.schedule-routine-days .check{gap:3px;white-space:nowrap}
+.schedule-routine-days input[type=checkbox]{margin:0}
 .queue-header h2{margin:0;font-size:16px}
 .queue-sort-control{display:inline-flex;align-items:center;gap:6px}
 select.queue-sort-select{width:auto;padding:4px 8px;font-size:12px}
@@ -783,8 +783,8 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .rough-actions>.rough-action-popover>summary{box-sizing:border-box;min-height:34px;padding:8px 12px;line-height:16px}
 .communication-advanced-control{margin-left:auto}
 .communication-advanced-control>.communication-advanced-panel{left:auto;right:0}
-.communication-advanced-panel{width:280px;max-width:calc(100vw - 60px);max-height:65vh;overflow-y:auto}
-.communication-advanced-panel .communications-schedule-controls{margin-left:0;flex-wrap:wrap}
+.communication-advanced-panel{width:570px;max-width:calc(100vw - 60px);max-height:65vh;overflow-y:auto}
+.communication-advanced-panel .communications-schedule-controls{margin-left:0}
 .communication-advanced-panel input[type=checkbox]{width:auto}
 .communication-advanced-panel p{margin:0;line-height:1.45}
 .communication-advanced-panel select{width:100%;min-width:0}
@@ -1009,35 +1009,24 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <details class='rough-action-popover communication-advanced-control'>
           <summary id='communicationAdvancedSummary'>Advanced scheduling</summary>
           <div class='rough-popover-panel communication-advanced-panel'>
-            <strong>Schedule at a clock time</strong>
-            <div class='communications-schedule-controls'>
+            <div class='communications-schedule-controls schedule-at-time'>
               <label class='check'><input type='checkbox' id='communicationScheduledToggle' onchange='syncCommunicationScheduleControls()'> Scheduled</label>
-              <label for='communicationScheduledTimeInput' class='muted'>At</label>
-              <input id='communicationScheduledTimeInput' type='time' step='60' onchange='syncCommunicationScheduleControls()' disabled>
+              <div class='schedule-clock'>
+                <label for='communicationScheduledTimeInput' class='muted'>At</label>
+                <input id='communicationScheduledTimeInput' type='time' step='60' onchange='syncCommunicationScheduleControls()' disabled>
+              </div>
+              <div class='schedule-routine-days' id='communicationRoutineWeekdays' role='group' aria-label='Routine days' onchange='syncCommunicationScheduleControls()' hidden>
+                <span class='muted'>Routine</span>
+                <label class='check'><input type='checkbox' value='1'> Mon</label>
+                <label class='check'><input type='checkbox' value='2'> Tue</label>
+                <label class='check'><input type='checkbox' value='3'> Wed</label>
+                <label class='check'><input type='checkbox' value='4'> Thu</label>
+                <label class='check'><input type='checkbox' value='5'> Fri</label>
+                <label class='check'><input type='checkbox' value='6'> Sat</label>
+                <label class='check'><input type='checkbox' value='7'> Sun</label>
+              </div>
             </div>
-      <div class='routine-schedule'>
-        <div class='routine-schedule-inputs'>
-          <label class='muted' for='communicationRoutineFrequency'>Daily / weekly</label>
-          <select id='communicationRoutineFrequency' onchange='syncCommunicationScheduleControls()'>
-            <option value=''>Off</option>
-            <option value='daily'>Daily</option>
-            <option value='weekly'>Weekly</option>
-          </select>
-          <label for='communicationRoutineTime' id='communicationRoutineTimeLabel' class='muted' hidden>At</label>
-          <input id='communicationRoutineTime' type='time' step='60' onchange='syncCommunicationScheduleControls()' hidden>
-        </div>
-        <fieldset id='communicationRoutineWeekdays' hidden>
-          <legend>Run on</legend>
-          <label class='check'><input type='checkbox' value='1' checked> Mon</label>
-          <label class='check'><input type='checkbox' value='2' checked> Tue</label>
-          <label class='check'><input type='checkbox' value='3' checked> Wed</label>
-          <label class='check'><input type='checkbox' value='4' checked> Thu</label>
-          <label class='check'><input type='checkbox' value='5' checked> Fri</label>
-          <label class='check'><input type='checkbox' value='6'> Sat</label>
-          <label class='check'><input type='checkbox' value='7'> Sun</label>
-        </fieldset>
-      </div>
-            <p class='muted'>Choose a schedule, then click Clock in, Clock out, or Start lunch.</p>
+            <p class='muted'>Choose days for a Routine or leave them blank to run once. Then click Clock in, Clock out, or Start lunch.</p>
             <div class='rough-divider' style='margin:4px 0'></div>
             <strong>Clock out at paid hours</strong>
             <label for='workHoursTargetScope'>Paid-hours total</label>
@@ -1179,35 +1168,29 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     <div class='rough-advanced-panel processing-schedule-panel'>
       <div class='processing-schedule-head'><div><h3>Advanced scheduling</h3><div class='rough-action-note'>Choose when the selected tools run.</div></div><span class='rough-pill gray'>Optional</span></div>
       <div class='processing-schedule-controls'>
-        <label class='check'><input type='checkbox' id='crmProcessingRepeatToggle' onchange='syncCrmProcessingAdvancedControls("repeat")'> Repeat</label>
-        <label for='crmProcessingRepeatMinutesInput' class='muted'>Every</label>
-        <input id='crmProcessingRepeatMinutesInput' type='number' min='0' step='1' value='5' oninput='syncCrmProcessingAdvancedControls()'>
-        <span class='muted'>minutes</span>
-        <label class='check' style='margin-left:8px'><input type='checkbox' id='crmProcessingScheduledToggle' onchange='syncCrmProcessingAdvancedControls("scheduled")'> Scheduled</label>
-        <label for='crmProcessingScheduledTimeInput' class='muted'>At</label>
-        <input id='crmProcessingScheduledTimeInput' type='time' step='60' onchange='syncCrmProcessingAdvancedControls()'>
-      </div>
-      <div class='routine-schedule'>
-        <div class='routine-schedule-inputs'>
-          <label class='muted' for='crmProcessingRoutineFrequency'>Daily / weekly</label>
-          <select id='crmProcessingRoutineFrequency' onchange='syncCrmProcessingAdvancedControls()'>
-            <option value=''>Off</option>
-            <option value='daily'>Daily</option>
-            <option value='weekly'>Weekly</option>
-          </select>
-          <label for='crmProcessingRoutineTime' id='crmProcessingRoutineTimeLabel' class='muted' hidden>At</label>
-          <input id='crmProcessingRoutineTime' type='time' step='60' onchange='syncCrmProcessingAdvancedControls()' hidden>
+        <div class='schedule-at-time'>
+          <label class='check'><input type='checkbox' id='crmProcessingScheduledToggle' onchange='syncCrmProcessingAdvancedControls()'> Scheduled</label>
+          <div class='schedule-clock'>
+            <label for='crmProcessingScheduledTimeInput' class='muted'>At</label>
+            <input id='crmProcessingScheduledTimeInput' type='time' step='60' onchange='syncCrmProcessingAdvancedControls()' disabled>
+          </div>
+          <div class='schedule-routine-days' id='crmProcessingRoutineWeekdays' role='group' aria-label='Routine days' onchange='syncCrmProcessingAdvancedControls()' hidden>
+            <span class='muted'>Routine</span>
+            <label class='check'><input type='checkbox' value='1'> Mon</label>
+            <label class='check'><input type='checkbox' value='2'> Tue</label>
+            <label class='check'><input type='checkbox' value='3'> Wed</label>
+            <label class='check'><input type='checkbox' value='4'> Thu</label>
+            <label class='check'><input type='checkbox' value='5'> Fri</label>
+            <label class='check'><input type='checkbox' value='6'> Sat</label>
+            <label class='check'><input type='checkbox' value='7'> Sun</label>
+          </div>
         </div>
-        <fieldset id='crmProcessingRoutineWeekdays' hidden>
-          <legend>Run on</legend>
-          <label class='check'><input type='checkbox' value='1' checked> Mon</label>
-          <label class='check'><input type='checkbox' value='2' checked> Tue</label>
-          <label class='check'><input type='checkbox' value='3' checked> Wed</label>
-          <label class='check'><input type='checkbox' value='4' checked> Thu</label>
-          <label class='check'><input type='checkbox' value='5' checked> Fri</label>
-          <label class='check'><input type='checkbox' value='6'> Sat</label>
-          <label class='check'><input type='checkbox' value='7'> Sun</label>
-        </fieldset>
+        <div class='processing-repeat-controls'>
+          <label class='check'><input type='checkbox' id='crmProcessingRepeatToggle' onchange='syncCrmProcessingAdvancedControls()'> Repeat</label>
+          <label for='crmProcessingRepeatMinutesInput' class='muted'>Every</label>
+          <input id='crmProcessingRepeatMinutesInput' type='number' min='0' step='1' value='5' oninput='syncCrmProcessingAdvancedControls()'>
+          <span class='muted'>minutes</span>
+        </div>
       </div>
       <div class='muted' id='crmProcessingAdvancedSummaryText' style='margin-top:8px'>Runs once immediately unless an option is checked.</div>
     </div>
@@ -8192,7 +8175,7 @@ async function toggleM6Posting() {
 }
 
 function crmProcessingAdvancedMode() {
-  if (routineFrequency('crmProcessing')) return 'routine';
+  if (scheduledRoutineDays('crmProcessing').length) return 'routine';
   const repeat = document.getElementById('crmProcessingRepeatToggle');
   const scheduled = document.getElementById('crmProcessingScheduledToggle');
   if (repeat && repeat.checked && scheduled && scheduled.checked) return 'scheduled_repeat';
@@ -8226,8 +8209,15 @@ function resolveCrmProcessingScheduledDateTime(timeValue) {
   return scheduled > now ? scheduled : null;
 }
 
-function syncScheduledTimeInput(input, enabled) {
+function syncScheduledTimeInput(input, enabled, routine) {
   if (!input) return;
+  if (!enabled || routine) {
+    input.min = '';
+    input.max = '';
+    input.disabled = !enabled;
+    input.setCustomValidity('');
+    return;
+  }
   const now = new Date();
   const earliest = new Date(now);
   earliest.setSeconds(0, 0);
@@ -8235,12 +8225,12 @@ function syncScheduledTimeInput(input, enabled) {
   const noTimeLeft = earliest.getDate() !== now.getDate();
   input.min = noTimeLeft ? '23:59' : `${String(earliest.getHours()).padStart(2, '0')}:${String(earliest.getMinutes()).padStart(2, '0')}`;
   input.max = '23:59';
-  input.disabled = !enabled || noTimeLeft;
-  input.setCustomValidity(enabled && (noTimeLeft || (input.value && !resolveCrmProcessingScheduledDateTime(input.value)))
+  input.disabled = noTimeLeft;
+  input.setCustomValidity(noTimeLeft || (input.value && !resolveCrmProcessingScheduledDateTime(input.value))
     ? 'Choose a scheduled time later today. Past times cannot be scheduled.' : '');
 }
 
-function syncCrmProcessingAdvancedControls(source = '') {
+function syncCrmProcessingAdvancedControls() {
   const repeat = document.getElementById('crmProcessingRepeatToggle');
   const scheduled = document.getElementById('crmProcessingScheduledToggle');
   const minutes = document.getElementById('crmProcessingRepeatMinutesInput');
@@ -8248,14 +8238,12 @@ function syncCrmProcessingAdvancedControls(source = '') {
   const summary = document.getElementById('crmProcessingAdvancedSummaryText');
   const mode = crmProcessingAdvancedMode();
   const routine = mode === 'routine';
-  syncRoutineScheduleControls('crmProcessing');
+  syncClockScheduleControls('crmProcessing', routine);
   if (repeat) repeat.disabled = routine;
-  if (scheduled) scheduled.disabled = routine;
   if (minutes) {
     minutes.disabled = routine || !(repeat && repeat.checked);
     minutes.value = String(normalizeCrmProcessingRepeatMinutes(minutes.value));
   }
-  syncScheduledTimeInput(timeInput, !routine && Boolean(scheduled && scheduled.checked));
   if (!summary) return;
   if (routine) {
     summary.textContent = 'Add to Queue saves the selected tools and schedule in the Routine queue.';
@@ -8267,7 +8255,7 @@ function syncCrmProcessingAdvancedControls(source = '') {
       : '';
     summary.textContent = scheduledDateTime
       ? `Start today at ${fmtDateTime(formatCrmProcessingLocalDateTime(scheduledDateTime))}.${repeatText}`
-      : `Choose a time later today. Past times cannot be scheduled.${repeatText}`;
+      : `Choose a time later today or select days for a Routine.${repeatText}`;
   } else if (mode === 'repeat') {
     const repeatMinutes = normalizeCrmProcessingRepeatMinutes(minutes ? minutes.value : 5);
     summary.textContent = repeatMinutes === 0
@@ -8280,24 +8268,11 @@ function syncCrmProcessingAdvancedControls(source = '') {
 
 function buildCrmProcessingAdvancedPayload() {
   const mode = crmProcessingAdvancedMode();
-  if (mode === 'routine') return routineSchedulePayload('crmProcessing');
-  const payload = {};
+  const payload = clockSchedulePayload('crmProcessing');
   if (mode === 'repeat' || mode === 'scheduled_repeat') {
     const minutes = normalizeCrmProcessingRepeatMinutes((document.getElementById('crmProcessingRepeatMinutesInput') || {}).value);
     payload.advanced_mode = mode;
     payload.repeat_interval_minutes = minutes;
-  }
-  if (mode === 'scheduled' || mode === 'scheduled_repeat') {
-    const scheduledTime = String((document.getElementById('crmProcessingScheduledTimeInput') || {}).value || '').trim();
-    if (!scheduledTime) {
-      throw new Error('Choose a scheduled time before queuing scheduled AUTOMATE.');
-    }
-    const scheduledDateTime = resolveCrmProcessingScheduledDateTime(scheduledTime);
-    if (!scheduledDateTime) {
-      throw new Error('Choose a scheduled time later today. Past times cannot be scheduled.');
-    }
-    payload.advanced_mode = mode;
-    payload.scheduled_time = formatCrmProcessingLocalDateTime(scheduledDateTime);
   }
   return payload;
 }
@@ -10529,43 +10504,41 @@ async function toggleCommunicationWorkday(button = null) {
   );
 }
 
-function routineFrequency(prefix) {
-  return document.getElementById(prefix + 'RoutineFrequency')?.value || '';
-}
-
-function syncRoutineScheduleControls(prefix) {
-  const frequency = routineFrequency(prefix);
-  const timeInput = document.getElementById(prefix + 'RoutineTime');
-  const timeLabel = document.getElementById(prefix + 'RoutineTimeLabel');
+function scheduledRoutineDays(prefix) {
+  if (!document.getElementById(prefix + 'ScheduledToggle')?.checked) return [];
   const weekdays = document.getElementById(prefix + 'RoutineWeekdays');
-  if (timeInput) timeInput.hidden = !frequency;
-  if (timeLabel) timeLabel.hidden = !frequency;
-  if (weekdays) weekdays.hidden = frequency !== 'weekly';
+  return Array.from(weekdays?.querySelectorAll('input:checked') || [], input => Number(input.value));
 }
 
-function routineSchedulePayload(prefix) {
-  const frequency = routineFrequency(prefix);
-  const time = document.getElementById(prefix + 'RoutineTime')?.value || '';
-  if (!time) throw new Error('Choose a time for the routine.');
-  const weekdays = frequency === 'weekly'
-    ? Array.from(document.getElementById(prefix + 'RoutineWeekdays').querySelectorAll('input:checked'),
-      input => Number(input.value))
-    : [];
-  if (frequency === 'weekly' && !weekdays.length) throw new Error('Choose at least one day for the weekly routine.');
-  return {advanced_mode: 'routine', routine_schedule: {frequency, time, weekdays}};
+function syncClockScheduleControls(prefix, routine) {
+  const enabled = Boolean(document.getElementById(prefix + 'ScheduledToggle')?.checked);
+  const weekdays = document.getElementById(prefix + 'RoutineWeekdays');
+  if (weekdays) weekdays.hidden = !enabled;
+  syncScheduledTimeInput(document.getElementById(prefix + 'ScheduledTimeInput'), enabled, routine);
+}
+
+function clockSchedulePayload(prefix) {
+  if (!document.getElementById(prefix + 'ScheduledToggle')?.checked) return {};
+  const time = document.getElementById(prefix + 'ScheduledTimeInput')?.value || '';
+  const weekdays = scheduledRoutineDays(prefix);
+  if (weekdays.length) {
+    if (!time) throw new Error('Choose a time for the Routine.');
+    return {advanced_mode: 'routine', routine_schedule: {frequency: 'weekly', time, weekdays}};
+  }
+  const scheduled = resolveCrmProcessingScheduledDateTime(time);
+  if (!scheduled) throw new Error('Choose a scheduled time later today.');
+  return {advanced_mode: 'scheduled', scheduled_time: formatCrmProcessingLocalDateTime(scheduled)};
 }
 
 function syncCommunicationScheduleControls() {
   const toggle = document.getElementById('communicationScheduledToggle');
   const timeInput = document.getElementById('communicationScheduledTimeInput');
-  const frequency = routineFrequency('communication');
-  syncRoutineScheduleControls('communication');
-  if (toggle) toggle.disabled = Boolean(frequency);
-  syncScheduledTimeInput(timeInput, !frequency && Boolean(toggle && toggle.checked));
+  const routine = scheduledRoutineDays('communication').length > 0;
+  syncClockScheduleControls('communication', routine);
   const summary = document.getElementById('communicationAdvancedSummary');
   if (!summary) return;
-  if (frequency) {
-    summary.textContent = frequency === 'daily' ? 'Advanced scheduling · Daily' : 'Advanced scheduling · Weekly';
+  if (routine) {
+    summary.textContent = 'Advanced scheduling · Routine';
   } else {
     summary.textContent = toggle && toggle.checked
       ? (timeInput && resolveCrmProcessingScheduledDateTime(timeInput.value) ? `Scheduled today at ${timeInput.value}` : 'Choose a time later today')
@@ -10574,27 +10547,12 @@ function syncCommunicationScheduleControls() {
 }
 
 function communicationSchedulePayload() {
-  if (routineFrequency('communication')) {
-    try {
-      return routineSchedulePayload('communication');
-    } catch (error) {
-      setErrorStatus(error.message);
-      return null;
-    }
-  }
-  const toggle = document.getElementById('communicationScheduledToggle');
-  if (!toggle || !toggle.checked) return {};
-  const timeInput = document.getElementById('communicationScheduledTimeInput');
-  const timeValue = String(timeInput && timeInput.value || '').trim();
-  const scheduled = resolveCrmProcessingScheduledDateTime(timeValue);
-  if (!scheduled) {
-    setStatus('Choose a scheduled time later today, or turn Scheduled off.');
+  try {
+    return clockSchedulePayload('communication');
+  } catch (error) {
+    setStatus(error.message);
     return null;
   }
-  return {
-    advanced_mode: 'scheduled',
-    scheduled_time: formatCrmProcessingLocalDateTime(scheduled),
-  };
 }
 
 async function callCommunicationAutomation(path, button, busyLabel, payload = {}) {

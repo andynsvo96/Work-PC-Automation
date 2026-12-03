@@ -9,7 +9,7 @@ const names = [
   'resolveCrmProcessingScheduledDateTime', 'syncScheduledTimeInput', 'syncCrmProcessingAdvancedControls',
   'buildCrmProcessingAdvancedPayload', 'communicationSchedulePayload', 'syncCommunicationScheduleControls',
   'renderM6PostingToggle', 'loadM6Posting', 'toggleM6Posting',
-  'routineFrequency', 'routineSchedulePayload', 'syncRoutineScheduleControls',
+  'scheduledRoutineDays', 'clockSchedulePayload', 'syncClockScheduleControls',
 ];
 const functions = names.map(name => {
   let start = source.indexOf(`function ${name}(`);
@@ -25,14 +25,17 @@ function dashboard({ now = new Date(2026, 10, 16, 14, 0, 20), api } = {}) {
     'crmProcessingRepeatToggle', 'crmProcessingScheduledToggle', 'crmProcessingRepeatMinutesInput',
     'crmProcessingScheduledTimeInput', 'crmProcessingAdvancedSummaryText', 'communicationScheduledToggle',
     'communicationScheduledTimeInput', 'communicationAdvancedSummary', 'm6PostingToggle',
-    'communicationRoutineFrequency', 'communicationRoutineTime', 'communicationRoutineWeekdays',
-    'crmProcessingRoutineFrequency', 'crmProcessingRoutineTime', 'crmProcessingRoutineWeekdays',
+    'communicationRoutineWeekdays', 'crmProcessingRoutineWeekdays',
   ].map(id => [id, { checked: false, value: '', disabled: false, textContent: '', attributes: {},
     setAttribute(key, value) { this.attributes[key] = value; },
     setCustomValidity(value) { this.validationMessage = value; },
   }]));
   elements.crmProcessingRepeatMinutesInput.value = '30';
   elements.crmProcessingScheduledTimeInput.value = '15:00';
+  const selectedDays = {communication: [], crmProcessing: []};
+  for (const prefix of Object.keys(selectedDays)) {
+    elements[prefix + 'RoutineWeekdays'].querySelectorAll = () => selectedDays[prefix].map(value => ({value}));
+  }
   const messages = [];
   const context = vm.createContext({
     document: { getElementById: id => elements[id] },
@@ -44,53 +47,85 @@ function dashboard({ now = new Date(2026, 10, 16, 14, 0, 20), api } = {}) {
     api: api || (async () => ({success: true, enabled: true})),
   });
   vm.runInContext(`${globals}\n${functions}`, context);
-  return { context, elements, messages };
+  return { context, elements, messages, selectedDays };
 }
 
-test('weekly lunch and daily Processing build a clock-time routine without one-time limits', () => {
-  const {context, elements, messages} = dashboard();
-  elements.communicationRoutineFrequency.value = 'weekly';
-  elements.communicationRoutineTime.value = '13:00';
-  elements.communicationRoutineWeekdays.querySelectorAll = () => [1, 2, 3, 4, 5].map(value => ({value}));
+test('Communications reveals Routine days under Scheduled and uses the same time input', () => {
+  const {context, elements, selectedDays} = dashboard();
+  const toggle = elements.communicationScheduledToggle;
+  const time = elements.communicationScheduledTimeInput;
   context.syncCommunicationScheduleControls();
-  assert.equal(elements.communicationScheduledToggle.disabled, true);
+  assert.equal(elements.communicationRoutineWeekdays.hidden, true);
+  assert.equal(time.disabled, true);
+  toggle.checked = true;
+  time.value = '15:00';
+  context.syncCommunicationScheduleControls();
   assert.equal(elements.communicationRoutineWeekdays.hidden, false);
+  assert.equal(time.min, '14:01');
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communicationSchedulePayload())), {
+    advanced_mode: 'scheduled', scheduled_time: '2026-11-16T15:00:00',
+  });
+
+  selectedDays.communication = [1, 2, 3, 4, 5];
+  time.value = '13:00';
+  context.syncCommunicationScheduleControls();
+  assert.equal(time.min, '');
+  assert.equal(time.validationMessage, '');
+  assert.match(elements.communicationAdvancedSummary.textContent, /Routine/);
   assert.deepEqual(JSON.parse(JSON.stringify(context.communicationSchedulePayload())), {
     advanced_mode: 'routine',
     routine_schedule: {frequency: 'weekly', time: '13:00', weekdays: [1, 2, 3, 4, 5]},
   });
-  elements.communicationRoutineWeekdays.querySelectorAll = () => [];
-  assert.equal(context.communicationSchedulePayload(), null);
-  assert.match(messages.at(-1), /at least one day/);
 
-  elements.crmProcessingRoutineFrequency.value = 'daily';
-  elements.crmProcessingRoutineTime.value = '11:00';
+  toggle.checked = false;
+  context.syncCommunicationScheduleControls();
+  assert.equal(elements.communicationRoutineWeekdays.hidden, true);
+  assert.equal(JSON.stringify(context.communicationSchedulePayload()), '{}');
+});
+
+test('switching Processing from interval repeat to a Routine and back preserves the options', () => {
+  const {context, elements, selectedDays} = dashboard();
   elements.crmProcessingRepeatToggle.checked = true;
   elements.crmProcessingScheduledToggle.checked = true;
+  elements.crmProcessingScheduledTimeInput.value = '11:00';
+  selectedDays.crmProcessing = [1, 2, 3, 4, 5, 6, 7];
   context.syncCrmProcessingAdvancedControls();
-  assert.equal(elements.crmProcessingScheduledTimeInput.disabled, true);
+  assert.equal(elements.crmProcessingScheduledTimeInput.disabled, false);
   assert.equal(elements.crmProcessingRepeatMinutesInput.disabled, true);
-  assert.equal(elements.crmProcessingRoutineWeekdays.hidden, true);
+  assert.equal(elements.crmProcessingRoutineWeekdays.hidden, false);
   assert.deepEqual(JSON.parse(JSON.stringify(context.buildCrmProcessingAdvancedPayload())), {
     advanced_mode: 'routine',
-    routine_schedule: {frequency: 'daily', time: '11:00', weekdays: []},
+    routine_schedule: {frequency: 'weekly', time: '11:00', weekdays: [1, 2, 3, 4, 5, 6, 7]},
   });
-  elements.crmProcessingRoutineFrequency.value = '';
+
+  selectedDays.crmProcessing = [];
+  elements.crmProcessingScheduledTimeInput.value = '15:00';
   context.syncCrmProcessingAdvancedControls();
+  assert.equal(elements.crmProcessingRepeatMinutesInput.disabled, false);
   assert.equal(context.buildCrmProcessingAdvancedPayload().advanced_mode, 'scheduled_repeat');
+});
+
+test('a Routine requires a time in both panels', () => {
+  const {context, elements, selectedDays, messages} = dashboard();
+  elements.communicationScheduledToggle.checked = true;
+  selectedDays.communication = [5];
+  assert.equal(context.communicationSchedulePayload(), null);
+  assert.match(messages.at(-1), /time for the Routine/);
+  elements.crmProcessingScheduledToggle.checked = true;
+  elements.crmProcessingScheduledTimeInput.value = '';
+  selectedDays.crmProcessing = [5];
+  assert.throws(() => context.buildCrmProcessingAdvancedPayload(), /time for the Routine/);
 });
 
 test('repeat and scheduled remain enabled together, with both values in the request', () => {
   const {context, elements} = dashboard();
   elements.crmProcessingRepeatToggle.checked = true;
   elements.crmProcessingScheduledToggle.checked = true;
-  for (const source of ['repeat', 'scheduled']) {
-    context.syncCrmProcessingAdvancedControls(source);
-    assert.equal(elements.crmProcessingRepeatToggle.checked, true);
-    assert.equal(elements.crmProcessingScheduledToggle.checked, true);
-    assert.equal(elements.crmProcessingRepeatMinutesInput.disabled, false);
-    assert.equal(elements.crmProcessingScheduledTimeInput.disabled, false);
-  }
+  context.syncCrmProcessingAdvancedControls();
+  assert.equal(elements.crmProcessingRepeatToggle.checked, true);
+  assert.equal(elements.crmProcessingScheduledToggle.checked, true);
+  assert.equal(elements.crmProcessingRepeatMinutesInput.disabled, false);
+  assert.equal(elements.crmProcessingScheduledTimeInput.disabled, false);
   const payload = JSON.parse(JSON.stringify(context.buildCrmProcessingAdvancedPayload()));
   assert.deepEqual(payload, {advanced_mode: 'scheduled_repeat', repeat_interval_minutes: 30, scheduled_time: '2026-11-16T15:00:00'});
   assert.match(elements.crmProcessingAdvancedSummaryText.textContent, /Then repeat every 30 minutes/);
@@ -137,14 +172,18 @@ test('communications uses the same today-only scheduling restriction', () => {
   assert.equal(context.communicationSchedulePayload().scheduled_time, '2026-11-16T16:00:00');
 });
 
-test('scheduling is unavailable when no later minute remains today', () => {
-  const {context, elements} = dashboard({now: new Date(2026, 10, 16, 23, 59, 30)});
+test('selecting a Routine day re-enables the time after the last one-time slot', () => {
+  const {context, elements, selectedDays} = dashboard({now: new Date(2026, 10, 16, 23, 59, 30)});
   elements.crmProcessingScheduledToggle.checked = true;
   elements.crmProcessingScheduledTimeInput.value = '00:30';
   context.syncCrmProcessingAdvancedControls();
   assert.equal(elements.crmProcessingScheduledTimeInput.disabled, true);
   assert.equal(context.resolveCrmProcessingScheduledDateTime('00:30'), null);
   assert.throws(() => context.buildCrmProcessingAdvancedPayload(), /later today/);
+  selectedDays.crmProcessing = [2];
+  context.syncCrmProcessingAdvancedControls();
+  assert.equal(elements.crmProcessingScheduledTimeInput.disabled, false);
+  assert.equal(context.buildCrmProcessingAdvancedPayload().routine_schedule.time, '00:30');
 });
 
 test('M6 switch persists the new value with JSON and displays the saved state', async () => {
