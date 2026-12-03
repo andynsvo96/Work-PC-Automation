@@ -3471,6 +3471,7 @@ function sortedQueueTasks(tasks, sortOrder = queueSortOrders[queueView]) {
 
 function renderQueue(payload) {
   queuePayload = payload || {};
+  const allTasks = Array.isArray(queuePayload.tasks) ? queuePayload.tasks : [];
   const sortSelect = document.getElementById('queueSortSelect');
   if (sortSelect) sortSelect.value = queueSortOrders[queueView];
   const viewToggle = document.getElementById('queueViewToggle');
@@ -3486,10 +3487,8 @@ function renderQueue(payload) {
   if (panel) panel.classList.toggle('active', queueVisible);
   if (btn) {
     btn.classList.toggle('active', queueVisible);
-    const queuedCount = Number(queuePayload.queued_count || 0);
-    const idleCount = Number(queuePayload.idle_count || 0);
-    const runningCount = Number(queuePayload.running_count || 0);
-    const activeTaskCount = queuedCount + runningCount + idleCount;
+    const activeTaskCount = allTasks.filter(task => task.queue_mode !== 'routine'
+      && ['queued', 'running', 'idle'].includes(task.status)).length;
     btn.classList.toggle('has-items', activeTaskCount > 0);
     btn.textContent = activeTaskCount > 0 ? `Queue (${activeTaskCount})` : 'Queue';
   }
@@ -3512,7 +3511,7 @@ function renderQueue(payload) {
 
   const root = document.getElementById('queueList');
   if (!root) return;
-  const tasks = sortedQueueTasks(queueTasksForView(queuePayload.tasks));
+  const tasks = sortedQueueTasks(queueTasksForView(allTasks));
   const reportDialog = document.getElementById('queueTaskReportDialog');
   if (reportDialog && reportDialog.open && reportDialog.dataset.taskId) {
     openQueueTaskReport(reportDialog.dataset.taskId);
@@ -3526,7 +3525,7 @@ function renderQueue(payload) {
   root.innerHTML = tasks.map((task) => {
     const status = String(task.status || '').toLowerCase();
     const isRoutine = task.queue_mode === 'routine';
-    const canCancel = queueView === 'manual' && !task.remove_after_run && !task.cancel_requested
+    const canCancel = !task.remove_after_run && !task.cancel_requested
       && (isRoutine ? status === 'running' : ['queued', 'running', 'idle'].includes(status));
     const canDelete = !task.remove_after_run
       && (isRoutine ? queueView === 'routine' : ['completed', 'failed', 'canceled'].includes(status));
@@ -3576,10 +3575,13 @@ function renderQueue(payload) {
     const retryControl = canRetry
       ? `<button class='secondary tiny' title='Retry this unfinished task; completed CRM actions will be detected and skipped' onclick="retryAutomationQueueTask('${esc(task.id || '')}', this)">Retry</button>`
       : '';
-    const deleteControl = canDelete
-      ? `<button class='secondary tiny' title='Delete queue entry' onclick="deleteQueueTask('${esc(task.id || '')}')">${isRoutine ? 'Remove' : 'Delete'}</button>`
+    const cancelLabel = isRoutine ? 'Cancel this Routine run' : 'Cancel task';
+    const cancelControl = canCancel
+      ? `<button class='danger queue-cancel-btn' title='${cancelLabel}' aria-label='${cancelLabel}' onclick="cancelQueueTask('${esc(task.id || '')}')">X</button>`
       : '';
-    const finishedControl = `${retryControl}${deleteControl}` || '<span></span>';
+    const deleteControl = canDelete
+      ? `<button class='secondary tiny' title='${isRoutine ? 'Remove Routine schedule' : 'Delete queue entry'}' onclick="deleteQueueTask('${esc(task.id || '')}')">${isRoutine ? 'Remove' : 'Delete'}</button>`
+      : '';
     return `
       <div class='queue-item ${esc(status)}' data-task-id='${esc(task.id || '')}' draggable='${draggable ? 'true' : 'false'}'
         ondragstart='handleQueueDragStart(event)' ondragover='handleQueueDragOver(event)' ondrop='handleQueueDrop(event)' ondragend='handleQueueDragEnd(event)'>
@@ -3589,7 +3591,7 @@ function renderQueue(payload) {
           <div class='queue-meta'>${esc(task.category || 'Automation')}${esc(details)}${esc(advanced)}${esc(worker)}${sourceVisual}${runnerVisual} | ${esc(queueTimeText(task))}${esc(progressText)}${esc(msg)}</div>
         </div>
         <div class='queue-status ${esc(status)}'>${esc(queueStatusLabel(status))}</div>
-        <div class='queue-actions'>${canCancel ? `<button class='danger queue-cancel-btn' title='${isRoutine ? 'Cancel this Routine run' : 'Cancel task'}' aria-label='${isRoutine ? 'Cancel this Routine run' : 'Cancel task'}' onclick="cancelQueueTask('${esc(task.id || '')}')">X</button>` : finishedControl}</div>
+        <div class='queue-actions'>${cancelControl}${retryControl}${deleteControl}</div>
         ${expanded ? `<div class='queue-runs'>${queueRunHistoryHtml(task)}</div>` : ''}
       </div>`;
   }).join('');
