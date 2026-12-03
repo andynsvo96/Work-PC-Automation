@@ -263,7 +263,7 @@ class ComplicatedEmbTests(unittest.TestCase):
                     "order_id": "1234567", "process": key, "reason": "",
                     "designs": PRINT_DESIGNS,
                 })
-                with mock.patch.object(server, "run_crm_sheet_scanner_order_queued", return_value=(True, "Done")) as run:
+                with mock.patch.object(server, "run_crm_order_action_queued", return_value=(True, "Done")) as run:
                     server.CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[key]["runner"]("1234567", "", {"designs": PRINT_DESIGNS})
                     run.assert_called_once_with("1234567", key, "", designs=PRINT_DESIGNS)
 
@@ -321,7 +321,7 @@ class ComplicatedEmbTests(unittest.TestCase):
 
     def test_selection_reaches_worker_command_and_order_processing(self):
         with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run:
-            server._execute_crm_mass_emailer_worker(action="process_order", order_id="1234567", process="complicated_emb_feedback", designs=PRINT_DESIGNS)
+            server._execute_crm_order_action_worker(order_id="1234567", process="complicated_emb_feedback", designs=PRINT_DESIGNS)
         args = run.call_args.args[1]
         self.assertEqual(json.loads(args[args.index("--emb-designs-json") + 1]), PRINT_DESIGNS)
         args = mock.Mock(order_id="1234567", order_url="", reason="", process="complicated_emb_feedback",

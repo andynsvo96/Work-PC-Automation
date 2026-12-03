@@ -47,11 +47,11 @@ class OversizeEmbTests(unittest.TestCase):
         self.assertEqual(enqueue.call_args.kwargs["task_arguments"], {
             "order_id": "1234567", "process": key, "reason": "", "designs": DESIGNS,
         })
-        with mock.patch.object(server, "run_crm_sheet_scanner_order_queued", return_value=(True, "Done")) as run:
+        with mock.patch.object(server, "run_crm_order_action_queued", return_value=(True, "Done")) as run:
             server.CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[key]["runner"]("1234567", "", {"designs": DESIGNS})
         run.assert_called_once_with("1234567", key, "", designs=DESIGNS)
         with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run:
-            server._execute_crm_mass_emailer_worker(action="process_order", order_id="1234567", process=key, designs=DESIGNS)
+            server._execute_crm_order_action_worker(order_id="1234567", process=key, designs=DESIGNS)
         args = run.call_args.args[1]
         self.assertEqual(json.loads(args[args.index("--emb-designs-json") + 1]), DESIGNS)
         with mock.patch.object(server, "enqueue_automation") as enqueue:
@@ -62,12 +62,12 @@ class OversizeEmbTests(unittest.TestCase):
     def test_serial_and_cli_dispatch_keep_the_selected_print_method(self):
         key = "oversize_emb_to_hdd"
         selection = {"designs": DESIGNS, "print_method": "screen_printing"}
-        with mock.patch.object(server, "run_crm_sheet_scanner_order_queued") as run:
+        with mock.patch.object(server, "run_crm_order_action_queued") as run:
             server.CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[key]["runner"]("1234567", "", selection)
         run.assert_called_once_with("1234567", key, "", **selection)
         with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run, \
-             mock.patch.object(server, "_persist_crm_mass_emailer_run_result"):
-            server.run_crm_sheet_scanner_order_queued("1234567", key, **selection)
+             mock.patch.object(server, "_record_crm_order_action_result"):
+            server.run_crm_order_action_queued("1234567", key, **selection)
         args = run.call_args.args[1]
         self.assertEqual(args[args.index("--emb-print-method") + 1], "screen_printing")
         with mock.patch.object(worker, "process_single_order", return_value={"order_id": "1234567"}) as process, \
@@ -94,7 +94,7 @@ class OversizeEmbTests(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "Design Name changed"):
             oversize_emb.resolve_designs(mock.Mock(), DESIGNS)
 
-    def test_sheet_default_requires_exactly_one_design_and_one_area(self):
+    def test_order_without_extension_selection_requires_one_design_and_one_area(self):
         row = {"tab_number": 2, "eligible": True, "print_areas": [{"description": "Back"}]}
         with mock.patch.object(oversize_emb, "_read_methods", return_value=[row]), \
              mock.patch.object(complicated_emb, "resolve_designs", return_value=DESIGNS):

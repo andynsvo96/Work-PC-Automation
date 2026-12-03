@@ -15,7 +15,7 @@ const names = [
   'openCrmProcessingRunReport', 'openQueueTaskReport', 'queueProcessingFilterFromTask',
   'queuePersistedRepeatHistory', 'queueRunHistoryHtml', 'historyTimestampMs',
   'latestHistoryRowsByGroup', 'latestHistoryRows', 'historyWhenCellHtml',
-  'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel', 'renderQueue',
+  'queueTasksForView', 'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel', 'renderQueue',
   'conciseAutomationFailureMessage',
 ];
 const functions = names.map((name) => {
@@ -40,7 +40,7 @@ function dashboard(tasks, state = {}) {
   }]));
   const context = vm.createContext({
     document: { getElementById: (id) => elements[id] || null },
-    queuePayload: { tasks }, queueVisible: true, queueSortOrder: 'latest', queueExpandedTaskId: null,
+    queuePayload: { tasks }, queueVisible: true, queueView: 'manual', queueSortOrders: {manual: 'latest', routine: 'latest'}, queueExpandedTaskId: null,
     crmProcessingStatusPayload: { state },
     applyPlatformCapabilities() {}, queueTimeText: () => '',
     currentCrmProcessingOrderProgressLabel: () => '',
@@ -318,7 +318,7 @@ test('parallel queue keeps every running order and shows its shared worker limit
   const tasks = [1, 2].map(index => ({ id: `task-${index}`, status: 'running', worker_slot: index,
     label: `Copyright Cancel Order 100000${index}`, category: 'Processing' }));
   const { context, elements } = dashboard(tasks);
-  context.renderQueue({ tasks, running: tasks[0], running_tasks: tasks, running_count: 2, queued_count: 3, parallel_worker_limit: 8 });
+  context.renderQueue({ tasks, running: tasks[0], running_tasks: tasks, running_count: 2, queued: [{}, {}, {}], queued_count: 3, parallel_worker_limit: 8 });
   assert.match(elements.queueSummaryText.innerHTML, /2 \/ 8 workers running/);
   assert.match(elements.queueList.innerHTML, /Worker 1/);
   assert.match(elements.queueList.innerHTML, /Worker 2/);

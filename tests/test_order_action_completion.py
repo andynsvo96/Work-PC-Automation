@@ -4,7 +4,7 @@ from unittest import mock
 import server
 
 
-class MassEmailerCompletionTests(unittest.TestCase):
+class OrderActionCompletionTests(unittest.TestCase):
     def run_worker(self, result):
         proc = mock.Mock(pid=12345, returncode=0)
         with (
@@ -20,9 +20,9 @@ class MassEmailerCompletionTests(unittest.TestCase):
             mock.patch.object(server, "_resolve_console_python", return_value="python"),
             mock.patch("builtins.open", mock.mock_open()),
         ):
-            return server._execute_crm_mass_emailer_worker(
-                action="process_order", order_id="5212890",
-                process="complicated_emb_to_hdd", dry_run=False,
+            return server._execute_crm_order_action_worker(
+                order_id="5212890",
+                process="complicated_emb_to_hdd",
             )
 
     def test_zero_exit_without_result_is_failure(self):

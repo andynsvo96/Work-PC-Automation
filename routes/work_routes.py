@@ -8,6 +8,7 @@ from datetime import datetime
 from flask import g, jsonify, request
 
 from crm_list_url import normalize_custom_crm_target, normalize_rush_contracted_steps
+from routine_schedule import normalize_routine_schedule
 
 
 def register_work_routes(
@@ -59,11 +60,6 @@ def register_work_routes(
     run_crm_auto_splitter_run_queued,
     get_crm_auto_splitter_status_payload,
     clear_crm_auto_splitter_history,
-    start_crm_mass_emailer_run,
-    run_crm_mass_emailer_run_queued,
-    get_crm_mass_emailer_status_payload,
-    clear_crm_mass_emailer_history,
-    queue_crm_sheet_scanner_retry_order,
     start_crm_processing_run,
     run_crm_processing_run_queued,
     get_crm_processing_status_payload,
@@ -87,6 +83,11 @@ def register_work_routes(
         task_arguments=None,
     ):
         queue_options = queue_options if isinstance(queue_options, dict) else {}
+        if queue_options.get("queue_mode") == "routine":
+            try:
+                queue_options["routine_schedule"] = normalize_routine_schedule(queue_options.get("routine_schedule"))
+            except ValueError as exc:
+                return jsonify({"success": False, "message": str(exc)}), 400
         task_defaults = {
             "Paycom Clock In": ("communications.paycom_clock", {"action": "in", "dry_run": False}),
             "Paycom Clock Out": ("communications.paycom_clock", {"action": "out", "dry_run": False}),
@@ -126,6 +127,7 @@ def register_work_routes(
         data = request.get_json(silent=True) if request.method == "POST" else None
         data = data if isinstance(data, dict) else {}
         return {
+            "routine_schedule": data.get("routine_schedule"),
             "advanced_mode": _first_present(
                 data.get("advanced_mode"), data.get("advancedMode"), data.get("queue_mode"), data.get("queueMode"),
                 request.args.get("advanced_mode"), request.args.get("advancedMode"), request.args.get("queue_mode"), request.args.get("queueMode"),
@@ -140,6 +142,9 @@ def register_work_routes(
         options = options if isinstance(options, dict) else {}
         mode = str(options.get("advanced_mode") or "").strip().lower()
         signature = {"type": "communications", "action": str(label or "Automation"), "advanced_mode": mode or "normal"}
+        if mode == "routine":
+            return {"automation_signature": signature, "queue_mode": "routine",
+                    "routine_schedule": options.get("routine_schedule")}
         if mode != "scheduled":
             return {"automation_signature": signature}
         scheduled = str(options.get("scheduled_time") or "").strip()
@@ -293,6 +298,7 @@ def register_work_routes(
         data = request.get_json(silent=True) if request.method == "POST" else None
         data = data if isinstance(data, dict) else {}
         return {
+            "routine_schedule": data.get("routine_schedule"),
             "stock_unlocker_enabled": _first_present(
                 data.get("stock_unlocker_enabled"),
                 data.get("stockUnlockerEnabled"),
@@ -473,7 +479,7 @@ def register_work_routes(
 
     def _crm_processing_advanced_mode(options):
         key = str((options or {}).get("advanced_mode") or "").strip().lower()
-        if key in {"repeat", "scheduled", "scheduled_repeat"}:
+        if key in {"repeat", "scheduled", "scheduled_repeat", "routine"}:
             return key
         return "normal"
 
@@ -524,6 +530,8 @@ def register_work_routes(
         if effective.get("rush_contracted_steps"):
             signature["rush_contracted_steps"] = effective["rush_contracted_steps"]
         queue_options = {"automation_signature": signature}
+        if mode == "routine":
+            queue_options.update(queue_mode="routine", routine_schedule=options.get("routine_schedule"))
         if mode in {"repeat", "scheduled_repeat"}:
             interval = options.get("repeat_interval_minutes")
             interval_label = 5 if interval in (None, "") else interval
@@ -591,6 +599,8 @@ def register_work_routes(
             prefix = "Repeat Processing"
         elif advanced_mode == "scheduled":
             prefix = "Scheduled Processing"
+        elif advanced_mode == "routine":
+            prefix = "Routine Processing"
         return f"{prefix} - {_crm_processing_filter_label(effective.get('processing_filter'))}: {step_text}"
 
     @app.route("/crm/process", methods=["POST", "GET"])
@@ -834,160 +844,6 @@ def register_work_routes(
         if workers not in (None, ""):
             parts.append(f"Workers {workers}")
         return " | ".join(parts)
-
-    def _crm_mass_emailer_request_options():
-        data = request.get_json(silent=True) if request.method == "POST" else None
-        data = data if isinstance(data, dict) else {}
-        return {
-            "limit": _first_present(data.get("limit"), data.get("row_limit"), data.get("rowLimit"), request.args.get("limit"), request.args.get("row_limit"), request.args.get("rowLimit")),
-            "parallel_workers": _first_present(
-                data.get("parallel_workers"),
-                data.get("parallelWorkers"),
-                request.args.get("parallel_workers"),
-                request.args.get("parallelWorkers"),
-            ),
-            "retry_errors": True,
-            "advanced_mode": _first_present(
-                data.get("advanced_mode"), data.get("advancedMode"), data.get("queue_mode"), data.get("queueMode"),
-                request.args.get("advanced_mode"), request.args.get("advancedMode"), request.args.get("queue_mode"), request.args.get("queueMode"),
-            ),
-            "repeat_interval_minutes": _first_present(
-                data.get("repeat_interval_minutes"), data.get("repeatIntervalMinutes"), data.get("repeat_minutes"), data.get("repeatMinutes"),
-                request.args.get("repeat_interval_minutes"), request.args.get("repeatIntervalMinutes"), request.args.get("repeat_minutes"), request.args.get("repeatMinutes"),
-            ),
-            "scheduled_time": _first_present(
-                data.get("scheduled_time"), data.get("scheduledTime"), data.get("scheduled_for"), data.get("scheduledFor"),
-                request.args.get("scheduled_time"), request.args.get("scheduledTime"), request.args.get("scheduled_for"), request.args.get("scheduledFor"),
-            ),
-        }
-
-    def _crm_mass_emailer_queue_details(options):
-        parts = []
-        limit = options.get("limit")
-        if limit not in (None, ""):
-            parts.append(f"Limit {limit}")
-        if options.get("retry_errors"):
-            parts.append("Includes previous errors")
-        workers = options.get("parallel_workers")
-        if workers not in (None, ""):
-            parts.append(f"Workers {workers}")
-        return " | ".join(parts)
-
-    def _crm_mass_emailer_run_options(options):
-        run_options = {key: options.get(key) for key in ("limit", "retry_errors")}
-        if options.get("parallel_workers") not in (None, ""):
-            run_options["parallel_workers"] = options.get("parallel_workers")
-        return run_options
-
-    def _crm_mass_emailer_queue_options(options, *, action, dry_run):
-        mode = _crm_processing_advanced_mode(options)
-        signature = {
-            "type": "crm_mass_emailer",
-            "action": action,
-            "dry_run": bool(dry_run),
-            "advanced_mode": mode,
-        }
-        queue_options = {"automation_signature": signature}
-        if mode in {"repeat", "scheduled_repeat"}:
-            interval = options.get("repeat_interval_minutes")
-            interval_label = 5 if interval in (None, "") else interval
-            repeat_label = "Repeat immediately" if str(interval_label).strip() == "0" else f"Repeat every {interval_label} minutes"
-            queue_options.update(
-                {
-                    "queue_mode": "repeat",
-                    "repeat_interval_minutes": interval,
-                    "advanced_summary": f"{repeat_label} | Sheets Scanner",
-                }
-            )
-            signature["repeat_interval_minutes"] = interval
-        if mode in {"scheduled", "scheduled_repeat"}:
-            scheduled = options.get("scheduled_time") or ""
-            queue_options.update(
-                {
-                    "queue_mode": "repeat" if mode == "scheduled_repeat" else "scheduled",
-                    "scheduled_for": scheduled,
-                    "advanced_summary": f"Scheduled for {_crm_processing_schedule_label(scheduled)} | Sheets Scanner",
-                }
-            )
-            signature["scheduled_time"] = scheduled
-            if mode == "scheduled_repeat":
-                queue_options["advanced_summary"] += f" | {repeat_label}"
-        return queue_options
-
-    @app.route("/crm/mass-emailer", methods=["POST", "GET"])
-    @app.route("/crm/mass-email", methods=["POST", "GET"])
-    def crm_mass_emailer():
-        options = _crm_mass_emailer_request_options()
-        run_options = _crm_mass_emailer_run_options(options)
-        return _queue_response(
-            "Sheets Scanner",
-            "Processing",
-            lambda: run_crm_mass_emailer_run_queued(action="process_queue", dry_run=False, **run_options),
-            get_crm_mass_emailer_status_payload,
-            queue_details=_crm_mass_emailer_queue_details(options),
-            queue_options=_crm_mass_emailer_queue_options(options, action="process_queue", dry_run=False),
-            task_type="crm.mass_emailer",
-            task_arguments={"action": "process_queue", "dry_run": False, **run_options},
-        )
-
-    @app.route("/crm/mass-emailer/dry-run", methods=["POST", "GET"])
-    @app.route("/crm/mass-email/dry-run", methods=["POST", "GET"])
-    def crm_mass_emailer_dry_run():
-        options = _crm_mass_emailer_request_options()
-        run_options = _crm_mass_emailer_run_options(options)
-        return _queue_response(
-            "Sheets Scanner Dry Run",
-            "Processing",
-            lambda: run_crm_mass_emailer_run_queued(action="process_queue", dry_run=True, **run_options),
-            get_crm_mass_emailer_status_payload,
-            queue_details=_crm_mass_emailer_queue_details(options),
-            queue_options=_crm_mass_emailer_queue_options(options, action="process_queue", dry_run=True),
-            task_type="crm.mass_emailer",
-            task_arguments={"action": "process_queue", "dry_run": True, **run_options},
-        )
-
-    @app.route("/crm/mass-emailer/scan", methods=["POST", "GET"])
-    @app.route("/crm/mass-email/scan", methods=["POST", "GET"])
-    def crm_mass_emailer_scan():
-        options = _crm_mass_emailer_request_options()
-        run_options = _crm_mass_emailer_run_options(options)
-        return _queue_response(
-            "Sheets Scanner Sheet Scan",
-            "Processing",
-            lambda: run_crm_mass_emailer_run_queued(action="scan_sheet", dry_run=True, **run_options),
-            get_crm_mass_emailer_status_payload,
-            queue_details=_crm_mass_emailer_queue_details(options),
-            queue_options=_crm_mass_emailer_queue_options(options, action="scan_sheet", dry_run=True),
-            task_type="crm.mass_emailer",
-            task_arguments={"action": "scan_sheet", "dry_run": True, **run_options},
-        )
-
-    @app.route("/crm/mass-emailer/status", methods=["GET"])
-    @app.route("/crm/mass-email/status", methods=["GET"])
-    def crm_mass_emailer_status():
-        return jsonify(get_crm_mass_emailer_status_payload()), 200
-
-    @app.route("/crm/mass-emailer/history/clear", methods=["POST"])
-    @app.route("/crm/mass-email/history/clear", methods=["POST"])
-    def crm_mass_emailer_history_clear():
-        ok, msg = clear_crm_mass_emailer_history()
-        payload = get_crm_mass_emailer_status_payload()
-        payload.update({"success": ok, "message": msg})
-        return jsonify(payload), 200
-
-    @app.route("/crm/mass-emailer/retry-order", methods=["POST"])
-    @app.route("/crm/mass-email/retry-order", methods=["POST"])
-    def crm_mass_emailer_retry_order():
-        data = request.get_json(silent=True) or {}
-        ok, msg, task = queue_crm_sheet_scanner_retry_order(
-            data.get("order_id") or data.get("orderId"),
-            data.get("process"),
-            data.get("reason"),
-            data.get("row_number") or data.get("rowNumber"),
-        )
-        payload = get_crm_mass_emailer_status_payload()
-        payload.update({"success": ok, "message": msg, "queued": ok, "queue_task": task})
-        return jsonify(payload), (202 if ok else 400)
 
     @app.route("/crm/address-validator", methods=["POST", "GET"])
     def crm_address_validator():

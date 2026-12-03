@@ -10,6 +10,14 @@ import server
 from runtime_paths import DEBUG_DIR
 
 
+class RoutineTestClock(datetime):
+    current = datetime(2026, 12, 4, 12)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current if tz is None else cls.current.astimezone(tz)
+
+
 class QueuePersistenceTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="queue-persistence-", dir=DEBUG_DIR)
@@ -214,10 +222,9 @@ class QueuePersistenceTests(unittest.TestCase):
             ("crm.reorder", "run_crm_reorder_order_queued", {"order_id": "5010529"}),
             ("crm.push_back", "run_crm_push_back_run_queued", {"dry_run": True, "processing_filter": "rush"}),
             ("crm.auto_splitter", "run_crm_auto_splitter_run_queued", {"dry_run": False, "order_target": "5010529", "minimum_tabs": 10}),
-            ("crm.mass_emailer", "run_crm_mass_emailer_run_queued", {"action": "process_queue", "dry_run": True, "retry_errors": True}),
             ("crm.processing", "run_crm_processing_run_queued", {"processing_filter": "custom", "custom_list_url": "https://crm.test/report", "address_validator_enabled": True}),
             ("crm.extension_order", "run_crm_extension_order_run_queued", {"order_id": "5010529", "shipping_too_expensive": True}),
-            ("crm.sheet_scanner_order", "run_crm_sheet_scanner_order_queued", {"order_id": "5010529", "process": "copyright_cancel", "reason": "Original reason", "designs": {"selected_design_ids": ["order-design:901"]}, "delete_sheet_row": True, "sheet_row_number": 8}),
+            ("crm.order_action", "run_crm_order_action_queued", {"order_id": "5010529", "process": "copyright_cancel", "reason": "Original reason", "designs": {"selected_design_ids": ["order-design:901"]}}),
         ]
         for task_type, name, arguments in cases:
             with self.subTest(task_type=task_type), mock.patch.object(server, name, autospec=True, return_value=(True, "Done")) as run:
@@ -359,6 +366,111 @@ class QueuePersistenceTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), before)
         self.assertIn("Check disk space", server.get_automation_queue_payload()["persistence_error"])
 
+    def test_weekly_and_daily_routines_follow_the_server_clock(self):
+        with mock.patch.object(server, "datetime", RoutineTestClock), mock.patch.object(
+            RoutineTestClock, "current", datetime(2026, 12, 4, 12)
+        ):
+            lunch = self.enqueue("Slack Lunch Start", queue_mode="routine", task_type="communications.slack_lunch",
+                                 task_arguments={"force_test_url": False},
+                                 routine_schedule={"frequency": "weekly", "time": "13:00", "weekdays": [1, 2, 3, 4, 5]})
+            rush = self.enqueue("Rush", queue_mode="routine", task_type="crm.processing", task_arguments={"processing_filter": "rush"},
+                                routine_schedule={"frequency": "weekly", "time": "11:00", "weekdays": [7, 1, 2, 3, 4, 5]})
+            daily = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "11:00"})
+            self.assertEqual(lunch["next_run_at"], "2026-12-04T13:00:00")
+            self.assertEqual(rush["next_run_at"], "2026-12-06T11:00:00")
+            self.assertEqual(daily["next_run_at"], "2026-12-05T11:00:00")
+            self.assertEqual(server._automation_queue_promote_due_idle_locked(), [])
+
+            RoutineTestClock.current = datetime(2026, 12, 4, 13, 15)
+            self.run_once()
+            self.assertEqual(lunch["status"], "idle")
+            self.assertEqual(lunch["next_run_at"], "2026-12-07T13:00:00")
+            self.assertEqual(lunch["run_history"][0]["run_number"], 1)
+            restored = self.restart()
+            self.assertEqual({row["id"]: row["next_run_at"] for row in restored}, {
+                row["id"]: row["next_run_at"] for row in (lunch, rush, daily)
+            })
+
+    def test_routine_skips_missed_occurrences_after_restart_and_long_runs(self):
+        with mock.patch.object(server, "datetime", RoutineTestClock), mock.patch.object(
+            RoutineTestClock, "current", datetime(2026, 12, 4, 12)
+        ):
+            self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+            RoutineTestClock.current = datetime(2026, 12, 7, 14)
+            routine, = self.restart()
+            self.assertEqual(routine["next_run_at"], "2026-12-08T13:00:00")
+            self.assertEqual(routine["run_count"], 0)
+            RoutineTestClock.current = datetime(2026, 12, 8, 13)
+            with server.automation_queue_condition:
+                server._automation_queue_promote_due_idle_locked()
+                self.assertTrue(server._start_automation_queue_task_locked(routine))
+            RoutineTestClock.current = datetime(2026, 12, 10, 15)
+            server._finish_automation_queue_task(routine, True, "Done")
+            self.assertEqual(routine["next_run_at"], "2026-12-11T13:00:00")
+            self.assertEqual(routine["run_count"], 1)
+
+    def test_removing_a_running_routine_stops_future_occurrences_after_completion(self):
+        with mock.patch.object(server, "datetime", RoutineTestClock), mock.patch.object(
+            RoutineTestClock, "current", datetime(2026, 12, 4, 12)
+        ):
+            routine = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+            manual = self.enqueue("Manual")
+            RoutineTestClock.current = datetime(2026, 12, 4, 13)
+            with server.automation_queue_condition:
+                server._automation_queue_promote_due_idle_locked()
+                self.assertTrue(server._start_automation_queue_task_locked(routine))
+            self.assertTrue(server.delete_automation_queue_task(routine["id"])[0])
+            self.assertTrue(next(row for row in self.saved() if row["id"] == routine["id"])["remove_after_run"])
+            self.assertEqual(routine["status"], "running")
+            server._finish_automation_queue_task(routine, True, "Done")
+            self.assertEqual([row["id"] for row in self.restart()], [manual["id"]])
+
+    def test_clear_only_removes_the_selected_view_and_rolls_back_if_saving_fails(self):
+        routine = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+        first = self.enqueue("Manual One")
+        second = self.enqueue("Manual Two")
+        with mock.patch.object(server, "_write_json_file_atomic", side_effect=OSError("Disk unavailable")):
+            self.assertFalse(server.clear_automation_queue("manual")[0])
+        self.assertEqual(server.automation_queue_tasks, [routine, first, second])
+        self.assertTrue(server.clear_automation_queue("manual")[0])
+        self.assertEqual([row["id"] for row in self.restart()], [routine["id"]])
+        remaining = self.enqueue("Manual Three")
+        self.assertTrue(server.clear_automation_queue("routine")[0])
+        self.assertEqual([row["id"] for row in self.restart()], [remaining["id"]])
+
+    def test_interrupted_and_uncertain_routines_pause_without_retry(self):
+        first = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+        second = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+        with server.automation_queue_condition:
+            self.assertTrue(server._start_automation_queue_task_locked(first))
+            self.assertTrue(server._start_automation_queue_task_locked(second))
+        server._finish_automation_queue_task(first, False, "Slack delivery unconfirmed")
+        for row in self.restart():
+            self.assertEqual(row["status"], "failed")
+            self.assertIsNone(row["next_run_at"])
+            self.assertFalse(server.retry_automation_queue_task(row["id"])[0])
+
+    def test_removed_scanner_jobs_stop_and_existing_extension_actions_restore(self):
+        arguments = {"order_id": "5010529", "process": "copyright_reachout", "reason": "Original reason"}
+        self.enqueue("Old Sheet Scan", task_type="crm.mass_emailer", task_arguments={})
+        self.enqueue("Old Sheet Row Retry", task_type="crm.sheet_scanner_order",
+                     task_arguments={**arguments, "delete_sheet_row": True, "sheet_row_number": 8})
+        self.enqueue("Old Extension Reachout", task_type="crm.sheet_scanner_order",
+                     task_arguments={**arguments, "delete_sheet_row": False},
+                     execution_descriptor={"kind": "crm.extension_manual", "arguments": {
+                         "order_id": arguments["order_id"], "automation_key": arguments["process"],
+                         "reason": arguments["reason"],
+                     }})
+        with mock.patch.object(server, "run_crm_extension_manual_order_run_queued") as run:
+            batch, sheet_row, extension = self.restart()
+            for row in (batch, sheet_row):
+                self.assertEqual(row["status"], "failed")
+                self.assertIn("was removed", row["restore_error"])
+                self.assertIsNone(row["fn"])
+            self.assertEqual(extension["task_type"], "crm.order_action")
+            self.assertEqual(extension["task_arguments"], arguments)
+            extension["fn"]()
+            run.assert_called_once_with(order_id=arguments["order_id"], automation_key=arguments["process"], reason=arguments["reason"])
 
 if __name__ == "__main__":
     unittest.main()

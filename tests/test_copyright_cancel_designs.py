@@ -596,7 +596,7 @@ class CopyrightRoutingTests(unittest.TestCase):
         self.assertEqual(email.call_args.kwargs["process"], shared.COPYRIGHT_CANCEL_PROCESS)
         self.assertEqual(email.call_args.kwargs["designs"], DESIGNS)
 
-    def test_sheet_cancellation_selects_all_order_tabs_when_artwork_is_reused(self):
+    def test_whole_order_cancellation_selects_all_tabs_when_artwork_is_reused(self):
         rows = [{**row, "design_id": "101", "order_design_id": str(900 + index)}
                 for index, row in enumerate(DESIGNS)]
         with ExitStack() as stack:
@@ -624,7 +624,7 @@ class CopyrightRoutingTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(enqueue.call_args.kwargs["task_arguments"]["designs"], SELECTION)
         with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as runner:
-            server._execute_crm_mass_emailer_worker(action="process_order", order_id="5451301", process="copyright_cancel", designs=SELECTION)
+            server._execute_crm_order_action_worker(order_id="5451301", process="copyright_cancel", designs=SELECTION)
         args = runner.call_args.args[1]
         self.assertEqual(json.loads(args[args.index("--copyright-designs-json") + 1]), SELECTION)
         self.assertNotIn("--emb-designs-json", args)

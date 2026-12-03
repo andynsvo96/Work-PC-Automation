@@ -3,8 +3,6 @@ webdriver-manager
 flask
 pystray
 Pillow
-gspread
-google-auth
 psutil
 keyring
 pythonnet; sys_platform == "win32"

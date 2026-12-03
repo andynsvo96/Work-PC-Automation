@@ -17,23 +17,6 @@ if WORKERS_DIR not in sys.path:
     sys.path.insert(0, WORKERS_DIR)
 
 
-def check_google_sheets():
-    from google.auth.transport.requests import Request
-    from google.oauth2.service_account import Credentials
-
-    from credential_store import GOOGLE_SHEETS_CREDENTIAL_TARGET, read_json_credential
-
-    info = read_json_credential(GOOGLE_SHEETS_CREDENTIAL_TARGET)
-    credential = Credentials.from_service_account_info(
-        info,
-        scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"],
-    )
-    credential.refresh(Request())
-    if not credential.valid:
-        raise RuntimeError("Google Sheets OAuth did not return a valid access token.")
-    return "Google Sheets OAuth is valid."
-
-
 def check_sanmar():
     import crm_shipping_bypasser as worker
 
@@ -88,7 +71,6 @@ def check_salesforce():
 
 
 CHECKS = {
-    "google_sheets": check_google_sheets,
     "sanmar": check_sanmar,
     "salesforce": check_salesforce,
 }

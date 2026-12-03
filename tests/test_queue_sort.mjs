@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../ui_panel.html", import.meta.url), "utf8");
 const names = [
   "esc", "queueStatusLabel", "queueTaskProgressLabel", "setQueueSortOrder",
-  "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
+  "queueTasksForView", "setQueueView", "clearQueueView", "sortedQueueTasks", "renderQueue", "toggleQueueRunHistory", "handleQueueDrop",
   "crmOrderUrl", "crmOrderLinkHtml", "crmOrderTextHtml",
 ];
 const functions = names.map((name) => {
@@ -17,7 +17,7 @@ const functions = names.map((name) => {
   return source.slice(start, end);
 }).join("\n");
 const globals = [
-  "queueVisible", "queuePayload", "queueSortOrder", "queueExpandedTaskId", "queueDragTaskId",
+  "queueVisible", "queuePayload", "queueView", "queueSortOrders", "queueExpandedTaskId", "queueDragTaskId",
 ].map((name) => source.match(new RegExp(`^let ${name} = .*;`, "m"))[0]).join("\n");
 
 function dashboard() {
@@ -150,7 +150,7 @@ test("drag reordering uses execution order regardless of the selected display so
     await context.handleQueueDrop({
       preventDefault() {}, currentTarget: { getAttribute: () => "a" },
     });
-    assert.deepEqual(calls, [{ url: "/api/queue/reorder", body: { task_ids: ["c", "a", "b"] } }]);
+    assert.deepEqual(calls, [{ url: "/api/queue/reorder", body: { task_ids: ["c", "a", "b"], view: "manual" } }]);
     assert.deepEqual(queued.map((row) => row.id), ["a", "b", "c"]);
   }
 });
@@ -161,4 +161,37 @@ test("an empty queue stays empty in every sort mode", () => {
     context.setQueueSortOrder(mode);
     assert.match(elements.queueList.innerHTML, /No queued automations yet/);
   }
+});
+
+test("Manual and Routine keep their own sorting and clear only the confirmed view", async () => {
+  const {context, elements} = dashboard();
+  const payload = {tasks: [
+    task("manual", "queued", "10"),
+    task("routine-a", "idle", "20", {queue_mode: "routine"}),
+    task("routine-b", "idle", "30", {queue_mode: "routine"}),
+  ]};
+  context.renderQueue(payload);
+  context.setQueueSortOrder("oldest");
+  assert.deepEqual(renderedIds(elements), ["manual"]);
+  context.setQueueView("routine");
+  assert.equal(elements.queueSortSelect.value, "latest");
+  assert.deepEqual(renderedIds(elements), ["routine-b", "routine-a"]);
+  assert.match(elements.queueList.innerHTML, /deleteQueueTask\('routine-a'\)">Remove/);
+  context.setQueueSortOrder("errors");
+  const calls = [];
+  context.setStatus = () => {};
+  context.api = async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return payload;
+  };
+  context.confirm = () => false;
+  await context.clearQueueView();
+  assert.deepEqual(calls, []);
+  context.confirm = message => message.includes("Routine");
+  await context.clearQueueView();
+  assert.deepEqual(calls, [["/api/queue/clear", {view: "routine"}]]);
+  context.setQueueView("manual");
+  assert.equal(elements.queueSortSelect.value, "oldest");
+  context.setQueueView("routine");
+  assert.equal(elements.queueSortSelect.value, "errors");
 });

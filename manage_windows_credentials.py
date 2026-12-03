@@ -12,7 +12,6 @@ import argparse
 import ast
 import getpass
 import importlib.util
-import json
 import os
 import sys
 import tempfile
@@ -21,7 +20,6 @@ from pathlib import Path
 from windows_credentials import (
     CREDENTIAL_TARGETS,
     CRM_CREDENTIAL_TARGET,
-    GOOGLE_SHEETS_CREDENTIAL_TARGET,
     PAYCOM_CREDENTIAL_TARGET,
     SALESFORCE_CREDENTIAL_TARGET,
     SANMAR_CREDENTIAL_TARGET,
@@ -44,7 +42,6 @@ SENSITIVE_CONFIG_KEYS = {
     "SANMAR_PASSWORD",
     "SALESFORCE_USERNAME",
     "SALESFORCE_PASSWORD",
-    "GOOGLE_SHEETS_CREDENTIALS_FILE",
 }
 
 
@@ -101,7 +98,7 @@ def _login_plan(module, username_key: str, password_key: str, target: str, label
     return None, None, None, "not configured"
 
 
-def migrate_config(delete_source_files: bool = False) -> int:
+def migrate_config() -> int:
     module = _load_local_config()
     plans = []
     statuses = {}
@@ -138,32 +135,6 @@ def migrate_config(delete_source_files: bool = False) -> int:
         if target_value:
             plans.append((target_value, username, password))
 
-    google_source = None
-    google_path_value = str(getattr(module, "GOOGLE_SHEETS_CREDENTIALS_FILE", "") or "").strip()
-    if google_path_value:
-        google_source = Path(google_path_value)
-        if not google_source.is_absolute():
-            google_source = PROJECT_ROOT / google_source
-        google_source = google_source.resolve()
-        if not google_source.is_file():
-            raise RuntimeError("The configured Google Sheets service-account file was not found.")
-        google_info = json.loads(google_source.read_text(encoding="utf-8-sig"))
-        if not isinstance(google_info, dict) or not google_info.get("client_email") or not google_info.get("private_key"):
-            raise RuntimeError("The Google Sheets service-account file is missing required fields.")
-        compact_json = json.dumps(google_info, separators=(",", ":"), ensure_ascii=False)
-        plans.append(
-            (
-                GOOGLE_SHEETS_CREDENTIAL_TARGET,
-                str(google_info["client_email"]),
-                compact_json,
-            )
-        )
-        statuses[GOOGLE_SHEETS_CREDENTIAL_TARGET] = "migrated"
-    elif credential_exists(GOOGLE_SHEETS_CREDENTIAL_TARGET):
-        statuses[GOOGLE_SHEETS_CREDENTIAL_TARGET] = "already present"
-    else:
-        statuses[GOOGLE_SHEETS_CREDENTIAL_TARGET] = "not configured"
-
     for target, username, secret in plans:
         write_windows_credential(target, username, secret)
 
@@ -173,14 +144,6 @@ def migrate_config(delete_source_files: bool = False) -> int:
             raise RuntimeError(f"Verification failed for Windows credential '{target}'.")
 
     _remove_sensitive_config_assignments()
-
-    if delete_source_files and google_source is not None:
-        try:
-            google_source.relative_to(PROJECT_ROOT)
-        except ValueError:
-            print("Google credential source is outside the project and was not deleted.")
-        else:
-            google_source.unlink()
 
     for target in CREDENTIAL_TARGETS.values():
         print(f"{target}: {statuses.get(target, 'not configured')}")
@@ -195,11 +158,6 @@ def set_credential(service: str) -> int:
         password = getpass.getpass("Paycom password: ")
         pin = getpass.getpass("Paycom 4-digit PIN: ")
         secret = build_paycom_secret(password, pin)
-    elif service == "google_sheets":
-        source = Path(input("Service-account JSON path: ").strip().strip('"')).expanduser().resolve()
-        info = json.loads(source.read_text(encoding="utf-8-sig"))
-        username = str(info.get("client_email") or "").strip()
-        secret = json.dumps(info, separators=(",", ":"), ensure_ascii=False)
     else:
         username = input(f"{service.replace('_', ' ').title()} username: ").strip()
         secret = getpass.getpass(f"{service.replace('_', ' ').title()} password: ")
@@ -218,71 +176,20 @@ def show_status() -> int:
     return 0
 
 
-def export_google_sheets(destination: str) -> int:
-    """Restore the service-account JSON without printing credential contents."""
-    credential = read_windows_credential(GOOGLE_SHEETS_CREDENTIAL_TARGET)
-    info = json.loads(credential.secret)
-    if not isinstance(info, dict) or not info.get("client_email") or not info.get("private_key"):
-        raise RuntimeError(
-            f"Windows credential '{GOOGLE_SHEETS_CREDENTIAL_TARGET}' is not a valid service-account payload."
-        )
-
-    output_path = Path(destination)
-    if not output_path.is_absolute():
-        output_path = PROJECT_ROOT / output_path
-    output_path = output_path.resolve()
-    if output_path.exists():
-        raise RuntimeError(f"Refusing to overwrite existing credential file: {output_path}")
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp_name = tempfile.mkstemp(
-        prefix=f".{output_path.name}.",
-        suffix=".tmp",
-        dir=str(output_path.parent),
-    )
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-            json.dump(info, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
-        os.replace(temp_name, output_path)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
-
-    print(f"Restored Google Sheets service-account JSON: {output_path}")
-    return 0
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    migrate_parser = subparsers.add_parser(
+    subparsers.add_parser(
         "migrate-config", help="Move existing config.py credentials into Windows Credential Manager."
-    )
-    migrate_parser.add_argument(
-        "--delete-source-files",
-        action="store_true",
-        help="Delete an in-project Google service-account JSON after verified migration.",
     )
     set_parser = subparsers.add_parser("set", help="Create or replace one credential.")
     set_parser.add_argument("service", choices=sorted(CREDENTIAL_TARGETS))
-    export_parser = subparsers.add_parser(
-        "export-google-sheets",
-        help="Restore the Google service-account JSON from Windows Credential Manager.",
-    )
-    export_parser.add_argument(
-        "destination",
-        nargs="?",
-        default=r"keys\printfly-468803-4ac8ef0bd4ad.json",
-    )
     subparsers.add_parser("status", help="Show targets and presence without displaying values.")
     args = parser.parse_args(argv)
     if args.command == "migrate-config":
-        return migrate_config(delete_source_files=args.delete_source_files)
+        return migrate_config()
     if args.command == "set":
         return set_credential(args.service)
-    if args.command == "export-google-sheets":
-        return export_google_sheets(args.destination)
     return show_status()
 
 

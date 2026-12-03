@@ -21,14 +21,6 @@ import server
 
 
 class CrmRunRescanTests(unittest.TestCase):
-    def test_old_scanner_requests_include_errors_when_dispatching_scan_and_process_workers(self):
-        for action in ("scan_sheet", "process_queue"):
-            with self.subTest(action=action), mock.patch.object(
-                server, "_run_script", return_value=(True, "Completed", {"success": True}),
-            ) as run:
-                server._execute_crm_mass_emailer_worker(action=action, retry_errors=False, dry_run=True)
-                self.assertIn("--retry-errors", run.call_args.args[1])
-
     def test_shipping_history_never_excludes_detected_orders_from_a_new_run(self):
         orders = ["5000001", "5000002", "5000003"]
         history = {"run_history": [{

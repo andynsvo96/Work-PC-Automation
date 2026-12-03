@@ -368,7 +368,7 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.get_json()["success"])
 
-    def test_sheet_scanner_manual_action_requires_a_reason_before_queueing(self):
+    def test_order_action_requires_a_reason_before_queueing(self):
         with mock.patch("server.enqueue_automation") as enqueue:
             response = self.client.post(
                 "/api/extension/bridge/process-order/manual",
@@ -436,7 +436,7 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
             "reason": "Policy violation details",
         })
 
-    def test_sheet_scanner_manual_action_queues_one_order_with_its_reason(self):
+    def test_order_action_queues_one_order_with_its_reason(self):
         designs = {
             "order_id": "4917538",
             "all_designs": [{"tab_number": 1, "design_id": "101", "design_name": "Team Logo",
@@ -461,7 +461,7 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 202)
         self.assertTrue(response.get_json()["success"])
-        self.assertEqual(enqueue.call_args.kwargs["task_type"], "crm.sheet_scanner_order")
+        self.assertEqual(enqueue.call_args.kwargs["task_type"], "crm.order_action")
         self.assertEqual(enqueue.call_args.kwargs["task_arguments"], {
             "order_id": "4917538",
             "process": "copyright_cancel",

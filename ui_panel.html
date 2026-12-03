@@ -376,6 +376,13 @@ button.icon-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .queue-panel{display:none;margin:0 0 12px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:10px;box-shadow:0 12px 28px rgba(15,23,42,.12)}
 .queue-panel.active{display:block}
 .queue-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.queue-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
+.queue-view-toggle{display:flex;gap:5px}
+.routine-schedule{margin-top:10px}
+.routine-schedule-inputs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.routine-schedule-inputs select,.routine-schedule-inputs input{width:auto}
+.routine-schedule fieldset{margin:8px 0 0;padding:4px 8px 8px;border:1px solid var(--rough-border);border-radius:7px}
+.routine-schedule fieldset .check{display:inline-flex;margin:2px 8px 2px 0}
 .queue-header h2{margin:0;font-size:16px}
 .queue-sort-control{display:inline-flex;align-items:center;gap:6px}
 select.queue-sort-select{width:auto;padding:4px 8px;font-size:12px}
@@ -453,7 +460,6 @@ select.queue-sort-select{width:auto;padding:4px 8px;font-size:12px}
 button.toggle-btn.processing-tool-toggle{min-width:0;padding:6px 9px;font-size:12px;font-weight:700}
 .processing-run-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;margin-top:12px}
 .processing-run-actions button{width:100%;min-width:0;min-height:46px;padding:9px 12px;font-size:13px;letter-spacing:.03em}
-.processing-run-actions .scanner-action{background:#fff;color:#2563eb}
 .processing-mode-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .processing-mode-row .processing-mode-select{flex:1;min-width:150px}
 .latest-run-card{display:flex;flex-direction:column}
@@ -499,7 +505,6 @@ button.toggle-btn.processing-tool-toggle{min-width:0;padding:6px 9px;font-size:1
 :root[data-theme='dark'] .run-state-badge.running{background:#04395e;color:#4fc1ff}
 :root[data-theme='dark'] .run-steps{background:#04395e;color:#d9efff}
 :root[data-theme='dark'] .system-overview-value{color:#f0f0f0}
-:root[data-theme='dark'] .processing-run-actions .scanner-action{background:#2d2d30;color:#4fc1ff}
 :root{
   --vscode-blue:#007acc;
   --vscode-blue-hover:#0062a3;
@@ -623,11 +628,9 @@ button.icon-btn.has-items:hover:not(:disabled){background:#0062a3;border-color:#
 :root[data-theme='dark'] .vscode-blue-title,
 :root[data-theme='dark'] .processing-report .k,
 :root[data-theme='dark'] .stock-automation-card .metric .k,
-:root[data-theme='dark'] .sheets-scanner-card .metric .k{color:var(--vscode-blue-text)}
 :root[data-theme='dark'] .hours-sync-card .metric .v,
 :root[data-theme='dark'] .processing-report .v,
 :root[data-theme='dark'] .stock-automation-card .metric .v,
-:root[data-theme='dark'] .sheets-scanner-card .metric .v{color:#f0f0f0}
 :root[data-theme='dark'] .hours-sync-card .metric .k{font-weight:700}
 :root[data-theme='dark'] .work-day-toggle:not(.active) .work-day-hours{color:#9d9d9d}
 :root[data-theme='dark'] .filter-toggle.free{background:#25372d;border-color:var(--vscode-green);color:var(--vscode-green)}
@@ -818,7 +821,7 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .stock-issue-report-group table{min-width:420px}
 .rough-modebar{display:flex;gap:6px;flex-wrap:wrap}.rough-mode{min-height:32px;padding:8px 12px;border:1px solid #4a4a50!important;border-radius:8px;background:var(--rough-card-alt)!important;color:var(--rough-muted)!important;font-size:11px;font-weight:800;text-transform:uppercase}.rough-mode.active{background:#7f1d1d!important;border-color:#ef4444!important;color:#fecaca!important}
 button.toggle-btn.processing-tool-toggle{display:inline-flex;align-items:center;gap:6px;min-height:32px;min-width:0;padding:7px 10px;border-radius:8px;font-size:10px;font-weight:750}.processing-tool-toggle.active:before{content:'✓';color:#89d185;font-weight:900}
-.rough-action-split{display:grid;grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);gap:15px;align-items:stretch;margin-top:15px;padding:14px;border:1px solid var(--rough-border);border-radius:11px;background:var(--rough-shell)}.rough-action-separator{align-self:stretch;background:var(--rough-border)}.rough-action-cell{display:flex;flex-direction:column;justify-content:center;min-height:76px}.rough-action-row{display:grid;grid-template-columns:minmax(0,1fr) 176px;align-items:center;gap:12px}.rough-action-row>button{width:176px;min-height:42px;font-weight:750}.rough-action-title{font-size:12px;font-weight:800}.rough-action-note{margin-top:3px;color:var(--rough-muted);font-size:9px;line-height:1.35}.rough-advanced-details{margin-top:8px}.rough-advanced-details>summary{min-height:28px;padding:5px 9px;font-size:11px}.rough-advanced-panel{margin-top:12px;padding:12px;border:1px solid var(--rough-border);border-radius:9px;background:var(--rough-card-alt)}.processing-schedule-panel{margin-top:12px}.processing-schedule-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px}.processing-schedule-head h3{margin:0;font-size:13px}.processing-schedule-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.processing-schedule-controls input[type=number]{width:76px}.processing-schedule-controls input[type=time]{width:124px}.processing-schedule-controls .check{font-weight:750}
+.rough-main-action{margin-top:15px;padding:14px;border:1px solid var(--rough-border);border-radius:11px;background:var(--rough-shell)}.rough-action-row{display:grid;grid-template-columns:minmax(0,1fr) 176px;align-items:center;gap:12px}.rough-action-row>button{width:176px;min-height:42px;font-weight:750}.rough-action-title{font-size:12px;font-weight:800}.rough-action-note{margin-top:3px;color:var(--rough-muted);font-size:9px;line-height:1.35}.rough-advanced-details{margin-top:8px}.rough-advanced-details>summary{min-height:28px;padding:5px 9px;font-size:11px}.rough-advanced-panel{margin-top:12px;padding:12px;border:1px solid var(--rough-border);border-radius:9px;background:var(--rough-card-alt)}.processing-schedule-panel{margin-top:12px}.processing-schedule-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px}.processing-schedule-head h3{margin:0;font-size:13px}.processing-schedule-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.processing-schedule-controls input[type=number]{width:76px}.processing-schedule-controls input[type=time]{width:124px}.processing-schedule-controls .check{font-weight:750}
 .rough-run-id{color:#4fc1ff;font:700 11px Consolas,'Courier New',monospace}.rough-latest-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.rough-stat{min-width:0;padding:12px;border:1px solid var(--rough-border);border-radius:10px;background:var(--rough-card-alt)}.rough-stat b{display:block;margin-top:5px;font-size:18px;overflow-wrap:anywhere}.rough-latest-tool-list{display:grid;gap:7px;margin-top:12px}.rough-latest-tool{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 9px;border:1px solid var(--rough-border);border-radius:8px;background:var(--rough-card-alt);font-size:10px}.rough-latest-tool>div{display:flex;align-items:baseline;gap:7px;min-width:0}.rough-latest-tool>div span{color:var(--rough-muted);white-space:nowrap}.rough-latest-tool-check{display:grid;place-items:center;width:19px;height:19px;padding:0;border:0;border-radius:50%;background:var(--rough-green-soft);color:var(--rough-green);font-size:10px;font-weight:900}.rough-latest-tool-check.bad{background:#fee2e2;color:#b91c1c;cursor:pointer}.rough-latest-tool-check.bad:hover{box-shadow:0 0 0 2px rgba(239,68,68,.2)}.rough-latest-tool-time{color:var(--rough-muted);font-size:9px}.rough-clarity-note{margin-top:12px;padding:9px 10px;border-left:3px solid var(--rough-blue);border-radius:5px;background:var(--rough-blue-soft);color:#a9cce3;font-size:9px;line-height:1.4}:root:not([data-theme='dark']) .rough-clarity-note{color:#1e3a8a}
 .run-state-badge{background:var(--rough-card-alt);color:var(--rough-muted)}.run-state-badge.success{background:var(--rough-green-soft);color:var(--rough-green)}
 .rough-table th,.rough-table td{padding:9px 8px}.rough-table th{color:var(--rough-muted);font-size:9px;text-transform:uppercase;letter-spacing:.06em}.rough-table tr:first-child td{background:rgba(59,130,246,.06)}
@@ -827,7 +830,7 @@ button.toggle-btn.processing-tool-toggle{display:inline-flex;align-items:center;
 .rough-power-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.rough-power-action{min-width:0;padding:12px;border:1px solid #4a4a50!important;border-radius:10px!important;background:var(--rough-card-alt)!important;color:var(--rough-text)!important;text-align:center}.rough-power-action b{display:block;margin-top:5px;font-size:11px}.rough-power-action.danger-outline{border-color:#7f1d1d!important}.rough-note{margin-top:12px;padding:11px 12px;border:1px solid var(--rough-border);border-radius:9px;background:var(--rough-card-alt);color:var(--rough-muted);font-size:10px;line-height:1.45}.rough-schedule{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}.rough-schedule select,.rough-schedule input{min-width:0;padding:9px 10px;border:1px solid #55555d;border-radius:8px;background:var(--rough-card-alt);color:var(--rough-text);font-size:11px}.rough-status-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}.rough-status-line strong{color:var(--rough-text)}
 .platform-unavailable{position:relative;opacity:.45;filter:grayscale(1);pointer-events:none;user-select:none}.platform-unavailable::after{content:attr(data-unavailable-label);position:absolute;inset:0;display:grid;place-items:center;padding:14px;border:1px dashed var(--rough-border);border-radius:inherit;background:rgba(244,246,248,.72);color:#475569;font-size:12px;font-weight:800;text-align:center;z-index:5}:root[data-theme='dark'] .platform-unavailable::after{background:rgba(30,30,30,.78);color:#c8c8c8}.system-legacy-section{display:none!important}
 @media (max-width:980px){.rough-two,.rough-half{grid-template-columns:1fr}.rough-system-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-week{grid-template-columns:repeat(4,minmax(0,1fr))}.rough-day:nth-child(4){border-right:0}.rough-day:nth-child(n+5){border-top:1px solid var(--rough-border)}.weekly-calculator .work-plan-days{grid-template-columns:repeat(4,minmax(0,1fr))}.rough-history-panel{width:calc(100vw - 48px)}}
-@media (max-width:700px){.wrap{padding:0 16px 28px}.app-header{height:auto;min-height:72px;margin:0 -16px;padding:12px 16px;align-items:flex-start;flex-direction:column}.app-header-actions{justify-content:flex-start;width:100%}.tab-bar{height:auto;min-height:60px;margin:0 -16px 22px;padding:10px 16px;flex-wrap:wrap;overflow:visible}.control-target{width:100%;margin-left:0}.control-target select{flex:1;min-width:0;max-width:none}.page-heading{align-items:flex-start;flex-direction:column}.page-heading-actions{justify-content:flex-start}.rough-metric-row{grid-template-columns:1fr}.rough-week{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-day:nth-child(2n){border-right:0}.rough-day:nth-child(n+3){border-top:1px solid var(--rough-border)}.weekly-calculator .work-plan-days{grid-template-columns:repeat(2,minmax(0,1fr))}.slack-history-row{grid-template-columns:1fr auto}.slack-history-message{grid-column:1/-1}.rough-latest-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-action-split{grid-template-columns:1fr}.rough-action-separator{display:none}.rough-action-row{grid-template-columns:1fr}.rough-action-row>button{width:100%}.rough-power-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-schedule{grid-template-columns:1fr}.rough-sync-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-history-panel{position:fixed;inset:70px 12px auto;width:auto;max-height:75vh}.workspace-nav{width:100%}.workspace-nav-btn{flex:1}.compact-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.compact-tools button{width:100%}}
+@media (max-width:700px){.wrap{padding:0 16px 28px}.app-header{height:auto;min-height:72px;margin:0 -16px;padding:12px 16px;align-items:flex-start;flex-direction:column}.app-header-actions{justify-content:flex-start;width:100%}.tab-bar{height:auto;min-height:60px;margin:0 -16px 22px;padding:10px 16px;flex-wrap:wrap;overflow:visible}.control-target{width:100%;margin-left:0}.control-target select{flex:1;min-width:0;max-width:none}.page-heading{align-items:flex-start;flex-direction:column}.page-heading-actions{justify-content:flex-start}.rough-metric-row{grid-template-columns:1fr}.rough-week{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-day:nth-child(2n){border-right:0}.rough-day:nth-child(n+3){border-top:1px solid var(--rough-border)}.weekly-calculator .work-plan-days{grid-template-columns:repeat(2,minmax(0,1fr))}.slack-history-row{grid-template-columns:1fr auto}.slack-history-message{grid-column:1/-1}.rough-latest-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-action-row{grid-template-columns:1fr}.rough-action-row>button{width:100%}.rough-power-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-schedule{grid-template-columns:1fr}.rough-sync-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.rough-history-panel{position:fixed;inset:70px 12px auto;width:auto;max-height:75vh}.workspace-nav{width:100%}.workspace-nav-btn{flex:1}.compact-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.compact-tools button{width:100%}}
 @media (max-width:560px){.app-brand-sub{display:none}.app-header-actions{gap:6px}.app-header-actions button{padding:7px 9px}.tab-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:auto}.tab-btn{min-width:0;padding:8px 4px;justify-content:center;font-size:11px}.control-target{grid-column:1/-1}.workspace-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));box-sizing:border-box}.workspace-nav-btn{min-width:0;white-space:normal}.rough-system-metrics{grid-template-columns:1fr}.rough-card{padding:15px}.rough-card-head{flex-wrap:wrap}.rough-week{grid-template-columns:1fr 1fr}.rough-big-time{font-size:25px}.rough-actions>*{max-width:100%}.rough-power-actions{grid-template-columns:1fr}.rough-history-panel{inset:54px 8px auto}.processing-tool-health-card .rough-card-head button{width:100%}}
 button.toggle-btn.processing-tool-toggle.rush-contracted-mode.active,
 :root[data-theme='dark'] button.toggle-btn.processing-tool-toggle.rush-contracted-mode.active,
@@ -906,7 +909,13 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
 
 <div id='queuePanel' class='queue-panel'>
   <div class='queue-header'>
-    <h2>Automation Queue</h2>
+    <div class='queue-heading'>
+      <h2>Automation Queue</h2>
+      <div class='queue-view-toggle' role='group' aria-label='Queue view'>
+        <button class='secondary tiny toggle-btn active' type='button' id='queueViewManual' aria-pressed='true' onclick="setQueueView('manual')">Manual</button>
+        <button class='secondary tiny toggle-btn' type='button' id='queueViewRoutine' aria-pressed='false' onclick="setQueueView('routine')">Routine</button>
+      </div>
+    </div>
     <div class='row' style='margin-bottom:0'>
       <span class='muted' id='queueSummaryText'>Queue loading...</span>
       <div class='queue-sort-control'>
@@ -918,8 +927,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         </select>
       </div>
       <button class='secondary tiny' onclick='loadQueue(true)'>Refresh Queue</button>
-      <button class='secondary tiny' id='queueClearFinishedBtn' onclick='clearFinishedQueueTasks()'>Clear All</button>
-      <button class='danger tiny' onclick='cancelAllQueueTasks()'>Cancel All Tasks</button>
+      <button class='danger tiny' id='queueClearBtn' onclick='clearQueueView()'>Clear All</button>
     </div>
   </div>
   <div id='queueList' class='queue-list'><div class='queue-empty'>Loading queue...</div></div>
@@ -1009,7 +1017,29 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
               <label for='communicationScheduledTimeInput' class='muted'>At</label>
               <input id='communicationScheduledTimeInput' type='time' step='60' onchange='syncCommunicationScheduleControls()' disabled>
             </div>
-            <p class='muted'>Enable Scheduled and choose a time, then click Clock in, Clock out, or Start lunch. Turn it off to run those actions immediately.</p>
+      <div class='routine-schedule'>
+        <div class='routine-schedule-inputs'>
+          <label class='muted' for='communicationRoutineFrequency'>Daily / weekly</label>
+          <select id='communicationRoutineFrequency' onchange='syncCommunicationScheduleControls()'>
+            <option value=''>Off</option>
+            <option value='daily'>Daily</option>
+            <option value='weekly'>Weekly</option>
+          </select>
+          <label for='communicationRoutineTime' id='communicationRoutineTimeLabel' class='muted' hidden>At</label>
+          <input id='communicationRoutineTime' type='time' step='60' onchange='syncCommunicationScheduleControls()' hidden>
+        </div>
+        <fieldset id='communicationRoutineWeekdays' hidden>
+          <legend>Run on</legend>
+          <label class='check'><input type='checkbox' value='1' checked> Mon</label>
+          <label class='check'><input type='checkbox' value='2' checked> Tue</label>
+          <label class='check'><input type='checkbox' value='3' checked> Wed</label>
+          <label class='check'><input type='checkbox' value='4' checked> Thu</label>
+          <label class='check'><input type='checkbox' value='5' checked> Fri</label>
+          <label class='check'><input type='checkbox' value='6'> Sat</label>
+          <label class='check'><input type='checkbox' value='7'> Sun</label>
+        </fieldset>
+      </div>
+            <p class='muted'>Choose a schedule, then click Clock in, Clock out, or Start lunch.</p>
             <div class='rough-divider' style='margin:4px 0'></div>
             <strong>Clock out at paid hours</strong>
             <label for='workHoursTargetScope'>Paid-hours total</label>
@@ -1147,18 +1177,9 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     </div>
     <div class='rough-action-note' id='crmProcessingRushToolHint' style='margin-top:8px'>Unlocker, Order Goods, Bypasser, and Push Back cycle through Regular (blue), Contracted (purple), and Off (gray).</div>
     <div class='muted' id='crmProcessingSelectionText' style='margin-top:8px'>Selected automations: loading...</div>
-    <div class='rough-action-split'>
-      <div class='rough-action-cell'>
-        <div class='rough-action-row'><div><div class='rough-action-title'>Main automation</div><div class='rough-action-note'>Runs the selected tools above in order</div></div><button id='crmProcessingRunBtn' onclick='startCrmProcessingRun(this)'>Add to Queue →</button></div>
-      </div>
-      <div class='rough-action-separator'></div>
-      <div class='rough-action-cell'>
-        <div class='rough-action-row'><div><div class='rough-action-title'>Sheet Scanner</div><div class='rough-action-note'>Runs supported Sheet queue rows separately</div></div><button id='crmMassEmailerRunBtn' onclick="startCrmMassEmailerRun('live', this)">Add Scanner to Queue</button></div>
-        <div class='rough-action-note' id='processingScannerLastRun' style='margin-top:9px'>Last run: loading...</div>
-      </div>
-    </div>
+    <div class='rough-action-row rough-main-action'><div><div class='rough-action-title'>Main automation</div><div class='rough-action-note'>Runs the selected tools above in order</div></div><button id='crmProcessingRunBtn' onclick='startCrmProcessingRun(this)'>Add to Queue →</button></div>
     <div class='rough-advanced-panel processing-schedule-panel'>
-      <div class='processing-schedule-head'><div><h3>Schedule / repeat</h3><div class='rough-action-note'>Optional controls apply to either Main automation or Sheet Scanner.</div></div><span class='rough-pill gray'>Optional</span></div>
+      <div class='processing-schedule-head'><div><h3>Advanced scheduling</h3><div class='rough-action-note'>Choose when the selected tools run.</div></div><span class='rough-pill gray'>Optional</span></div>
       <div class='processing-schedule-controls'>
         <label class='check'><input type='checkbox' id='crmProcessingRepeatToggle' onchange='syncCrmProcessingAdvancedControls("repeat")'> Repeat</label>
         <label for='crmProcessingRepeatMinutesInput' class='muted'>Every</label>
@@ -1167,6 +1188,28 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <label class='check' style='margin-left:8px'><input type='checkbox' id='crmProcessingScheduledToggle' onchange='syncCrmProcessingAdvancedControls("scheduled")'> Scheduled</label>
         <label for='crmProcessingScheduledTimeInput' class='muted'>At</label>
         <input id='crmProcessingScheduledTimeInput' type='time' step='60' onchange='syncCrmProcessingAdvancedControls()'>
+      </div>
+      <div class='routine-schedule'>
+        <div class='routine-schedule-inputs'>
+          <label class='muted' for='crmProcessingRoutineFrequency'>Daily / weekly</label>
+          <select id='crmProcessingRoutineFrequency' onchange='syncCrmProcessingAdvancedControls()'>
+            <option value=''>Off</option>
+            <option value='daily'>Daily</option>
+            <option value='weekly'>Weekly</option>
+          </select>
+          <label for='crmProcessingRoutineTime' id='crmProcessingRoutineTimeLabel' class='muted' hidden>At</label>
+          <input id='crmProcessingRoutineTime' type='time' step='60' onchange='syncCrmProcessingAdvancedControls()' hidden>
+        </div>
+        <fieldset id='crmProcessingRoutineWeekdays' hidden>
+          <legend>Run on</legend>
+          <label class='check'><input type='checkbox' value='1' checked> Mon</label>
+          <label class='check'><input type='checkbox' value='2' checked> Tue</label>
+          <label class='check'><input type='checkbox' value='3' checked> Wed</label>
+          <label class='check'><input type='checkbox' value='4' checked> Thu</label>
+          <label class='check'><input type='checkbox' value='5' checked> Fri</label>
+          <label class='check'><input type='checkbox' value='6'> Sat</label>
+          <label class='check'><input type='checkbox' value='7'> Sun</label>
+        </fieldset>
       </div>
       <div class='muted' id='crmProcessingAdvancedSummaryText' style='margin-top:8px'>Runs once immediately unless an option is checked.</div>
     </div>
@@ -1186,7 +1229,6 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     </div>
     <div class='rough-latest-tool-list' id='crmProcessingLatestSteps'><div class='muted'>No main automation activity yet.</div></div>
     <div class='muted' id='crmProcessingRuntimeText' style='margin-top:10px'>No automated processing runs yet.</div>
-    <div class='rough-clarity-note'>This panel always represents the most recently started <strong>main automation</strong> run. Sheet Scanner activity is tracked separately beside its button.</div>
   </aside>
   </div>
 
@@ -1372,52 +1414,6 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       <table class='tbl'>
         <thead><tr><th>When</th><th>Order ID</th><th>Duration</th><th>Details</th><th>Mode</th><th>Filter</th><th>Status</th><th>Resolution</th><th id='crmAddressHistoryValueHeader'>Message</th></tr></thead>
         <tbody id='crmAddressHistoryRows'><tr><td colspan='9' class='muted'>No Address Validator runs yet.</td></tr></tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class='card sheets-scanner-card' style='margin-top:14px'>
-    <div class='card-title-row'>
-      <h2 class='vscode-blue-title'>Sheets Scanner</h2>
-      <details class='section-note'>
-          <summary>Read More</summary>
-          <div class='section-note-body'>
-          <p>Sheets Scanner reads the Google Sheet queue for supported Issue rows. Start it from the Run automation section; this section contains status and history only.</p>
-          </div>
-        </details>
-      </div>
-    <div class='notice' id='crmMassEmailerStatusText'>Sheets Scanner status loading...</div>
-    <div class='muted' id='crmMassEmailerRuntimeText'>No Sheets Scanner runs yet.</div>
-    <div class='metrics' style='margin-top:10px'>
-      <div class='metric'>
-        <div class='k'>Last Sheets Scanner Run</div>
-        <div class='v' id='crmMassEmailerLastRunText'>-</div>
-      </div>
-      <div class='metric'>
-        <div class='k'>Last Orders</div>
-        <div class='v' id='crmMassEmailerLastOrderCountText'>0</div>
-      </div>
-      <div class='metric'>
-        <div class='k'>Last Failures</div>
-        <div class='v' id='crmMassEmailerLastFailureCountText'>0</div>
-      </div>
-      <div class='metric'>
-        <div class='k'>Total Live Processed</div>
-        <div class='v' id='crmMassEmailerTotalOrdersText'>0</div>
-      </div>
-    </div>
-    <div class='row' style='justify-content:space-between;align-items:center;margin-top:12px'>
-      <h3 class='vscode-blue-title' style='margin:0'>Sheets Scanner History</h3>
-      <div class='row'>
-        <button class='secondary' id='crmMassEmailerHistoryMoreBtn' onclick='toggleCrmMassEmailerHistory()' style='display:none'>View More</button>
-        <button class='secondary' id='crmMassEmailerClearHistoryBtn' onclick='clearCrmMassEmailerHistory()'>Clear History</button>
-      </div>
-    </div>
-    <div class='muted' id='crmMassEmailerHistoryMetaText'>Showing recent Sheets Scanner runs.</div>
-    <div class='tbl-wrap'>
-      <table class='tbl'>
-        <thead><tr><th>When</th><th>Action</th><th>Orders</th><th>Failures</th><th>Skipped</th><th>Duration</th><th>Mode</th><th>Status</th><th>Message</th></tr></thead>
-        <tbody id='crmMassEmailerHistoryRows'><tr><td colspan='9' class='muted'>No Sheets Scanner runs yet.</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -1913,7 +1909,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
           </div>
           <div class='salesforce-worker-panel'>
             <div class='salesforce-worker-heading'>
-              <div><h3>Salesforce worker profiles</h3><p>Sheets Scanner uses one saved Salesforce session per worker. Complete setup and test each worker before running parallel orders.</p></div>
+              <div><h3>Salesforce worker profiles</h3><p>Parallel order actions use one saved Salesforce session per worker. Complete setup and test each worker before running parallel orders.</p></div>
               <div class='salesforce-worker-heading-actions'>
                 <button class='secondary tiny' type='button' onclick='loadSalesforceWorkerSetupStatus(true, this)'>Refresh status</button>
                 <button class='secondary tiny' id='salesforceTestAllBtn' type='button' onclick='testAllSalesforceWorkers(this)'>Test all</button>
@@ -2120,7 +2116,8 @@ let stockIssueSortDirection = 'descending';
 let activeSystemSection = 'overview';
 let queueVisible = false;
 let queuePayload = null;
-let queueSortOrder = 'latest';
+let queueView = 'manual';
+let queueSortOrders = {manual: 'latest', routine: 'latest'};
 let queueExpandedTaskId = null;
 let nodeRuntimePayload = null;
 let clipboardStatusPayload = null;
@@ -2198,9 +2195,6 @@ let crmPushBackStatusPayload = null;
 let crmPushBackPollTimer = null;
 let crmAutoSplitterStatusPayload = null;
 let crmAutoSplitterPollTimer = null;
-let crmMassEmailerStatusPayload = null;
-let crmMassEmailerPollTimer = null;
-let crmMassEmailerHistoryExpanded = false;
 let salesforceVerificationCurrentRequest = null;
 let salesforceVerificationSubmitting = false;
 let salesforceVerificationPollTimer = null;
@@ -2211,7 +2205,7 @@ let crmAddressHistoryShowDiff = false;
 let crmAddressMode = 'single';
 let crmAddressModeDirty = false;
 const CRM_PROCESSING_STEP_LABELS = {
-  mass_emailer: 'Sheets Scanner',
+  order_action: 'Cancel / Reachout',
   address_validator_batch: 'Address Validator (Batch)',
   product_separator: 'Product Separator',
   auto_splitter: 'Auto Splitter',
@@ -2911,7 +2905,10 @@ async function api(path, opts = {}) {
     window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
   }
   if (!r.ok) throw new Error((d && d.message) || 'Request failed');
-  if (d && d.queue_task) setTimeout(() => { loadQueue(false); }, 0);
+  if (d && d.queue_task) {
+    if (d.queue_task.queue_mode === 'routine') setQueueView('routine');
+    setTimeout(() => { loadQueue(false); }, 0);
+  }
   return d;
 }
 
@@ -3325,6 +3322,7 @@ function queueTimeText(task) {
   }
   if (task.status === 'queued' && task.activated_at) return `Queued ${fmtTime(task.activated_at)}`;
   if (task.status === 'idle') {
+    if (task.queue_mode === 'routine') return `Next run ${fmtDateTime(task.next_run_at)}`;
     const seconds = queueNextRunSeconds(task);
     if (task.queue_mode === 'repeat' && task.idle_reason !== 'scheduled_wait') {
       return seconds == null ? 'Idle between repeat runs' : `Next repeat in ${formatCountdownSeconds(seconds)}`;
@@ -3388,69 +3386,29 @@ function queuePersistedRepeatHistory(task) {
     return {kind: 'processing', rows};
   }
 
-  if (taskType === 'crm.mass_emailer') {
-    const state = crmMassEmailerStatusPayload && crmMassEmailerStatusPayload.state
-      ? crmMassEmailerStatusPayload.state
-      : {};
-    const signature = task.automation_signature && typeof task.automation_signature === 'object'
-      ? task.automation_signature
-      : {};
-    const taskLabel = String(task.label || '').toLowerCase();
-    const expectedAction = String(signature.action || (taskLabel.includes('sheet scan') ? 'scan_sheet' : 'process_queue')).trim();
-    const expectedDryRun = Object.prototype.hasOwnProperty.call(signature, 'dry_run')
-      ? Boolean(signature.dry_run)
-      : (taskLabel.includes('dry run') || taskLabel.includes('sheet scan'));
-    const rows = queueRepeatHistoryRowsInWindow(task, state.run_history, 'scanner_history_index').filter((row) => (
-      (!expectedAction || String(row && row.action || '').trim() === expectedAction)
-      && Boolean(row && row.dry_run) === expectedDryRun
-    ));
-    return {kind: 'scanner', rows};
-  }
-
   return {kind: '', rows: []};
 }
 
 function queueRunHistoryHtml(task) {
   const persisted = queuePersistedRepeatHistory(task);
   const rows = persisted.rows;
-  if (!rows.length) return "<div class='muted'>No repeat runs recorded yet.</div>";
+  if (!rows.length) return "<div class='muted'>No runs recorded yet.</div>";
   const timestampKey = persisted.kind === 'queue' ? 'started_at' : 'timestamp';
   const latestRows = latestHistoryRows(rows, timestampKey);
   const isProcessing = persisted.kind === 'processing';
-  const isScanner = persisted.kind === 'scanner';
-  const progressHeading = isScanner ? '<th>Progress</th>' : '';
-  const reportHeading = isProcessing || isScanner ? '<th>Report</th>' : '';
+  const reportHeading = isProcessing ? '<th>Report</th>' : '';
   return `
     <table>
-      <thead><tr><th>Run</th><th>Finished</th>${progressHeading}<th>Duration</th><th>Status</th><th>Message</th>${reportHeading}</tr></thead>
+      <thead><tr><th>Run</th><th>Finished</th><th>Duration</th><th>Status</th><th>Message</th>${reportHeading}</tr></thead>
       <tbody>${rows.map((row, rowIndex) => {
         const ok = row && row.success;
         const runNumber = row.run_number || Math.max(1, rows.length - rowIndex);
         const when = row.completed_at || row.timestamp || row.started_at;
-        const scannerOrderIds = isScanner ? normalizeCrmOrderIds(row && row.order_ids) : [];
-        const scannerOrderCount = isScanner ? Number(row && row.order_count || scannerOrderIds.length || 0) : 0;
-        const scannerFailures = isScanner ? Number(row && row.failure_count || 0) : 0;
-        const scannerSkipped = isScanner ? Number(row && row.skipped_count || 0) : 0;
-        const scannerDetails = isScanner
-          ? JSON.stringify(normalizeCrmOrderDetails(row && row.order_details, scannerOrderIds, {
-              success: Boolean(row && row.success),
-              status: row && row.success ? 'Success' : 'Needs attention',
-              message: row && row.message ? row.message : '',
-            }))
-          : '[]';
-        const progress = isScanner
-          ? `<td>${esc(`Orders ${scannerOrderCount} | Failed ${scannerFailures} | Skipped ${scannerSkipped}`)}</td>`
-          : '';
         const processingReport = isProcessing
           ? `<td><button class='secondary tiny' type='button' onclick='event.stopPropagation();openCrmProcessingRunReport(${Number(row.processing_history_index)})'>View Report</button></td>`
           : '';
-        const scannerReport = isScanner
-          ? `<td>${scannerOrderIds.length
-              ? `<button class='secondary tiny' type='button' data-order-ids="${esc(scannerOrderIds.join(','))}" data-order-details="${esc(scannerDetails)}" data-order-label="${esc(`Sheets Scanner Orders | ${fmtDateTime(when)}`)}" onclick='event.stopPropagation();openCrmOrderIdsDialogFromButton(this)'>View ${esc(String(scannerOrderCount || scannerOrderIds.length))} Order${(scannerOrderCount || scannerOrderIds.length) === 1 ? '' : 's'}</button>`
-              : '-'}</td>`
-          : '';
-        const historyMessage = ok ? (row.message || '') : 'Failure detected';
-        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}${progress}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${ok ? 'ok' : 'bad'}'>${esc(ok ? 'Completed' : 'Needs attention')}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}${scannerReport}</tr>`;
+        const historyMessage = ok || task.queue_mode === 'routine' ? (row.message || '') : 'Failure detected';
+        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${ok ? 'ok' : 'bad'}'>${esc(ok ? 'Completed' : 'Needs attention')}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}</tr>`;
       }).join('')}</tbody>
     </table>`;
 }
@@ -3491,17 +3449,27 @@ function platformIconHtml(osName, label = '') {
   return `<span class='os-icon ${kind}' title='${accessible}' aria-label='${accessible}'><svg viewBox='0 0 24 24' role='img'>${drawings[kind]}</svg></span>`;
 }
 
-function setQueueSortOrder(value) {
-  queueSortOrder = ['oldest', 'errors'].includes(value) ? value : 'latest';
+function queueTasksForView(tasks, view = queueView) {
+  return (Array.isArray(tasks) ? tasks : []).filter(task => (task.queue_mode === 'routine') === (view === 'routine'));
+}
+
+function setQueueView(view) {
+  queueView = view === 'routine' ? 'routine' : 'manual';
+  queueDragTaskId = null;
   renderQueue(queuePayload || {});
 }
 
-function sortedQueueTasks(tasks, sortOrder = queueSortOrder) {
+function setQueueSortOrder(value) {
+  queueSortOrders[queueView] = ['oldest', 'errors'].includes(value) ? value : 'latest';
+  renderQueue(queuePayload || {});
+}
+
+function sortedQueueTasks(tasks, sortOrder = queueSortOrders[queueView]) {
   // Sort a copy so display preferences never change execution or drag order.
   return (Array.isArray(tasks) ? tasks.slice() : []).sort((a, b) => {
     if (sortOrder === 'errors') {
-      const errorOrder = Number(String(b.status || '').toLowerCase() === 'failed')
-        - Number(String(a.status || '').toLowerCase() === 'failed');
+      const hasError = task => task.status === 'failed' || (task.queue_mode === 'routine' && task.status === 'idle' && task.success === false);
+      const errorOrder = Number(hasError(b)) - Number(hasError(a));
       if (errorOrder) return errorOrder;
     }
     const aTime = Date.parse(a.activated_at || '');
@@ -3517,7 +3485,13 @@ function sortedQueueTasks(tasks, sortOrder = queueSortOrder) {
 function renderQueue(payload) {
   queuePayload = payload || {};
   const sortSelect = document.getElementById('queueSortSelect');
-  if (sortSelect) sortSelect.value = queueSortOrder;
+  if (sortSelect) sortSelect.value = queueSortOrders[queueView];
+  for (const [view, id] of [['manual', 'queueViewManual'], ['routine', 'queueViewRoutine']]) {
+    const control = document.getElementById(id);
+    if (!control) continue;
+    control.classList.toggle('active', view === queueView);
+    control.setAttribute('aria-pressed', String(view === queueView));
+  }
   const panel = document.getElementById('queuePanel');
   const btn = document.getElementById('tabBtnQueue');
   if (panel) panel.classList.toggle('active', queueVisible);
@@ -3534,9 +3508,10 @@ function renderQueue(payload) {
   const summary = document.getElementById('queueSummaryText');
   applyPlatformCapabilities();
   if (summary) {
-    const queuedCount = Number(queuePayload.queued_count || 0);
-    const idleCount = Number(queuePayload.idle_count || 0);
-    const running = queuePayload.running;
+    const queuedCount = queueTasksForView(queuePayload.queued).length;
+    const idleCount = queueTasksForView(queuePayload.idle).length;
+    const runningTasks = queueTasksForView(queuePayload.running_tasks);
+    const running = runningTasks[0];
     const runningIsProcessing = running && String(running.label || '').toLowerCase().includes('processing');
     const runningProgress = runningIsProcessing ? '' : queueTaskProgressLabel(running);
     const runningMessage = running && running.message ? String(running.message) : '';
@@ -3544,8 +3519,8 @@ function renderQueue(payload) {
     let summaryText = running
       ? `Running: ${running.label || 'Automation'}${runningDetail ? ` | ${runningDetail}` : ''} | ${queuedCount} waiting | ${idleCount} idle`
       : (queuedCount || idleCount ? `${queuedCount} waiting | ${idleCount} idle` : 'No waiting tasks');
-    if (Number(queuePayload.running_count || 0) > 1 || (running && running.worker_slot)) {
-      summaryText = `${Number(queuePayload.running_count || 0)} / ${Number(queuePayload.parallel_worker_limit || 1)} workers running | ${queuedCount} waiting | ${idleCount} idle`;
+    if (runningTasks.length > 1 || (running && running.worker_slot)) {
+      summaryText = `${runningTasks.length} / ${Number(queuePayload.parallel_worker_limit || 1)} workers running | ${queuedCount} waiting | ${idleCount} idle`;
     }
     if (queuePayload.persistence_error) summaryText += ` | ${queuePayload.persistence_error}`;
     summary.innerHTML = crmOrderTextHtml(summaryText);
@@ -3553,22 +3528,23 @@ function renderQueue(payload) {
 
   const root = document.getElementById('queueList');
   if (!root) return;
-  const tasks = sortedQueueTasks(queuePayload.tasks);
+  const tasks = sortedQueueTasks(queueTasksForView(queuePayload.tasks));
   const reportDialog = document.getElementById('queueTaskReportDialog');
   if (reportDialog && reportDialog.open && reportDialog.dataset.taskId) {
     openQueueTaskReport(reportDialog.dataset.taskId);
   }
   if (!tasks.length) {
-    root.innerHTML = "<div class='queue-empty'>No queued automations yet.</div>";
+    root.innerHTML = queueView === 'routine'
+      ? "<div class='queue-empty'>No routines scheduled.</div>"
+      : "<div class='queue-empty'>No queued automations yet.</div>";
     return;
   }
   root.innerHTML = tasks.map((task) => {
     const status = String(task.status || '').toLowerCase();
-    const canCancel = status === 'queued' || status === 'running' || status === 'idle';
-    const canDelete = status === 'completed' || status === 'failed' || status === 'canceled';
-    const canRetryFailedSheetsScanner = status === 'failed'
-      && String(task.label || '').trim().toLowerCase() === 'sheets scanner';
-    const canRetry = Boolean(task.retryable) || canRetryFailedSheetsScanner;
+    const isRoutine = task.queue_mode === 'routine';
+    const canCancel = !isRoutine && !task.remove_after_run && ['queued', 'running', 'idle'].includes(status);
+    const canDelete = !task.remove_after_run && (isRoutine || ['completed', 'failed', 'canceled'].includes(status));
+    const canRetry = Boolean(task.retryable);
     const resultContext = task.result_context && typeof task.result_context === 'object' ? task.result_context : {};
     const taskReport = resultContext.report && typeof resultContext.report === 'object' ? resultContext.report : {};
     const taskReportRows = Array.isArray(taskReport.order_details) ? taskReport.order_details : [];
@@ -3577,7 +3553,7 @@ function renderQueue(payload) {
       && (status === 'completed' || (['failed', 'canceled', 'idle'].includes(status) && Array.isArray(taskReport.step_results)));
     const hasOrderNotices = taskReportRows.some((row) => row?.outcome === 'absolute_latest_date_skipped' || (Array.isArray(row?.stock_issues) && row.stock_issues.length));
     const viewReportLabel = isReorder ? 'View orders' : 'View Report';
-    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || hasOrderNotices || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
+    const viewReportControl = isReorder || hasProcessingReport || status === 'failed' || (isRoutine && status === 'idle' && task.success === false) || hasOrderNotices || (taskReportRows.length > 0 && (resultContext.retry_completed || task.worker_slot))
       ? `<button class='secondary tiny' style='margin-left:8px' onclick="event.stopPropagation();openQueueTaskReport('${esc(task.id || '')}')">${esc(viewReportLabel)}</button>`
       : '';
     const draggable = status === 'queued';
@@ -3597,7 +3573,7 @@ function renderQueue(payload) {
     const orderProgressLabel = isProcessingTask ? currentCrmProcessingOrderProgressLabel() : '';
     let messageText = status === 'idle' ? '' : (task.message || '');
     if (status === 'failed') {
-      messageText = 'Failure detected';
+      messageText = isRoutine ? 'Routine paused for review' : 'Failure detected';
     } else if (isProcessingTask) {
       messageText = stripDuplicateCrmProcessingProgress(messageText, orderProgressLabel);
     } else {
@@ -3605,21 +3581,23 @@ function renderQueue(payload) {
     }
     const progressLabel = isProcessingTask ? '' : queueTaskProgressLabel(task);
     const progressText = progressLabel && !String(messageText).includes(progressLabel) ? ` | ${progressLabel}` : '';
+    if (task.remove_after_run) messageText = 'Removing after this run';
+    else if (isRoutine && status === 'idle' && task.success === false) messageText = 'Last run needs attention';
     const msg = messageText ? ` | ${messageText}` : '';
-    const canExpand = task.queue_mode === 'repeat';
+    const canExpand = isRoutine || task.queue_mode === 'repeat';
     const expanded = canExpand && queueExpandedTaskId === task.id;
     const retryControl = canRetry
       ? `<button class='secondary tiny' title='Retry this unfinished task; completed CRM actions will be detected and skipped' onclick="retryAutomationQueueTask('${esc(task.id || '')}', this)">Retry</button>`
       : '';
     const deleteControl = canDelete
-      ? `<button class='secondary tiny' title='Delete queue entry' onclick="deleteQueueTask('${esc(task.id || '')}')">Delete</button>`
+      ? `<button class='secondary tiny' title='Delete queue entry' onclick="deleteQueueTask('${esc(task.id || '')}')">${isRoutine ? 'Remove' : 'Delete'}</button>`
       : '';
     const finishedControl = `${retryControl}${deleteControl}` || '<span></span>';
     return `
       <div class='queue-item ${esc(status)}' data-task-id='${esc(task.id || '')}' draggable='${draggable ? 'true' : 'false'}'
         ondragstart='handleQueueDragStart(event)' ondragover='handleQueueDragOver(event)' ondrop='handleQueueDrop(event)' ondragend='handleQueueDragEnd(event)'>
         <div class='queue-drag'>${dragGlyph}</div>
-        <div ${canExpand ? `onclick="toggleQueueRunHistory('${esc(task.id || '')}')" style='cursor:pointer' title='Open repeat run history'` : ''}>
+        <div ${canExpand ? `onclick="toggleQueueRunHistory('${esc(task.id || '')}')" style='cursor:pointer' title='Open run history'` : ''}>
           <div class='queue-title' style='display:flex;align-items:center'><span class='queue-title-text'>${esc(pos)}${crmOrderTextHtml(task.label || 'Automation Task')}</span>${viewReportControl}</div>
           <div class='queue-meta'>${esc(task.category || 'Automation')}${esc(details)}${esc(advanced)}${esc(worker)}${sourceVisual}${runnerVisual} | ${esc(queueTimeText(task))}${esc(progressText)}${esc(msg)}</div>
         </div>
@@ -3663,13 +3641,9 @@ async function cancelQueueTask(taskId) {
 async function retryAutomationQueueTask(taskId, button) {
   const tasks = Array.isArray(queuePayload && queuePayload.tasks) ? queuePayload.tasks : [];
   const task = tasks.find((row) => String(row && row.id || '') === String(taskId || '')) || {};
-  const sheetsScanner = String(task.label || '').trim().toLowerCase() === 'sheets scanner';
   const mainAutomation = String(task.task_type || '').trim().toLowerCase() === 'crm.processing';
   const reorderBatch = task.task_type === 'crm.reorder_batch';
-  const confirmed = window.confirm(sheetsScanner
-    ? 'Retry all failed Sheets Scanner rows? Rows with an ERROR message will be included automatically. '
-      + 'The automation checks CRM first and skips cancellations, refunds, refund fees, and sales notes that are already recorded.'
-    : mainAutomation
+  const confirmed = window.confirm(mainAutomation
       ? `Retry ${task.label || 'Main Automation'} in this same queue entry? Only the automation/order combinations recorded with errors will run again.`
       : reorderBatch
         ? `Retry ${task.label || 'Reorder Stock'} in this same queue entry? Successful orders will be skipped; only unfinished orders will run with their saved purchase receipts.`
@@ -3680,14 +3654,13 @@ async function retryAutomationQueueTask(taskId, button) {
     button.disabled = true;
     button.textContent = 'Queuing Retry...';
   }
-  setStatus(sheetsScanner ? 'Queuing failed Sheets Scanner rows for retry.' : 'Queuing the unfinished order task for retry.');
+  setStatus('Queuing the unfinished order task for retry.');
   try {
     const d = await api(`/api/queue/${encodeURIComponent(taskId)}/retry`, {
       method: 'POST',
     });
     setStatus(d.message || 'Unfinished order task queued for retry.');
     await loadQueue(false);
-    await loadCrmMassEmailerStatus(false);
   } catch (error) {
     if (button) {
       button.disabled = false;
@@ -3706,8 +3679,9 @@ function openQueueTaskReport(taskId) {
     return;
   }
   const context = task && task.result_context && typeof task.result_context === 'object' ? task.result_context : {};
-  const report = context.report && typeof context.report === 'object' ? context.report : {};
-  if (task.task_type === 'crm.processing') {
+  const interruptedRoutine = task.queue_mode === 'routine' && task.restart_interrupted;
+  const report = !interruptedRoutine && context.report && typeof context.report === 'object' ? context.report : {};
+  if (task.task_type === 'crm.processing' && !interruptedRoutine) {
     const history = Array.isArray(task.run_history) ? task.run_history : [];
     const lastRun = history[0] || {};
     openCrmProcessingRunReport({
@@ -3723,13 +3697,14 @@ function openQueueTaskReport(taskId) {
   let allRows = Array.isArray(report.order_details) ? report.order_details : [];
   const isReorder = ['crm.reorder', 'crm.reorder_batch'].includes(task && task.task_type);
   const isRetryReport = Boolean(context.retry_completed || report.is_retry_report);
-  if (!allRows.length && String(task && task.status || '').toLowerCase() === 'failed') {
+  if (!allRows.length && (task.status === 'failed' || (task.queue_mode === 'routine' && task.success === false))) {
     allRows = [{
       order_id: '',
       function_label: String(task && task.label || 'Automation'),
       success: false,
       status: 'Failed',
-      message: String(task && task.message || 'No error message recorded.'),
+      message: String((task.status === 'idle' ? task.run_history?.[0]?.message : report.message)
+        || task.message || 'No error message recorded.'),
     }];
   }
   const hasStockIssue = (row) => Array.isArray(row?.stock_issues) && row.stock_issues.length > 0;
@@ -3778,17 +3753,6 @@ function closeQueueTaskReportDialog() {
   if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
 }
 
-async function cancelAllQueueTasks() {
-  if (!confirm('Cancel all queued tasks? The running task will receive a stop request.')) return;
-  try {
-    const d = await api('/api/queue/cancel-all', { method: 'POST' });
-    renderQueue(d);
-    await refreshAutomationStatusesAfterQueueChange();
-  } catch (e) {
-    setErrorStatus('Queue cancel-all failed: ' + e.message);
-  }
-}
-
 async function deleteQueueTask(taskId) {
   if (!taskId) return;
   try {
@@ -3799,12 +3763,18 @@ async function deleteQueueTask(taskId) {
   }
 }
 
-async function clearFinishedQueueTasks() {
-  if (!confirm('Clear all finished, failed, and canceled queue entries? Active and waiting tasks will remain.')) return;
+async function clearQueueView() {
+  const view = queueView;
+  const name = view === 'routine' ? 'Routine' : 'Manual';
+  if (!confirm(`Clear all entries from the ${name} queue? Any active run will finish before its entry is removed.`)) return;
   try {
-    const d = await api('/api/queue/clear-finished', { method: 'POST' });
+    const d = await api('/api/queue/clear', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({view}),
+    });
     renderQueue(d);
-    setStatus(d.message || 'Finished queue history cleared.');
+    setStatus(d.message);
   } catch (e) {
     setErrorStatus('Queue clear failed: ' + e.message);
   }
@@ -3832,7 +3802,7 @@ async function handleQueueDrop(event) {
   const target = event.currentTarget;
   const targetId = target ? target.getAttribute('data-task-id') : '';
   if (!queueDragTaskId || !targetId || queueDragTaskId === targetId) return;
-  const queued = Array.isArray(queuePayload && queuePayload.queued) ? queuePayload.queued.slice() : [];
+  const queued = queueTasksForView(queuePayload && queuePayload.queued);
   const ids = queued.map((task) => task.id).filter(Boolean);
   const from = ids.indexOf(queueDragTaskId);
   const to = ids.indexOf(targetId);
@@ -3844,7 +3814,7 @@ async function handleQueueDrop(event) {
     const d = await api('/api/queue/reorder', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task_ids: ids }),
+      body: JSON.stringify({ task_ids: ids, view: queueView }),
     });
     renderQueue(d);
   } catch (e) {
@@ -4100,7 +4070,6 @@ async function refreshAutomationStatusesAfterQueueChange() {
     loadCrmOrderGoodsStatus(false),
     loadCrmShippingBypasserStatus(false),
     loadCrmPushBackStatus(false),
-    loadCrmMassEmailerStatus(false),
     loadCrmAutoSplitterStatus(false),
     loadCrmAddressStatus(false),
     loadSlackLunchStatus(false),
@@ -4214,8 +4183,8 @@ function conciseAutomationFailureMessage(message, payload = {}, automationLabel 
   ];
   for (let candidate of candidates) {
     if (!candidate || /\bneeds? attention\b/i.test(candidate)) continue;
-    if (/^(?:(?:automation|order|task|run|processing|sheets scanner) (?:failed|error)|failed|error)\.?$/i.test(candidate)) continue;
-    candidate = candidate.replace(/^(?:sheet scanner order|automation|order|task|run) failed:\s*/i, '').trim();
+    if (/^(?:(?:automation|order|task|run|processing) (?:failed|error)|failed|error)\.?$/i.test(candidate)) continue;
+    candidate = candidate.replace(/^(?:automation|order|task|run) failed:\s*/i, '').trim();
     if (candidate) return candidate;
   }
   return 'Failure reason was not recorded.';
@@ -5020,7 +4989,6 @@ function setActiveTab(tabName) {
     loadCrmOrderGoodsStatus(false);
     loadCrmShippingBypasserStatus(false);
     loadCrmPushBackStatus(false);
-    loadCrmMassEmailerStatus(false);
     loadCrmAutoSplitterStatus(false);
     loadCrmAddressStatus(false);
   }
@@ -7496,7 +7464,6 @@ async function pollCrmProcessingStatus() {
     loadCrmOrderGoodsStatus(false);
     loadCrmShippingBypasserStatus(false);
     loadCrmPushBackStatus(false);
-    loadCrmMassEmailerStatus(false);
     loadCrmAddressStatus(false);
   }
 }
@@ -8221,6 +8188,7 @@ async function toggleM6Posting() {
 }
 
 function crmProcessingAdvancedMode() {
+  if (routineFrequency('crmProcessing')) return 'routine';
   const repeat = document.getElementById('crmProcessingRepeatToggle');
   const scheduled = document.getElementById('crmProcessingScheduledToggle');
   if (repeat && repeat.checked && scheduled && scheduled.checked) return 'scheduled_repeat';
@@ -8275,13 +8243,19 @@ function syncCrmProcessingAdvancedControls(source = '') {
   const timeInput = document.getElementById('crmProcessingScheduledTimeInput');
   const summary = document.getElementById('crmProcessingAdvancedSummaryText');
   const mode = crmProcessingAdvancedMode();
+  const routine = mode === 'routine';
+  syncRoutineScheduleControls('crmProcessing');
+  if (repeat) repeat.disabled = routine;
+  if (scheduled) scheduled.disabled = routine;
   if (minutes) {
-    minutes.disabled = !(repeat && repeat.checked);
+    minutes.disabled = routine || !(repeat && repeat.checked);
     minutes.value = String(normalizeCrmProcessingRepeatMinutes(minutes.value));
   }
-  syncScheduledTimeInput(timeInput, Boolean(scheduled && scheduled.checked));
+  syncScheduledTimeInput(timeInput, !routine && Boolean(scheduled && scheduled.checked));
   if (!summary) return;
-  if (scheduled && scheduled.checked) {
+  if (routine) {
+    summary.textContent = 'Add to Queue saves the selected tools and schedule in the Routine queue.';
+  } else if (scheduled && scheduled.checked) {
     const scheduledDateTime = timeInput && timeInput.value ? resolveCrmProcessingScheduledDateTime(timeInput.value) : null;
     const repeatMinutes = normalizeCrmProcessingRepeatMinutes(minutes ? minutes.value : 5);
     const repeatText = repeat && repeat.checked
@@ -8302,6 +8276,7 @@ function syncCrmProcessingAdvancedControls(source = '') {
 
 function buildCrmProcessingAdvancedPayload() {
   const mode = crmProcessingAdvancedMode();
+  if (mode === 'routine') return routineSchedulePayload('crmProcessing');
   const payload = {};
   if (mode === 'repeat' || mode === 'scheduled_repeat') {
     const minutes = normalizeCrmProcessingRepeatMinutes((document.getElementById('crmProcessingRepeatMinutesInput') || {}).value);
@@ -8387,7 +8362,6 @@ async function startCrmProcessingRun(button = null) {
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
   await loadCrmPushBackStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmAddressStatus(false);
   setStatus(resultMsg);
@@ -8454,7 +8428,7 @@ function normalizeCrmOrderDetails(details, orderIds = [], fallbackDetail = null)
       success: Boolean(row.success),
       status: String(row.status || (row.success ? 'Success' : 'Needs attention')),
       outcome: String(row.outcome || ''),
-      function_label: String(row.function_label || row.sheet_function || row.issue_type || ''),
+      function_label: String(row.function_label || row.issue_type || ''),
       message: String(row.message || ''),
       duration_seconds: row.duration_seconds != null ? Number(row.duration_seconds) : null,
       sanmar_confirmation: row.sanmar_confirmation && typeof row.sanmar_confirmation === 'object' ? row.sanmar_confirmation : null,
@@ -8477,7 +8451,7 @@ function normalizeCrmOrderDetails(details, orderIds = [], fallbackDetail = null)
       success: fallback.success != null ? Boolean(fallback.success) : true,
       status: String(fallback.status || (fallback.success === false ? 'Needs attention' : 'Success')),
       outcome: String(fallback.outcome || ''),
-      function_label: String(fallback.function_label || fallback.sheet_function || fallback.issue_type || ''),
+      function_label: String(fallback.function_label || fallback.issue_type || ''),
       message: String(fallback.message || ''),
       duration_seconds: fallback.duration_seconds != null ? Number(fallback.duration_seconds) : null,
       sanmar_confirmation: fallback.sanmar_confirmation && typeof fallback.sanmar_confirmation === 'object' ? fallback.sanmar_confirmation : null,
@@ -8559,10 +8533,7 @@ function buildCrmOrderDetailsHtml(details, orderIds = []) {
     const tabText = crmStockTabDetailText(row);
     const tabInfo = tabText ? ` <span class='muted'>${esc(tabText)}</span>` : '';
     const stockOrdered = crmStockOrderedDetailHtml(row);
-    const retryButton = !row.success && row.retryable && row.process
-      ? ` <button class='secondary tiny' data-order-id='${esc(row.order_id)}' data-process='${esc(row.process)}' data-reason='${esc(row.reason)}' data-row-number='${esc(row.row_number || '')}' onclick='retryCrmMassEmailerOrder(this)'>Retry</button>`
-      : '';
-    return `${crmOrderLinkHtml(row.order_id)}${tabInfo} <span class='${statusClass}'>${esc(resultText)}</span>${duration}${stockOrdered}${sanmarLink}${message}${retryButton}`;
+    return `${crmOrderLinkHtml(row.order_id)}${tabInfo} <span class='${statusClass}'>${esc(resultText)}</span>${duration}${stockOrdered}${sanmarLink}${message}`;
   }).join('<br>');
 }
 
@@ -8635,40 +8606,6 @@ function openCrmOrderIdsDialogFromButton(button) {
 function closeCrmOrderIdsDialog() {
   const dialog = document.getElementById('crmOrderIdsDialog');
   if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
-}
-
-async function retryCrmMassEmailerOrder(button) {
-  if (!button) return;
-  const orderId = String(button.dataset.orderId || '').trim();
-  const process = String(button.dataset.process || '').trim();
-  const reason = String(button.dataset.reason || '').trim();
-  const rowNumber = Number(button.dataset.rowNumber || 0);
-  if (!orderId || !process) {
-    setStatus('This failed order does not have enough saved information to retry safely.');
-    return;
-  }
-  button.disabled = true;
-  button.textContent = 'Retrying...';
-  try {
-    const d = await api('/crm/mass-emailer/retry-order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        order_id: orderId,
-        process,
-        reason,
-        row_number: Number.isFinite(rowNumber) && rowNumber > 0 ? rowNumber : null,
-      }),
-    });
-    closeCrmOrderIdsDialog();
-    setStatus(d.message || `Retry queued for order ${orderId}.`);
-    await loadQueue(false);
-    await loadCrmMassEmailerStatus(false);
-  } catch (error) {
-    button.disabled = false;
-    button.textContent = 'Retry';
-    setErrorStatus('Order retry failed: ' + error.message);
-  }
 }
 
 function normalizeCrmHistoryAutomationKey(row) {
@@ -9064,7 +9001,6 @@ async function startCrmRun(dryRun, button = null) {
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
   await loadCrmPushBackStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmProcessingStatus(false);
   setStatus(resultMsg);
@@ -9181,7 +9117,6 @@ async function startCrmProductSeparatorRun(dryRun, button = null, singleOrder = 
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
   await loadCrmPushBackStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmProcessingStatus(false);
   setStatus(resultMsg);
   setAutomationButtonRunning(button, !singleOrder && Boolean(crmProductSeparatorStatusPayload && crmProductSeparatorStatusPayload.running));
@@ -9299,7 +9234,6 @@ async function startCrmOrderGoodsRun(dryRun, button = null, singleOrder = false)
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
   await loadCrmPushBackStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmProcessingStatus(false);
   setStatus(resultMsg);
@@ -9419,7 +9353,6 @@ async function startCrmShippingBypasserRun(dryRun, button = null, singleOrder = 
   await loadCrmProductSeparatorStatus(false);
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmProcessingStatus(false);
   setStatus(resultMsg);
@@ -9522,239 +9455,6 @@ async function startCrmPushBackRun(dryRun, button = null, singleOrder = false) {
   await loadQueue(false);
   setStatus(resultMsg);
   setAutomationButtonRunning(button, false);
-}
-
-function formatCrmMassEmailerAction(action) {
-  const key = String(action || '').trim();
-  if (key === 'scan_sheet') return 'Sheet Scan';
-  if (key === 'process_order') return 'Single Order';
-  return 'Queue';
-}
-
-function renderCrmMassEmailerHistory(rows) {
-  const root = document.getElementById('crmMassEmailerHistoryRows');
-  if (!root) return;
-  const allItems = Array.isArray(rows) ? rows : [];
-  const collapsedCount = 5;
-  const items = crmMassEmailerHistoryExpanded ? allItems : allItems.slice(0, collapsedCount);
-  const latestRows = latestHistoryRows(allItems);
-  const moreBtn = document.getElementById('crmMassEmailerHistoryMoreBtn');
-  const meta = document.getElementById('crmMassEmailerHistoryMetaText');
-  if (moreBtn) {
-    if (allItems.length > collapsedCount) {
-      moreBtn.style.display = '';
-      moreBtn.textContent = crmMassEmailerHistoryExpanded ? 'Show Less' : `View More (${allItems.length - collapsedCount} more)`;
-    } else {
-      moreBtn.style.display = 'none';
-    }
-  }
-  if (meta) {
-    if (allItems.length === 0) meta.textContent = 'No Sheets Scanner runs yet.';
-    else if (allItems.length > collapsedCount && !crmMassEmailerHistoryExpanded) meta.textContent = `Showing ${items.length} of ${allItems.length} runs.`;
-    else meta.textContent = `Showing ${items.length} run${items.length === 1 ? '' : 's'}.`;
-  }
-  if (items.length === 0) {
-    root.innerHTML = "<tr><td colspan='9' class='muted'>No Sheets Scanner runs yet.</td></tr>";
-    return;
-  }
-  root.innerHTML = items.map((row) => {
-    const when = row && row.timestamp ? fmtDateTime(row.timestamp) : '-';
-    const orderIds = normalizeCrmOrderIds(row && row.order_ids);
-    const orderCount = Number(row && row.order_count || orderIds.length || 0);
-    const failures = Number(row && row.failure_count || 0);
-    const skipped = Number(row && row.skipped_count || 0);
-    const fallbackDetail = row && row.success === false
-      ? { success: false, status: 'Needs attention', message: row.message || '' }
-      : { success: true, status: 'Success' };
-    const orderDetailsJson = JSON.stringify(normalizeCrmOrderDetails(row && row.order_details, orderIds, fallbackDetail));
-    const orderCell = orderIds.length > 0
-      ? `<button class='secondary' data-order-ids="${esc(orderIds.join(','))}" data-order-details="${esc(orderDetailsJson)}" data-order-label="${esc(`Sheets Scanner Orders${when !== '-' ? ` | ${when}` : ''}`)}" onclick='openCrmOrderIdsDialogFromButton(this)'>View ${esc(String(orderCount || orderIds.length))} Order${(orderCount || orderIds.length) === 1 ? '' : 's'}</button>`
-      : (orderCount > 0 ? esc(`${orderCount} order${orderCount === 1 ? '' : 's'}`) : '-');
-    const mode = row && row.dry_run ? 'Dry Run' : (row && row.action === 'scan_sheet' ? 'Scan' : 'Live');
-    const status = row && row.success ? 'Success' : 'Needs attention';
-    return `<tr>${historyWhenCellHtml(when, latestRows.has(row))}<td>${esc(formatCrmMassEmailerAction(row && row.action))}</td><td>${orderCell}</td><td>${esc(String(failures))}</td><td>${esc(String(skipped))}</td><td>${esc(fmtDuration(row && row.duration_seconds))}</td><td>${esc(mode)}</td><td>${esc(status)}</td><td>${esc(row && row.message ? row.message : '')}</td></tr>`;
-  }).join('');
-}
-
-function renderCrmMassEmailerStatus(payload) {
-  crmMassEmailerStatusPayload = payload;
-  const state = payload && payload.state ? payload.state : {};
-  const runtime = payload && payload.runtime ? payload.runtime : {};
-  const running = Boolean(payload && payload.running);
-  const lastSuccess = state.last_run_success;
-  let headline = 'Sheets Scanner is idle.';
-  if (running) headline = runtime.dryRun ? 'Sheets Scanner dry run is running.' : 'Sheets Scanner is running.';
-  else if (lastSuccess === true) headline = 'Last Sheets Scanner run completed successfully.';
-  else if (lastSuccess === false) headline = 'Last Sheets Scanner run needs attention.';
-  const orderCount = Number((running ? runtime.orderCount : state.last_order_count) || 0);
-  const failureCount = Number((running ? runtime.failureCount : state.last_failure_count) || 0);
-  const skippedCount = Number((running ? runtime.skippedCount : state.last_skipped_count) || 0);
-  const action = (running ? runtime.lastAction : state.last_action) || 'process_queue';
-  const mode = running ? (runtime.dryRun ? 'Dry Run' : (action === 'scan_sheet' ? 'Scan' : 'Live')) : formatCrmMassEmailerAction(action);
-  const currentOrderIndex = Number(runtime.currentOrderIndex || 0);
-  const totalOrderCount = Number(runtime.totalOrderCount || 0);
-  const progressText = running && totalOrderCount > 0
-    ? ` | Order ${Math.min(currentOrderIndex, totalOrderCount)}/${totalOrderCount}`
-    : '';
-  const runtimeText = running
-    ? `${mode}${progressText} | Workers ${normalizeCrmParallelWorkers(runtime.parallelWorkers || 1)} | Orders ${orderCount} | Failures ${failureCount} | Skipped ${skippedCount}. ${runtime.lastMessage || ''}`.trim()
-    : (state.last_run_message || 'No Sheets Scanner runs yet.');
-  const scannerSummary = document.getElementById('processingScannerLastRun');
-  if (scannerSummary) {
-    scannerSummary.textContent = running
-      ? `Running now • ${orderCount} order${orderCount === 1 ? '' : 's'} found`
-      : state.last_run_timestamp
-        ? `Last run ${fmtDateTime(state.last_run_timestamp)} • ${Number(state.last_order_count || 0)} order${Number(state.last_order_count || 0) === 1 ? '' : 's'}`
-        : 'No Sheet Scanner runs yet';
-  }
-  const statusText = document.getElementById('crmMassEmailerStatusText');
-  if (statusText) statusText.textContent = headline;
-  const runtimeNode = document.getElementById('crmMassEmailerRuntimeText');
-  if (runtimeNode) runtimeNode.textContent = runtimeText;
-  const lastRun = document.getElementById('crmMassEmailerLastRunText');
-  if (lastRun) lastRun.textContent = state.last_run_timestamp ? fmtDateTime(state.last_run_timestamp) : '-';
-  const lastOrderCount = document.getElementById('crmMassEmailerLastOrderCountText');
-  if (lastOrderCount) lastOrderCount.textContent = String(state.last_order_count || 0);
-  const lastFailureCount = document.getElementById('crmMassEmailerLastFailureCountText');
-  if (lastFailureCount) {
-    const savedFailureCount = Number(state.last_failure_count || 0);
-    lastFailureCount.textContent = String(savedFailureCount);
-    lastFailureCount.classList.toggle('bad', savedFailureCount > 0);
-  }
-  const totalOrders = document.getElementById('crmMassEmailerTotalOrdersText');
-  if (totalOrders) totalOrders.textContent = String(state.total_orders_processed || 0);
-  const scanBtn = document.getElementById('crmMassEmailerScanBtn');
-  const dryBtn = document.getElementById('crmMassEmailerDryRunBtn');
-  const runBtn = document.getElementById('crmMassEmailerRunBtn');
-  if (scanBtn) scanBtn.disabled = false;
-  if (dryBtn) dryBtn.disabled = false;
-  if (runBtn) {
-    const submitting = runBtn.dataset.busy === 'true';
-    setAutomationButtonRunning(runBtn, submitting);
-    if (!submitting) runBtn.textContent = 'Add Scanner to Queue';
-    runBtn.title = running
-      ? 'A Sheet Scanner run is active. This adds another run to the queue.'
-      : 'Add a Sheet Scanner run to the queue.';
-  }
-  renderCrmMassEmailerHistory(state.run_history || []);
-  if (queueVisible && queuePayload) renderQueue(queuePayload);
-  syncCrmMassEmailerPolling();
-}
-
-async function loadCrmMassEmailerStatus(setStatusText = false) {
-  try {
-    const d = await api('/crm/mass-emailer/status');
-    renderCrmMassEmailerStatus(d);
-    if (setStatusText) {
-      const runtime = d && d.runtime ? d.runtime : {};
-      setStatus(d.running ? (runtime.lastMessage || 'Sheets Scanner is starting.') : (runtime.lastMessage || 'Sheets Scanner status refreshed.'));
-    }
-    return d;
-  } catch (e) {
-    if (setStatusText) setStatus('Sheets Scanner status load failed: ' + e.message);
-    const statusText = document.getElementById('crmMassEmailerStatusText');
-    if (statusText) statusText.textContent = 'Sheets Scanner status load failed.';
-    stopCrmMassEmailerPolling();
-    return null;
-  }
-}
-
-function buildCrmMassEmailerPayload() {
-  const rawLimit = String((document.getElementById('crmMassEmailerLimitInput') || {}).value || '').trim();
-  const limit = rawLimit ? Number(rawLimit) : 0;
-  if (!Number.isFinite(limit) || limit < 0) {
-    throw new Error('Enter a row limit of 0 or higher.');
-  }
-  const payload = {
-    retry_errors: true,
-    parallel_workers: getSavedCrmWorkerPreference(),
-  };
-  if (limit > 0) payload.limit = Math.floor(limit);
-  return payload;
-}
-
-async function startCrmMassEmailerRun(mode, button = null) {
-  let path = '/crm/mass-emailer';
-  let label = 'Sheets Scanner';
-  if (mode === 'scan') {
-    path = '/crm/mass-emailer/scan';
-    label = 'Sheets Scanner sheet scan';
-  } else if (mode === 'dry-run') {
-    path = '/crm/mass-emailer/dry-run';
-    label = 'Sheets Scanner dry run';
-  } else {
-    const confirmed = window.confirm('Sheets Scanner live run will process supported Issue rows. Auto Splitter and Manual Stock Order rows run without email; email/cancel rows may update CRM, send Salesforce email, cancel/refund, and delete successful sheet rows. Continue?');
-    if (!confirmed) {
-      setStatus('Sheets Scanner live run canceled.');
-      return;
-    }
-  }
-  let payload;
-  try {
-    payload = buildCrmMassEmailerPayload();
-    Object.assign(payload, buildCrmProcessingAdvancedPayload());
-  } catch (e) {
-    setStatus(e.message);
-    return;
-  }
-  return withButtonBusy(button, 'QUEUING...', async () => {
-    let resultMsg = `Starting ${label}...`;
-    setStatus(resultMsg);
-    try {
-      const d = await api(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      renderCrmMassEmailerStatus(d);
-      resultMsg = d.message || resultMsg;
-    } catch (e) {
-      resultMsg = 'Sheets Scanner request failed: ' + e.message;
-    }
-    await loadCrmMassEmailerStatus(false);
-    await loadCrmProcessingStatus(false);
-    await loadCrmAddressStatus(false);
-    await loadQueue(false);
-    setStatus(resultMsg);
-  });
-}
-
-function toggleCrmMassEmailerHistory() {
-  crmMassEmailerHistoryExpanded = !crmMassEmailerHistoryExpanded;
-  const rows = crmMassEmailerStatusPayload && crmMassEmailerStatusPayload.state ? crmMassEmailerStatusPayload.state.run_history || [] : [];
-  renderCrmMassEmailerHistory(rows);
-}
-
-async function clearCrmMassEmailerHistory() {
-  if (!confirm('Clear Sheets Scanner run history?')) return;
-  setStatus('Clearing Sheets Scanner history...');
-  try {
-    const d = await api('/crm/mass-emailer/history/clear', { method: 'POST' });
-    crmMassEmailerHistoryExpanded = false;
-    renderCrmMassEmailerStatus(d);
-    setStatus(d.message || 'Sheets Scanner history cleared.');
-  } catch (e) {
-    setErrorStatus('Sheets Scanner history clear failed: ' + e.message);
-  }
-}
-
-function stopCrmMassEmailerPolling() {
-  if (crmMassEmailerPollTimer) {
-    clearInterval(crmMassEmailerPollTimer);
-    crmMassEmailerPollTimer = null;
-  }
-}
-
-function syncCrmMassEmailerPolling() {
-  if (crmMassEmailerStatusPayload && crmMassEmailerStatusPayload.running) {
-    if (!crmMassEmailerPollTimer) {
-      crmMassEmailerPollTimer = setInterval(() => {
-        loadCrmMassEmailerStatus(false);
-      }, 2000);
-    }
-  } else {
-    stopCrmMassEmailerPolling();
-  }
 }
 
 function stopCrmAutoSplitterPolling() {
@@ -9943,7 +9643,6 @@ async function startCrmAutoSplitterRun(button = null) {
   await loadQueue(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmStatus(false);
-  await loadCrmMassEmailerStatus(false);
   if (requestFailed) setCrmAutoSplitterLocalMessage('Auto Splitter request failed.', resultMsg);
   setStatus(resultMsg);
 }
@@ -10475,7 +10174,6 @@ async function startCrmAddressRun(dryRun, button = null) {
   await loadCrmProductSeparatorStatus(false);
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   setStatus(resultMsg);
   setAutomationButtonRunning(button, Boolean(crmAddressStatusPayload && crmAddressStatusPayload.running));
@@ -10827,17 +10525,59 @@ async function toggleCommunicationWorkday(button = null) {
   );
 }
 
+function routineFrequency(prefix) {
+  return document.getElementById(prefix + 'RoutineFrequency')?.value || '';
+}
+
+function syncRoutineScheduleControls(prefix) {
+  const frequency = routineFrequency(prefix);
+  const timeInput = document.getElementById(prefix + 'RoutineTime');
+  const timeLabel = document.getElementById(prefix + 'RoutineTimeLabel');
+  const weekdays = document.getElementById(prefix + 'RoutineWeekdays');
+  if (timeInput) timeInput.hidden = !frequency;
+  if (timeLabel) timeLabel.hidden = !frequency;
+  if (weekdays) weekdays.hidden = frequency !== 'weekly';
+}
+
+function routineSchedulePayload(prefix) {
+  const frequency = routineFrequency(prefix);
+  const time = document.getElementById(prefix + 'RoutineTime')?.value || '';
+  if (!time) throw new Error('Choose a time for the routine.');
+  const weekdays = frequency === 'weekly'
+    ? Array.from(document.getElementById(prefix + 'RoutineWeekdays').querySelectorAll('input:checked'),
+      input => Number(input.value))
+    : [];
+  if (frequency === 'weekly' && !weekdays.length) throw new Error('Choose at least one day for the weekly routine.');
+  return {advanced_mode: 'routine', routine_schedule: {frequency, time, weekdays}};
+}
+
 function syncCommunicationScheduleControls() {
   const toggle = document.getElementById('communicationScheduledToggle');
   const timeInput = document.getElementById('communicationScheduledTimeInput');
-  syncScheduledTimeInput(timeInput, Boolean(toggle && toggle.checked));
+  const frequency = routineFrequency('communication');
+  syncRoutineScheduleControls('communication');
+  if (toggle) toggle.disabled = Boolean(frequency);
+  syncScheduledTimeInput(timeInput, !frequency && Boolean(toggle && toggle.checked));
   const summary = document.getElementById('communicationAdvancedSummary');
-  if (summary) summary.textContent = toggle && toggle.checked
-    ? (timeInput && resolveCrmProcessingScheduledDateTime(timeInput.value) ? `Scheduled today at ${timeInput.value}` : 'Choose a time later today')
-    : 'Advanced scheduling';
+  if (!summary) return;
+  if (frequency) {
+    summary.textContent = frequency === 'daily' ? 'Advanced scheduling · Daily' : 'Advanced scheduling · Weekly';
+  } else {
+    summary.textContent = toggle && toggle.checked
+      ? (timeInput && resolveCrmProcessingScheduledDateTime(timeInput.value) ? `Scheduled today at ${timeInput.value}` : 'Choose a time later today')
+      : 'Advanced scheduling';
+  }
 }
 
 function communicationSchedulePayload() {
+  if (routineFrequency('communication')) {
+    try {
+      return routineSchedulePayload('communication');
+    } catch (error) {
+      setErrorStatus(error.message);
+      return null;
+    }
+  }
   const toggle = document.getElementById('communicationScheduledToggle');
   if (!toggle || !toggle.checked) return {};
   const timeInput = document.getElementById('communicationScheduledTimeInput');
@@ -10968,7 +10708,6 @@ async function reloadAll() {
   await loadCrmOrderGoodsStatus(false);
   await loadCrmShippingBypasserStatus(false);
   await loadCrmPushBackStatus(false);
-  await loadCrmMassEmailerStatus(false);
   await loadCrmAutoSplitterStatus(false);
   await loadCrmAddressStatus(false);
   await loadSalesforceWorkerSetupStatus(false);
@@ -11008,7 +10747,6 @@ if (!UI_OPENED_FROM_FILE) {
     loadCrmOrderGoodsStatus(false);
     loadCrmShippingBypasserStatus(false);
     loadCrmPushBackStatus(false);
-    loadCrmMassEmailerStatus(false);
     loadCrmAutoSplitterStatus(false);
     loadCrmAddressStatus(false);
     loadSlackLunchStatus(false);

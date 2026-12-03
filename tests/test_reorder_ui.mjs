@@ -52,14 +52,14 @@ test('list-link input cannot queue and a queue error keeps the input available',
 });
 
 function reportDashboard(task) {
-  const names = ['openQueueTaskReport', 'reorderConfirmationLinksHtml', 'esc', 'crmOrderUrl', 'crmOrderLinkHtml', 'crmOrderTextHtml', 'renderQueue', 'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel'];
+  const names = ['openQueueTaskReport', 'reorderConfirmationLinksHtml', 'esc', 'crmOrderUrl', 'crmOrderLinkHtml', 'crmOrderTextHtml', 'renderQueue', 'queueTasksForView', 'sortedQueueTasks', 'queueStatusLabel', 'queueTaskProgressLabel'];
   const reportFunctions = names.map(name => {
     const start = source.indexOf(`function ${name}(`);
     return source.slice(start, source.indexOf('\n}', start) + 2);
   }).join('\n');
   const elements = Object.fromEntries(['queueTaskReportDialog', 'queueTaskReportDialogTitle', 'queueTaskReportDialogSummary', 'queueTaskReportDialogBody'].map(id => [id, {dataset:{},innerHTML:'',textContent:'',showModal(){this.open=true},close(){this.open=false}}]));
   elements.queueList = {innerHTML:''};
-  const context = vm.createContext({ URL, document: {getElementById:id=>elements[id]}, queuePayload: {tasks:[task]}, queueVisible:true,queueSortOrder:'latest',queueExpandedTaskId:null,applyPlatformCapabilities(){},queueTimeText(){return ''} });
+  const context = vm.createContext({ URL, document: {getElementById:id=>elements[id]}, queuePayload: {tasks:[task]}, queueVisible:true,queueView:'manual',queueSortOrders:{manual:'latest',routine:'latest'},queueExpandedTaskId:null,applyPlatformCapabilities(){},queueTimeText(){return ''} });
   vm.runInContext(reportFunctions, context);
   return {elements,context};
 }

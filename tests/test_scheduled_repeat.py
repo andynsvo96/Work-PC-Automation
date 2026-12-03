@@ -94,13 +94,11 @@ class ScheduledRepeatTests(unittest.TestCase):
 
     def test_combined_mode_cannot_start_immediately_when_its_scheduled_time_is_missing(self):
         with mock.patch.object(server, "APP_PIN_REQUIRED", False):
-            for endpoint in ("/crm/process", "/crm/mass-emailer"):
-                with self.subTest(endpoint=endpoint):
-                    response = server.app.test_client().post(endpoint, json={
-                        "advanced_mode": "scheduled_repeat", "repeat_interval_minutes": 30,
-                    })
-                    self.assertFalse(response.json["success"])
-                    self.assertIsNone(response.json["queue_task"])
+            response = server.app.test_client().post("/crm/process", json={
+                "advanced_mode": "scheduled_repeat", "repeat_interval_minutes": 30,
+            })
+            self.assertFalse(response.json["success"])
+            self.assertIsNone(response.json["queue_task"])
         self.assertEqual(server.automation_queue_tasks, [])
         server._ensure_automation_queue_worker.assert_not_called()
 

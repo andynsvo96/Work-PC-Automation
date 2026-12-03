@@ -227,13 +227,7 @@ PROCESSOR_PAGE_LOAD_TIMEOUT = CRM_PAGE_LOAD_TIMEOUT
 PROCESSOR_ACTION_TIMEOUT = CRM_ACTION_TIMEOUT
 PROCESSOR_DRY_RUN = True
 
-# Mass Emailer cancellation queue settings.
-GOOGLE_SHEET_ID = ""
-GOOGLE_SHEET_WORKSHEET = "AUTOMATION"
-GOOGLE_SHEET_ORDER_REFERENCE_COLUMN = "Order #"
-GOOGLE_SHEET_ISSUE_TYPE_COLUMN = "Issue"
-GOOGLE_SHEET_REASON_COLUMN = "Reason"
-GOOGLE_SHEET_ERROR_COLUMN = "ERROR"
+# CRM order action labels and status.
 COPYRIGHT_CANCEL_ISSUE_TYPE = "Copyright - Cancel"
 CONTENT_VIOLATION_CANCEL_ISSUE_TYPE = "Content Violation - Cancel"
 COMPLICATED_EMB_ISSUE_TYPE = "Complicated EMB to HDD"
@@ -247,7 +241,7 @@ AUTO_SPLITTER_ISSUE_TYPE = "Auto Splitter"
 MANUAL_STOCK_ORDER_ISSUE_TYPE = "Manual Stock Order"
 COPYRIGHT_REACHOUT_CRM_STATUS = "issue - copyright"
 
-# Salesforce email settings for Mass Emailer.
+# Salesforce email settings for single-order actions.
 SALESFORCE_COPYRIGHT_CANCEL_FROM_EMAIL = "orders@example.com"
 SALESFORCE_COPYRIGHT_CANCEL_FROM_LABEL = "Orders <orders@example.com>"
 SALESFORCE_COPYRIGHT_CANCEL_TEMPLATE = "[AUTO] Copyright Cancel"

@@ -26,7 +26,6 @@ class WorkRouteScheduleTests(unittest.TestCase):
             enqueue_automation=enqueue,
             automation_test_catalog=[],
             is_trueish=lambda value: str(value or "").lower() in {"1", "true", "yes", "on"},
-            get_crm_mass_emailer_status_payload=lambda: {"state": {}, "runtime": {}, "running": False},
             get_crm_processing_state_payload=lambda: {"state": {}},
         )
         kwargs.update(overrides)
@@ -56,65 +55,26 @@ class WorkRouteScheduleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(captured, {})
 
-    def test_sheet_scanner_accepts_scheduled_queue_controls(self):
+    def test_scheduled_repeats_preserve_both_controls_for_processing(self):
         app, captured = self._app_with_captured_queue()
-        response = app.test_client().post(
-            "/crm/mass-emailer",
-            json={"advanced_mode": "scheduled", "scheduled_time": "2026-08-07T15:30:00"},
-        )
-
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(captured["queue_mode"], "scheduled")
-        self.assertEqual(captured["scheduled_for"], "2026-08-07T15:30:00")
-        self.assertEqual(captured["automation_signature"]["type"], "crm_mass_emailer")
-        self.assertNotIn("advanced_mode", captured["task_arguments"])
-
-    def test_sheet_scanner_accepts_repeat_queue_controls(self):
-        app, captured = self._app_with_captured_queue()
-        response = app.test_client().post(
-            "/crm/mass-emailer",
-            json={"advanced_mode": "repeat", "repeat_interval_minutes": 12},
-        )
-
+        response = app.test_client().post("/crm/process", json={
+            "advanced_mode": "scheduled_repeat", "scheduled_time": "2026-11-16T15:00:00",
+            "repeat_interval_minutes": 30,
+        })
         self.assertEqual(response.status_code, 202)
         self.assertEqual(captured["queue_mode"], "repeat")
-        self.assertEqual(captured["repeat_interval_minutes"], 12)
-        self.assertIn("Repeat every 12 minutes", captured["advanced_summary"])
-
-    def test_scanner_runs_include_previous_errors_for_new_and_older_clients(self):
-        for options in ({}, {"retry_errors": False}, {"retryErrors": False}):
-            with self.subTest(options=options):
-                run = mock.Mock(return_value=(True, "Completed"))
-                app, captured = self._app_with_captured_queue(run_crm_mass_emailer_run_queued=run)
-                response = app.test_client().post("/crm/mass-emailer", json=options)
-                self.assertEqual(response.status_code, 202)
-                self.assertTrue(captured["task_arguments"]["retry_errors"])
-                self.assertIn("Includes previous errors", captured["details"])
-                captured["fn"]()
-                self.assertTrue(run.call_args.kwargs["retry_errors"])
-
-    def test_scheduled_repeats_preserve_both_controls_for_processing_and_scanner(self):
-        for endpoint in ("/crm/process", "/crm/mass-emailer"):
-            with self.subTest(endpoint=endpoint):
-                app, captured = self._app_with_captured_queue()
-                response = app.test_client().post(endpoint, json={
-                    "advanced_mode": "scheduled_repeat", "scheduled_time": "2026-11-16T15:00:00",
-                    "repeat_interval_minutes": 30,
-                })
-                self.assertEqual(response.status_code, 202)
-                self.assertEqual(captured["queue_mode"], "repeat")
-                self.assertEqual(captured["scheduled_for"], "2026-11-16T15:00:00")
-                self.assertEqual(captured["repeat_interval_minutes"], 30)
-                self.assertIn("Scheduled for", captured["advanced_summary"])
-                self.assertIn("Repeat every 30 minutes", captured["advanced_summary"])
-                signature = captured["automation_signature"]
-                self.assertEqual(signature["advanced_mode"], "scheduled_repeat")
-                self.assertEqual(signature["scheduled_time"], captured["scheduled_for"])
-                self.assertEqual(signature["repeat_interval_minutes"], 30)
+        self.assertEqual(captured["scheduled_for"], "2026-11-16T15:00:00")
+        self.assertEqual(captured["repeat_interval_minutes"], 30)
+        self.assertIn("Scheduled for", captured["advanced_summary"])
+        self.assertIn("Repeat every 30 minutes", captured["advanced_summary"])
+        signature = captured["automation_signature"]
+        self.assertEqual(signature["advanced_mode"], "scheduled_repeat")
+        self.assertEqual(signature["scheduled_time"], captured["scheduled_for"])
+        self.assertEqual(signature["repeat_interval_minutes"], 30)
 
     def test_scheduled_repeat_keeps_zero_interval(self):
         app, captured = self._app_with_captured_queue()
-        response = app.test_client().post("/crm/mass-emailer", json={
+        response = app.test_client().post("/crm/process", json={
             "advanced_mode": "scheduled_repeat", "scheduled_time": "2026-11-16T15:00:00", "repeat_interval_minutes": 0,
         })
         self.assertEqual(response.status_code, 202)
@@ -132,6 +92,47 @@ class WorkRouteScheduleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         self.assertEqual(captured["queue_mode"], "scheduled")
         self.assertEqual(captured["scheduled_for"], "2026-08-07T08:30:00")
+
+    def test_lunch_and_rush_accept_weekly_routines_with_saved_action_arguments(self):
+        for endpoint, task_type, days, clock in (
+            ("/slack/lunch", "communications.slack_lunch", [1, 2, 3, 4, 5], "13:00"),
+            ("/crm/process/rush", "crm.processing", [7, 1, 2, 3, 4, 5], "11:00"),
+        ):
+            with self.subTest(endpoint=endpoint):
+                app, captured = self._app_with_captured_queue()
+                response = app.test_client().post(endpoint, json={
+                    "advanced_mode": "routine",
+                    "routine_schedule": {"frequency": "weekly", "time": clock, "weekdays": days},
+                    "order_goods_enabled": True,
+                })
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(captured["queue_mode"], "routine")
+                self.assertEqual(captured["task_type"], task_type)
+                self.assertEqual(captured["routine_schedule"], {
+                    "frequency": "weekly", "time": clock, "weekdays": sorted(days),
+                })
+                self.assertNotIn("routine_schedule", captured["task_arguments"])
+                if task_type == "crm.processing":
+                    self.assertEqual(captured["task_arguments"]["processing_filter"], "rush")
+                    self.assertTrue(captured["task_arguments"]["order_goods_enabled"])
+
+    def test_invalid_routine_requests_never_queue_an_immediate_run(self):
+        app, captured = self._app_with_captured_queue()
+        client = app.test_client()
+        for endpoint in ("/work/in", "/crm/process"):
+            for schedule in (None, {"frequency": "weekly", "time": "13:00", "weekdays": []},
+                             {"frequency": "daily", "time": "25:00"}):
+                with self.subTest(endpoint=endpoint, schedule=schedule):
+                    response = client.post(endpoint, json={"advanced_mode": "routine", "routine_schedule": schedule})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(captured, {})
+
+    def test_removed_scanner_routes_do_not_queue_work(self):
+        app, captured = self._app_with_captured_queue()
+        client = app.test_client()
+        for route in ("/crm/mass-emailer", "/crm/mass-emailer/scan", "/crm/mass-emailer/retry-order"):
+            self.assertEqual(client.post(route).status_code, 404)
+        self.assertEqual(captured, {})
 
     def test_lunch_accepts_scheduled_queue_controls(self):
         app, captured = self._app_with_captured_queue()

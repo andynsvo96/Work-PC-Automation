@@ -31,7 +31,7 @@ class ParallelOrderRequestTests(unittest.TestCase):
                 self.assertTrue(clone.call_args.kwargs.get('rebuild'))
                 self.assertEqual(clone.call_args.kwargs['pool_name'],'queue_crm')
 
-    def test_scanner_dispatch_preserves_its_authenticated_salesforce_worker_profile(self):
+    def test_order_action_dispatch_preserves_its_authenticated_salesforce_worker_profile(self):
         with mock.patch.object(server, 'resolve_existing_automation_profile_path', side_effect=lambda path:path), \
                 mock.patch('crm_validate_address._clone_profile_for_worker', return_value=(None,'isolated-profile')) as clone, \
                 mock.patch('crm_validate_address._worker_profile_path', return_value='slack-profile'), \
@@ -62,12 +62,12 @@ class ParallelOrderRequestTests(unittest.TestCase):
                      {"task_type": "address_validator", "task_arguments": {"order_id": "1000001"}}):
             self.assertIsNone(parallel_order_request(task))
 
-    def test_legacy_explicit_orders_supported_but_sheet_edits_and_batches_are_barriers(self):
-        task = {"task_type": "crm.sheet_scanner_order", "task_arguments": {
+    def test_explicit_orders_supported_but_batches_and_repeats_are_barriers(self):
+        task = {"task_type": "crm.order_action", "task_arguments": {
             "order_id": "1000001", "process": "copyright_reachout", "reason": "Reason"}}
         self.assertEqual(parallel_order_request(task)["automation_key"], "copyright_reachout")
-        task["task_arguments"]["delete_sheet_row"] = True
-        self.assertIsNone(parallel_order_request(task))
+        for mode in ("repeat", "routine"):
+            self.assertIsNone(parallel_order_request({**task, "queue_mode": mode}))
         self.assertIsNone(parallel_order_request({"task_type": "crm.address_validator", "task_arguments": {
             "order_id": "1000001", "action": "validate_batch"}}))
         self.assertIsNone(parallel_order_request({"task_type": "crm.order_goods", "task_arguments": {
@@ -350,7 +350,7 @@ class ParallelQueueTests(unittest.TestCase):
             self.assertEqual(server.get_crm_extension_order_status_payload("1000002")["runtime"]["lastMessage"], "Second running")
             self.assertEqual(client.get("/api/extension/bridge/process-order/status?order_id=report").status_code, 409)
 
-    def test_scanner_slots_reuse_the_salesforce_profiles_configured_in_settings(self):
+    def test_order_action_slots_reuse_the_salesforce_profiles_configured_in_settings(self):
         import sys
         if server.WORKERS_DIR not in sys.path:
             sys.path.insert(0, server.WORKERS_DIR)

@@ -5,7 +5,7 @@
 This file applies to the entire repository. Work PC Automation is a Windows/macOS
 Flask dashboard with Selenium workers and the Manifest V3 CRM Order Assistant
 Chrome extension. It covers CRM/Salesforce workflows, SanMar stock purchasing,
-Paycom time tracking, Slack messages, Google Sheets scanning, and private remote
+Paycom time tracking, Slack messages, and private remote
 controls. Some extension editing and ordering actions run natively without the app.
 Read `README.md` first and inspect the relevant implementation and tests before
 changing behavior. Some documents under `docs/` describe earlier designs; current
@@ -61,6 +61,9 @@ startup, remote-access, or clipboard changes.
 - Preserve combined schedule/repeat timing: initial scheduling accepts a later
   time today, long runs skip elapsed intervals without catch-up, and a zero-minute
   repeat waits for the initial schedule before repeating after each finish.
+- Daily and weekly Routine entries share worker locks with Manual tasks. Keep
+  clearing, sorting, and active-entry removal scoped to the selected queue view.
+  Routines skip missed occurrences after restart and pause after interruption.
 - Follow the existing worker subprocess/result contract. Use shared result helpers
   and runtime paths, retaining `success`, `message`, and workflow-specific details.
 

@@ -69,7 +69,8 @@ import config as config_module
 from m6_posting import M6PostingError, get_m6_posting_enabled, set_m6_posting_enabled
 from node_preferences import load_node_preferences, update_node_preferences
 from platform_runtime import get_platform_snapshot, normalize_os_name, resolve_worker_count
-from queue_order_work import parallel_order_request, SCANNER_WORKFLOWS
+from queue_order_work import parallel_order_request, ORDER_ACTION_WORKFLOWS
+from routine_schedule import next_routine_occurrence, normalize_routine_schedule, routine_schedule_label
 from profile_setup_autofill import (
     ChromeProfileInUseError,
     open_and_prefill_setup_profile,
@@ -152,7 +153,7 @@ CRM_SHIPPING_BYPASSER_SCRIPT = os.path.join(WORKERS_DIR, "crm_shipping_bypasser.
 CRM_REORDER_SCRIPT = os.path.join(WORKERS_DIR, "crm_reorder.py")
 CRM_PUSH_BACK_SCRIPT = os.path.join(WORKERS_DIR, "crm_push_back.py")
 CRM_AUTO_SPLITTER_SCRIPT = os.path.join(WORKERS_DIR, "crm_auto_splitter.py")
-CRM_MASS_EMAILER_SCRIPT = os.path.join(WORKERS_DIR, "crm_copyright_cancel.py")
+CRM_ORDER_ACTION_SCRIPT = os.path.join(WORKERS_DIR, "crm_copyright_cancel.py")
 CRM_QUEUE_ORDER_SCRIPT = os.path.join(WORKERS_DIR, "crm_queue_order.py")
 CRM_STOCK_ISSUE_EXTENSION_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_extension.py")
 CRM_STOCK_ISSUE_COLOR_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_color.py")
@@ -175,7 +176,7 @@ BROWSER_WORKER_FILENAMES = frozenset(
         os.path.basename(CRM_REORDER_SCRIPT),
         os.path.basename(CRM_PUSH_BACK_SCRIPT),
         os.path.basename(CRM_AUTO_SPLITTER_SCRIPT),
-        os.path.basename(CRM_MASS_EMAILER_SCRIPT),
+        os.path.basename(CRM_ORDER_ACTION_SCRIPT),
         os.path.basename(CRM_QUEUE_ORDER_SCRIPT),
         os.path.basename(CRM_STOCK_ISSUE_EXTENSION_SCRIPT),
         os.path.basename(CRM_STOCK_ISSUE_COLOR_SCRIPT),
@@ -247,12 +248,14 @@ CRM_SHIPPING_BYPASSER_EXTRA_ORDER_TIMEOUT_SECONDS = int(
 CRM_STATE_FILE = state_file("crm_state.json")
 CRM_ADDRESS_STATE_FILE = state_file("crm_address_validator_state.json")
 CRM_PROCESSING_STATE_FILE = state_file("crm_processing_state.json")
-CRM_MASS_EMAILER_STATE_FILE = state_file("crm_mass_emailer_state.json")
 SALESFORCE_WORKER_SETUP_STATE_FILE = state_file("salesforce_worker_setup_state.json")
 CRM_SHARED_MAX_PARALLEL_WORKERS = 8
 CRM_ORDER_GOODS_MAX_PARALLEL_WORKERS = CRM_SHARED_MAX_PARALLEL_WORKERS
 CRM_ADDRESS_REPORT_MAX_ITEMS = 500
-CRM_MASS_EMAILER_TIMEOUT_SECONDS = 2 * 60 * 60
+CRM_ORDER_ACTION_TIMEOUT_SECONDS = 2 * 60 * 60
+# Reuse authenticated profiles created by older app versions.
+SALESFORCE_ORDER_PROFILE_POOL = "sheet_scanner_crm"
+SALESFORCE_SLACK_PROFILE_POOL = "sheet_scanner_slack"
 REMOTE_ACCESS_MODE = str(getattr(config_module, "AUTOMATION_REMOTE_ACCESS_MODE", "local") or "local").strip().lower()
 if REMOTE_ACCESS_MODE not in {"local", "tailscale"}:
     REMOTE_ACCESS_MODE = "local"
@@ -319,8 +322,6 @@ crm_extension_order_runtime = {
     "lastSuccess": None,
     "steps": [],
 }
-crm_mass_emailer_state_lock = threading.Lock()
-crm_mass_emailer_runtime_lock = threading.Lock()
 salesforce_worker_setup_state_lock = threading.Lock()
 automation_process_lock = threading.RLock()
 auto_clock_timer = None
@@ -470,23 +471,6 @@ crm_auto_splitter_runtime = {
     "minimumTabs": 10,
     "parallelWorkers": 1,
     "lastMessage": "No Auto Splitter runs yet.",
-    "lastSuccess": None,
-    "dryRun": True,
-    "payload": None,
-}
-crm_mass_emailer_runtime = {
-    "running": False,
-    "startedAt": None,
-    "completedAt": None,
-    "lastAction": None,
-    "orderCount": 0,
-    "failureCount": 0,
-    "skippedCount": 0,
-    "currentOrderIndex": 0,
-    "totalOrderCount": 0,
-    "parallelWorkers": 1,
-    "currentStage": None,
-    "lastMessage": "No Sheets Scanner runs yet.",
     "lastSuccess": None,
     "dryRun": True,
     "payload": None,
@@ -2011,6 +1995,9 @@ def _automation_queue_seconds_until(iso_value):
 def _automation_queue_idle_message(task):
     mode = str(task.get("queue_mode") or "").strip().lower()
     seconds = _automation_queue_seconds_until(task.get("next_run_at"))
+    if mode == "routine":
+        next_at = _automation_queue_parse_datetime(task.get("next_run_at"))
+        return f"Next routine run {next_at.strftime('%a, %b %d at %I:%M %p')}." if next_at else "Waiting for the next routine run."
     if mode == "repeat" and task.get("idle_reason") != "scheduled_wait":
         if seconds is None:
             return "Idle between repeat runs."
@@ -2089,98 +2076,6 @@ def _automation_queue_live_status(task):
     if target_order_id:
         live["targetOrderId"] = str(target_order_id)
     return live
-
-
-def _sheet_scanner_queue_report_from_history_entry(entry):
-    if not isinstance(entry, dict):
-        return {}
-    details = entry.get("order_details") if isinstance(entry.get("order_details"), list) else []
-    return {
-        "timestamp": entry.get("timestamp"),
-        "success": bool(entry.get("success")),
-        "message": str(entry.get("message") or ""),
-        "order_count": max(0, int(_safe_float(entry.get("order_count"), 0))),
-        "failure_count": max(0, int(_safe_float(entry.get("failure_count"), 0))),
-        "order_details": [dict(row) for row in details if isinstance(row, dict)],
-    }
-
-
-def _sheet_scanner_queue_report_for_task(task):
-    if str((task or {}).get("task_type") or "") != "crm.mass_emailer":
-        return {}
-    try:
-        history = load_crm_mass_emailer_state().get("run_history") or []
-    except Exception:
-        return {}
-    message = str((task or {}).get("message") or "").strip()
-    exact = [row for row in history if str(row.get("message") or "").strip() == message]
-    candidates = exact or history
-    if not candidates:
-        return {}
-    completed_at = _automation_queue_parse_datetime((task or {}).get("completed_at"))
-    if completed_at:
-        def _distance(row):
-            stamp = _automation_queue_parse_datetime(row.get("timestamp"))
-            return abs((stamp - completed_at).total_seconds()) if stamp else float("inf")
-        candidates = sorted(candidates, key=_distance)
-    return _sheet_scanner_queue_report_from_history_entry(candidates[0])
-
-
-def _sheet_scanner_report_row_key(row):
-    row_number = max(0, int(_safe_float((row or {}).get("row_number"), 0)))
-    if row_number:
-        return ("row", row_number)
-    return (
-        "order",
-        str((row or {}).get("order_id") or ""),
-        str((row or {}).get("process") or (row or {}).get("outcome") or ""),
-    )
-
-
-def _merge_sheet_scanner_retry_report(original_report, retry_report):
-    original = original_report if isinstance(original_report, dict) else {}
-    retry = retry_report if isinstance(retry_report, dict) else {}
-    retry_rows = {
-        _sheet_scanner_report_row_key(row): row
-        for row in (retry.get("order_details") or [])
-        if isinstance(row, dict)
-    }
-    combined = []
-    for source in original.get("order_details") or []:
-        if not isinstance(source, dict):
-            continue
-        row = dict(source)
-        if bool(row.get("success")):
-            row["retry_status"] = str(row.get("retry_status") or "Initially successful")
-            combined.append(row)
-            continue
-        retry_row = retry_rows.get(_sheet_scanner_report_row_key(row))
-        row["original_error"] = str(row.get("message") or "")
-        if retry_row and bool(retry_row.get("success")):
-            row.update(dict(retry_row))
-            row["success"] = True
-            row["status"] = "Retried successfully"
-            row["retry_status"] = "Retried successfully"
-        elif retry_row:
-            row.update(dict(retry_row))
-            row["success"] = False
-            row["status"] = "Retry failed"
-            row["retry_status"] = "Retry failed"
-        else:
-            row["success"] = False
-            row["status"] = "Retry failed"
-            row["retry_status"] = "Retry failed"
-            row["message"] = "The retry did not return a result for this failed row."
-        combined.append(row)
-    return {
-        "timestamp": retry.get("timestamp"),
-        "success": bool(retry.get("success")),
-        "message": str(retry.get("message") or ""),
-        "order_count": sum(1 for row in combined if row.get("success")),
-        "failure_count": sum(1 for row in combined if not row.get("success")),
-        "order_details": combined,
-        "is_retry_report": True,
-    }
 
 
 _STOCK_ISSUE_EXTENSION_STAGE_LABELS = {
@@ -2293,106 +2188,102 @@ def _automation_queue_result_context(task, ok, message):
             "original_arguments": dict(original_arguments or {}),
             "report": latest_report,
         }
-    if task_type != "crm.mass_emailer":
-        if existing.get("retrying") and task_type != "crm.reorder" and "worker_result_payload" not in task:
-            return {
-                **existing,
-                "retrying": False,
-                "retry_completed": True,
-            }
-        status_fn = (task or {}).get("status_fn")
-        if "worker_result_payload" in task:
-            status_fn = lambda: {"runtime": {"payload": task["worker_result_payload"]}}
-        try:
-            status_payload = status_fn() if callable(status_fn) else {}
-        except Exception:
-            status_payload = {}
-        runtime = status_payload.get("runtime") if isinstance(status_payload, dict) else {}
-        runtime = runtime if isinstance(runtime, dict) else {}
-        result_payload = runtime.get("payload") if isinstance(runtime.get("payload"), dict) else {}
-        if not result_payload and isinstance(status_payload, dict):
-            result_payload = status_payload
-        if task_type in {"crm.stock_issue_extension", "crm.stock_issue_color", "crm.stock_issue_size"} and result_payload:
-            suggestion_type = "color" if task_type == "crm.stock_issue_color" else "size" if task_type == "crm.stock_issue_size" else ""
-            process_key = f"stock_issue_{suggestion_type}" if suggestion_type else "stock_issue_extension"
-            workflow_label = f"Stock Issue - Suggest Different {suggestion_type.title()}" if suggestion_type else "Stock Issue - Extension Required"
-            failure_message = _stock_issue_extension_failure_message(result_payload, message, workflow_label)
-            task_arguments = (task or {}).get("task_arguments") or (task or {}).get("arguments") or {}
-            task_arguments = task_arguments if isinstance(task_arguments, dict) else {}
-            order_id = str(
-                result_payload.get("order_id")
-                or task_arguments.get("order_id")
-                or ""
-            ).strip()
-            failed_stage = str(result_payload.get("failed_stage") or "").strip()
-            order_details = []
-            if not ok:
-                order_details.append(
-                    {
-                        "order_id": order_id,
-                        "success": False,
-                        "status": "Failed",
-                        "process": process_key,
-                        "outcome": failed_stage or "failed",
-                        "function_label": _STOCK_ISSUE_EXTENSION_STAGE_LABELS.get(
-                            failed_stage, failed_stage.replace("_", " ").title()
-                        )
-                        or workflow_label,
-                        "message": failure_message,
-                        "activity": dict(result_payload.get("activity") or {}),
-                    }
-                )
-            return {
-                **existing,
-                process_key: dict(result_payload),
-                "report": {
-                    "success": bool(ok),
-                    "message": str(message or result_payload.get("message") or "") if ok else failure_message,
-                    "order_details": order_details,
-                },
-            }
-        order_details = []
-        if task_type == "crm.shipping_bypasser":
-            order_details = result_payload.get("order_details")
-            if not isinstance(order_details, list):
-                order_details = _build_crm_shipping_bypasser_order_results(result_payload)
-        elif task_type == "crm.order_goods":
-            order_details = _build_crm_order_goods_order_results(result_payload)
-        elif task_type == "crm.product_separator":
-            order_details = _build_crm_product_separator_order_results(result_payload)
-        elif task_type == "crm.push_back":
-            order_details = _build_crm_push_back_order_results(result_payload)
-        elif task_type == "crm.address_validator":
-            order_details = _extract_crm_address_report(result_payload)
-        elif task_type == "crm.sheet_scanner_order":
-            order_details = _crm_mass_emailer_order_details_from_payload(result_payload)
-        elif task_type == "crm.auto_splitter":
-            order_details = result_payload.get("order_results") if isinstance(result_payload.get("order_results"), list) else []
-        elif task_type == "crm.reorder":
-            arguments = (task or {}).get("task_arguments") or {}
-            order_details = [_crm_reorder_order_result(arguments.get("order_id", ""), ok, message, result_payload)]
-        if result_payload or order_details:
-            return {
-                **existing,
-                "retrying": False, "retry_completed": bool(existing.get("retrying")),
-                "report": {
-                    "success": bool(ok),
-                    "message": str(message or result_payload.get("message") or ""),
-                    "order_details": [dict(row) for row in order_details if isinstance(row, dict)],
-                },
-            }
-        return existing or None
-    latest_report = _sheet_scanner_queue_report_for_task({**dict(task or {}), "message": message})
-    original_report = existing.get("original_report")
-    if isinstance(original_report, dict):
-        report = _merge_sheet_scanner_retry_report(original_report, latest_report)
+    if existing.get("retrying") and task_type != "crm.reorder" and "worker_result_payload" not in task:
         return {
             **existing,
             "retrying": False,
             "retry_completed": True,
-            "report": report,
         }
-    return {**existing, "report": latest_report}
+    status_fn = (task or {}).get("status_fn")
+    if "worker_result_payload" in task:
+        status_fn = lambda: {"runtime": {"payload": task["worker_result_payload"]}}
+    try:
+        status_payload = status_fn() if callable(status_fn) else {}
+    except Exception:
+        status_payload = {}
+    runtime = status_payload.get("runtime") if isinstance(status_payload, dict) else {}
+    runtime = runtime if isinstance(runtime, dict) else {}
+    result_payload = runtime.get("payload") if isinstance(runtime.get("payload"), dict) else {}
+    if not result_payload and isinstance(status_payload, dict):
+        result_payload = status_payload
+    if task_type in {"crm.stock_issue_extension", "crm.stock_issue_color", "crm.stock_issue_size"} and result_payload:
+        suggestion_type = "color" if task_type == "crm.stock_issue_color" else "size" if task_type == "crm.stock_issue_size" else ""
+        process_key = f"stock_issue_{suggestion_type}" if suggestion_type else "stock_issue_extension"
+        workflow_label = f"Stock Issue - Suggest Different {suggestion_type.title()}" if suggestion_type else "Stock Issue - Extension Required"
+        failure_message = _stock_issue_extension_failure_message(result_payload, message, workflow_label)
+        task_arguments = (task or {}).get("task_arguments") or (task or {}).get("arguments") or {}
+        task_arguments = task_arguments if isinstance(task_arguments, dict) else {}
+        order_id = str(
+            result_payload.get("order_id")
+            or task_arguments.get("order_id")
+            or ""
+        ).strip()
+        failed_stage = str(result_payload.get("failed_stage") or "").strip()
+        order_details = []
+        if not ok:
+            order_details.append(
+                {
+                    "order_id": order_id,
+                    "success": False,
+                    "status": "Failed",
+                    "process": process_key,
+                    "outcome": failed_stage or "failed",
+                    "function_label": _STOCK_ISSUE_EXTENSION_STAGE_LABELS.get(
+                        failed_stage, failed_stage.replace("_", " ").title()
+                    )
+                    or workflow_label,
+                    "message": failure_message,
+                    "activity": dict(result_payload.get("activity") or {}),
+                }
+            )
+        return {
+            **existing,
+            process_key: dict(result_payload),
+            "report": {
+                "success": bool(ok),
+                "message": str(message or result_payload.get("message") or "") if ok else failure_message,
+                "order_details": order_details,
+            },
+        }
+    order_details = []
+    if task_type == "crm.shipping_bypasser":
+        order_details = result_payload.get("order_details")
+        if not isinstance(order_details, list):
+            order_details = _build_crm_shipping_bypasser_order_results(result_payload)
+    elif task_type == "crm.order_goods":
+        order_details = _build_crm_order_goods_order_results(result_payload)
+    elif task_type == "crm.product_separator":
+        order_details = _build_crm_product_separator_order_results(result_payload)
+    elif task_type == "crm.push_back":
+        order_details = _build_crm_push_back_order_results(result_payload)
+    elif task_type == "crm.address_validator":
+        order_details = _extract_crm_address_report(result_payload)
+    elif task_type == "crm.order_action":
+        order_details = [{
+            "order_id": _automation_queue_order_id(task),
+            "process": (task.get("task_arguments") or {}).get("process"),
+            "function_label": task.get("label"),
+            "success": bool(ok),
+            "status": "Success" if ok else "Failed",
+            "message": str(message),
+            "duration_seconds": result_payload.get("duration_seconds"),
+        }]
+    elif task_type == "crm.auto_splitter":
+        order_details = result_payload.get("order_results") if isinstance(result_payload.get("order_results"), list) else []
+    elif task_type == "crm.reorder":
+        arguments = (task or {}).get("task_arguments") or {}
+        order_details = [_crm_reorder_order_result(arguments.get("order_id", ""), ok, message, result_payload)]
+    if result_payload or order_details:
+        return {
+            **existing,
+            "retrying": False, "retry_completed": bool(existing.get("retrying")),
+            "report": {
+                "success": bool(ok),
+                "message": str(message or result_payload.get("message") or ""),
+                "order_details": [dict(row) for row in order_details if isinstance(row, dict)],
+            },
+        }
+    return existing or None
 
 
 def _enrich_automation_queue_reports(payload):
@@ -2416,15 +2307,6 @@ def _enrich_automation_queue_reports(payload):
             rows = _saved_shipping_bypasser_report_rows(task, shipping_history)
             if rows:
                 task["result_context"] = {**context, "report": {**report, "order_details": rows}}
-            continue
-        if task_type != "crm.mass_emailer":
-            continue
-        context = dict(task.get("result_context") or {})
-        if not isinstance(context.get("report"), dict) or not context.get("report", {}).get("order_details"):
-            report = _sheet_scanner_queue_report_for_task(task)
-            if report:
-                context["report"] = report
-        task["result_context"] = context
     return payload
 
 
@@ -2541,14 +2423,14 @@ def _concise_automation_failure_message(task, message=""):
     candidates.append(str(message or "").strip())
     generic_patterns = (
         r"\bneeds? attention\b",
-        r"^(?:automation|order|task|run|processing|sheets scanner) (?:failed|error)\.?$",
+        r"^(?:automation|order|task|run|processing) (?:failed|error)\.?$",
         r"^(?:failed|error)\.?$",
     )
     for candidate in candidates:
         if not candidate or any(re.search(pattern, candidate, re.IGNORECASE) for pattern in generic_patterns):
             continue
         candidate = re.sub(
-            r"^(?:sheet scanner order|automation|order|task|run) failed:\s*",
+            r"^(?:automation|order|task|run) failed:\s*",
             "",
             candidate,
             flags=re.IGNORECASE,
@@ -2595,7 +2477,7 @@ _RETRYABLE_SINGLE_ORDER_TASK_TYPES = frozenset(
         "crm.order_goods",
         "crm.product_separator",
         "crm.push_back",
-        "crm.sheet_scanner_order",
+        "crm.order_action",
         "crm.shipping_bypasser",
         "crm.reorder",
         "crm.sleeve_prints",
@@ -2616,6 +2498,7 @@ _AUTOMATION_QUEUE_STATE_FIELDS = frozenset("""
     run_count run_history activated_at started_at completed_at duration_seconds
     message success cancel_requested requested_client_os task_type task_arguments
     result_context execution_descriptor restart_interrupted restore_error worker_slot
+    routine_schedule remove_after_run
 """.split())
 
 
@@ -2668,10 +2551,9 @@ def _restore_automation_queue_callables(task):
         "crm.reorder_batch": (run_crm_reorder_batch_queued, get_crm_reorder_status_payload),
         "crm.push_back": (run_crm_push_back_run_queued, get_crm_push_back_status_payload),
         "crm.auto_splitter": (run_crm_auto_splitter_run_queued, get_crm_auto_splitter_status_payload),
-        "crm.mass_emailer": (run_crm_mass_emailer_run_queued, get_crm_mass_emailer_status_payload),
         "crm.processing": (run_crm_processing_run_queued, get_crm_processing_status_payload),
         "crm.extension_order": (run_crm_extension_order_run_queued, get_crm_extension_order_status_payload),
-        "crm.sheet_scanner_order": (run_crm_sheet_scanner_order_queued, get_crm_mass_emailer_status_payload),
+        "crm.order_action": (run_crm_order_action_queued, None),
     }
     descriptor = task.get("execution_descriptor")
     if descriptor:
@@ -2721,11 +2603,38 @@ def restore_automation_queue():
                 raise RuntimeError("Invalid saved automation queue; the state file has been preserved for recovery.")
             task = {key: value for key, value in saved.items() if key in _AUTOMATION_QUEUE_STATE_FIELDS}
             seen_ids.add(task["id"])
+            if task.get("remove_after_run"):
+                continue
             task["fn"], task["status_fn"] = None, None
+            if task.get("task_type") == "crm.sheet_scanner_order":
+                arguments = task["task_arguments"]
+                if not arguments.get("delete_sheet_row") and not arguments.get("sheet_row_number"):
+                    task["task_type"] = "crm.order_action"
+                    task["task_arguments"] = {
+                        key: value for key, value in arguments.items()
+                        if key not in {"delete_sheet_row", "sheet_row_number"}
+                    }
+            elif task.get("task_type") == "crm.processing":
+                task["task_arguments"].pop("mass_emailer_enabled", None)
+                original = (task.get("result_context") or {}).get("original_arguments")
+                if isinstance(original, dict):
+                    original.pop("mass_emailer_enabled", None)
             try:
                 task["fn"], task["status_fn"] = _restore_automation_queue_callables(task)
+                if task.get("queue_mode") == "routine":
+                    task["routine_schedule"] = normalize_routine_schedule(task.get("routine_schedule"))
+                    if task["status"] in {"queued", "idle"}:
+                        now = datetime.now()
+                        due_at = _automation_queue_parse_datetime(task.get("next_run_at"))
+                        if not due_at or due_at < now:
+                            due_at = next_routine_occurrence(task["routine_schedule"], now)
+                        task.update(status="idle", idle_reason="routine_wait", next_run_at=due_at.isoformat())
+                        task["message"] = _automation_queue_idle_message(task)
             except (KeyError, TypeError, ValueError):
-                task["restore_error"] = "The saved task cannot be restored safely. Review its original request before queuing it again."
+                if task.get("task_type") in {"crm.mass_emailer", "crm.sheet_scanner_order"}:
+                    task["restore_error"] = "Google Sheets scanning was removed. This saved task can no longer run."
+                else:
+                    task["restore_error"] = "The saved task cannot be restored safely. Review its original request before queuing it again."
             if task["status"] == "running":
                 task["restart_interrupted"] = True
                 previous_message = str(task.get("message") or "")
@@ -2766,7 +2675,7 @@ def _automation_queue_task_is_retryable_order(task):
     """Allow safe retries for unfinished communications and targeted CRM work."""
     if not isinstance(task, dict):
         return False
-    if task.get("restore_error"):
+    if task.get("restore_error") or task.get("queue_mode") == "routine":
         return False
     if str(task.get("status") or "").strip().lower() not in {"failed", "canceled"}:
         return False
@@ -2824,6 +2733,8 @@ def _automation_queue_task_payload(task):
         "details": task.get("details"),
         "status": task.get("status"),
         "queue_mode": task.get("queue_mode"),
+        "routine_schedule": task.get("routine_schedule"),
+        "remove_after_run": bool(task.get("remove_after_run")),
         "idle_reason": task.get("idle_reason"),
         "next_run_at": next_run_at,
         "next_run_seconds": _automation_queue_seconds_until(next_run_at),
@@ -2885,6 +2796,10 @@ def _automation_queue_duration_seconds(task):
         return None
 
 
+def _automation_queue_view(task):
+    return "routine" if task.get("queue_mode") == "routine" else "manual"
+
+
 def _automation_queue_snapshot_locked():
     running_tasks = []
     queued = []
@@ -2900,10 +2815,11 @@ def _automation_queue_snapshot_locked():
             idle.append(payload)
         else:
             history.append(payload)
-    for index, task in enumerate(queued, start=1):
-        task["position"] = index
-    for index, task in enumerate(idle, start=1):
-        task["position"] = len(queued) + index
+    positions = {"manual": 0, "routine": 0}
+    for task in queued + idle:
+        view = _automation_queue_view(task)
+        positions[view] += 1
+        task["position"] = positions[view]
     return {
         "success": True,
         "running": running_tasks[0] if running_tasks else None,
@@ -2977,7 +2893,7 @@ def _automation_queue_next_idle_wait_seconds_locked():
 
 
 def _automation_queue_append_run_history(task, ok, message, started_at, completed_at, duration_seconds):
-    if str(task.get("queue_mode") or "").strip().lower() != "repeat":
+    if task.get("queue_mode") not in {"repeat", "routine"}:
         return
     history = task.get("run_history") if isinstance(task.get("run_history"), list) else []
     history.insert(
@@ -3053,8 +2969,20 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
             task.pop("worker_result_payload", None)
             task.pop("worker_status_file", None)
             _automation_queue_append_run_history(task, ok, message, started_at, completed_at, task["duration_seconds"])
-            if canceled:
+            if task.get("remove_after_run"):
+                automation_queue_tasks.remove(task)
+            elif canceled:
                 task.update(status="canceled", success=False, cancel_requested=False)
+            elif task.get("queue_mode") == "routine":
+                if not ok and _automation_queue_result_requires_review(task, message):
+                    task.update(status="failed", next_run_at=None)
+                else:
+                    now = datetime.now()
+                    occurrence = _automation_queue_parse_datetime(task.get("next_run_at")) or now
+                    next_run_at = next_routine_occurrence(task["routine_schedule"], max(now, occurrence))
+                    task.update(status="idle", idle_reason="routine_wait", next_run_at=next_run_at.isoformat(),
+                                started_at=None, completed_at=None)
+                    task["message"] = _automation_queue_idle_message(task)
             elif str(task.get("queue_mode") or "").strip().lower() == "repeat" and not (
                 not ok and _automation_queue_result_requires_review(task, message)
             ):
@@ -3081,16 +3009,16 @@ def _queue_order_profiles(request_data, slot):
     if WORKERS_DIR not in sys.path:
         sys.path.insert(0, WORKERS_DIR)
     from crm_validate_address import _clone_profile_for_worker, _worker_profile_path
-    scanner = request_data["automation_key"] in SCANNER_WORKFLOWS
-    base = getattr(config_module, "PROCESSOR_PROFILE_DIR" if scanner else "CRM_PROFILE_DIR")
+    order_action = request_data["automation_key"] in ORDER_ACTION_WORKFLOWS
+    base = getattr(config_module, "PROCESSOR_PROFILE_DIR" if order_action else "CRM_PROFILE_DIR")
     base = resolve_existing_automation_profile_path(os.path.join(SCRIPT_DIR, base))
-    # CRM-only slots start with the current connection login. Scanner slots
+    # CRM-only slots start with the current connection login. Order-action slots
     # retain their own authenticated Salesforce session and setup ownership.
     _root, crm_profile = _clone_profile_for_worker(base, f"queue_{slot}", worker_slot=slot,
-                                                  pool_name="sheet_scanner_crm" if scanner else "queue_crm",
-                                                  rebuild=not scanner)
+                                                  pool_name=SALESFORCE_ORDER_PROFILE_POOL if order_action else "queue_crm",
+                                                  rebuild=not order_action)
     slack_base = resolve_existing_automation_profile_path(os.path.join(SCRIPT_DIR, "slack_chrome_profile"))
-    slack_pool = "sheet_scanner_slack" if scanner else "queue_slack"
+    slack_pool = SALESFORCE_SLACK_PROFILE_POOL if order_action else "queue_slack"
     slack_profile = _worker_profile_path(slack_pool, slot)
     if os.path.isdir(slack_base):
         _root, slack_profile = _clone_profile_for_worker(slack_base, f"queue_slack_{slot}",
@@ -3101,8 +3029,8 @@ def _queue_order_profiles(request_data, slot):
 def _persist_queue_order_result(task, request_data, ok, message, payload):
     automation = request_data["automation_key"]
     dry_run = bool(request_data.get("dry_run"))
-    if automation in SCANNER_WORKFLOWS:
-        _persist_crm_mass_emailer_run_result(ok, message, payload, dry_run=dry_run)
+    if automation in ORDER_ACTION_WORKFLOWS:
+        _record_crm_order_action_result(ok, message, payload)
     elif automation == "address_validator":
         _persist_crm_address_run_result(ok, message, payload, request_data["order_id"],
                                        request_data.get("shipping_filter") or "free", dry_run=dry_run)
@@ -3130,7 +3058,7 @@ def _run_queue_order_worker(task, request_data, slot):
             return _run_script(
                 CRM_QUEUE_ORDER_SCRIPT,
                 ["--request-json", json.dumps(request_data), "--profile-dir", crm_profile, "--result-file", result_path],
-                f"QueueWorker{slot}_{request_data['order_id']}", timeout=CRM_MASS_EMAILER_TIMEOUT_SECONDS,
+                f"QueueWorker{slot}_{request_data['order_id']}", timeout=CRM_ORDER_ACTION_TIMEOUT_SECONDS,
                 require_result=True, result_path=result_path, status_path=status_path, task_id=task["id"],
                 stop_requested_after=datetime.fromisoformat(task["started_at"]).timestamp(),
                 env_overrides={"SLACK_PROFILE_DIR": slack_profile, "SALESFORCE_WORKER_SLOT": str(slot),
@@ -3262,6 +3190,7 @@ def enqueue_automation(
     queue_mode=None,
     repeat_interval_minutes=None,
     scheduled_for=None,
+    routine_schedule=None,
     automation_signature=None,
     advanced_summary=None,
     task_type=None,
@@ -3274,7 +3203,7 @@ def enqueue_automation(
     if not callable(fn):
         return False, "Queued automation needs a callable task.", None
     mode = str(queue_mode or "normal").strip().lower()
-    if mode not in {"normal", "repeat", "scheduled"}:
+    if mode not in {"normal", "repeat", "scheduled", "routine"}:
         mode = "normal"
     interval_minutes = None
     if mode == "repeat":
@@ -3285,6 +3214,12 @@ def enqueue_automation(
         return False, "Scheduled queue task needs a valid time.", None
     if has_schedule and scheduled_dt <= datetime.now():
         return False, "Choose a scheduled time later today. Past times cannot be queued.", None
+    if mode == "routine":
+        try:
+            routine_schedule = normalize_routine_schedule(routine_schedule)
+        except ValueError as exc:
+            return False, str(exc), None
+        advanced_summary = " | ".join(filter(None, (routine_schedule_label(routine_schedule), advanced_summary)))
     _ensure_automation_queue_worker()
     now_iso = _automation_queue_now_iso()
     status = "queued"
@@ -3295,6 +3230,10 @@ def enqueue_automation(
         status = "idle"
         next_run_at = scheduled_dt.isoformat()
         idle_reason = "scheduled_wait"
+    elif mode == "routine":
+        status = "idle"
+        next_run_at = next_routine_occurrence(routine_schedule, datetime.now()).isoformat()
+        idle_reason = "routine_wait"
     task_label = str(label or "Automation Task")
     task = {
         "id": uuid.uuid4().hex,
@@ -3303,6 +3242,7 @@ def enqueue_automation(
         "details": str(details or "").strip() or None,
         "status": status,
         "queue_mode": mode,
+        "routine_schedule": routine_schedule if mode == "routine" else None,
         "idle_reason": idle_reason,
         "next_run_at": next_run_at,
         "repeat_interval_minutes": interval_minutes,
@@ -3334,7 +3274,8 @@ def enqueue_automation(
             automation_queue_tasks.remove(task)
             return False, automation_queue_persistence_error, None
         automation_queue_condition.notify_all()
-        position = sum(1 for item in automation_queue_tasks if item.get("status") == "queued")
+        position = sum(1 for item in automation_queue_tasks if item.get("status") == "queued"
+                       and _automation_queue_view(item) == _automation_queue_view(task))
         payload = _automation_queue_task_payload(task)
         payload["position"] = position if status == "queued" else None
     if status == "idle":
@@ -3385,36 +3326,17 @@ def retry_automation_queue_task(task_id):
     task_id = str(task_id or "").strip()
     if not task_id:
         return False, "Missing queue task ID."
-    retry_arguments = {
-        "action": "process_queue",
-        "dry_run": False,
-        "limit": None,
-        "retry_errors": True,
-    }
     with automation_queue_condition:
         task = next((row for row in automation_queue_tasks if str(row.get("id") or "") == task_id), None)
         if not task:
             return False, "Queue task was not found."
         if task.get("restore_error"):
             return False, task["restore_error"]
+        if task.get("queue_mode") == "routine":
+            return False, "Review the previous run before adding a new routine."
         existing_context = dict(task.get("result_context") or {})
         retry_count = max(0, int(_safe_float(existing_context.get("retry_count"), 0))) + 1
-        if task.get("status") == "failed" and task.get("task_type") == "crm.mass_emailer" and task.get("label") == "Sheets Scanner":
-            original_report = existing_context.get("report") or _sheet_scanner_queue_report_for_task(task)
-            if not isinstance(original_report, dict) or not original_report.get("order_details"):
-                return False, "The failed Sheets Scanner report is unavailable; retry was not started."
-            task["task_arguments"] = dict(retry_arguments)
-            task["fn"] = lambda: run_crm_mass_emailer_run_queued(**retry_arguments)
-            retry_context = {
-                "retry_count": retry_count,
-                "retrying": True,
-                "retry_completed": False,
-                "original_report": original_report,
-                "report": original_report,
-                "retry_requested_at": _automation_queue_now_iso(),
-            }
-            success_message = f"Retry {retry_count} queued in the original Sheets Scanner entry."
-        elif task.get("task_type") == "crm.reorder_batch":
+        if task.get("task_type") == "crm.reorder_batch":
             if not _automation_queue_task_is_retryable_order(task):
                 return False, "Only unfinished Reorder batches with explicit order IDs can be retried."
             report = existing_context.get("report") or {}
@@ -3502,6 +3424,8 @@ def cancel_all_automation_queue_tasks():
     canceled_count = 0
     with automation_queue_condition:
         for task in automation_queue_tasks:
+            if _automation_queue_view(task) != "manual":
+                continue
             status = task.get("status")
             if status in {"queued", "idle"}:
                 task["status"] = "canceled"
@@ -3529,6 +3453,22 @@ def cancel_all_automation_queue_tasks():
     return True, msg
 
 
+def _remove_queue_entries_locked(entries):
+    original = list(automation_queue_tasks)
+    removals = {task["id"] for task in entries if task["status"] != "running"}
+    running = [task for task in entries if task["status"] == "running" and not task.get("remove_after_run")]
+    for task in running:
+        task["remove_after_run"] = True
+    automation_queue_tasks[:] = [task for task in automation_queue_tasks if task["id"] not in removals]
+    if not _persist_automation_queue_locked():
+        automation_queue_tasks[:] = original
+        for task in running:
+            task.pop("remove_after_run", None)
+        return False
+    automation_queue_condition.notify_all()
+    return True
+
+
 def delete_automation_queue_task(task_id):
     task_id = str(task_id or "").strip()
     if not task_id:
@@ -3537,47 +3477,65 @@ def delete_automation_queue_task(task_id):
         task = next((item for item in automation_queue_tasks if item.get("id") == task_id), None)
         if not task:
             return False, "Queue task was not found."
-        if task.get("status") in {"queued", "running", "idle"}:
+        routine = _automation_queue_view(task) == "routine"
+        if not routine and task.get("status") in {"queued", "running", "idle"}:
             return False, "Only finished or failed tasks can be deleted. Cancel active tasks instead."
-        automation_queue_tasks.remove(task)
-        if not _persist_automation_queue_locked():
+        if not _remove_queue_entries_locked([task]):
             return False, automation_queue_persistence_error
-        automation_queue_condition.notify_all()
+        if routine and task.get("remove_after_run"):
+            return True, f"{task.get('label')} will be removed after its current run finishes."
     return True, f"Deleted {task.get('label')} from queue activity."
+
+
+def clear_automation_queue(view):
+    if view not in ("manual", "routine"):
+        return False, "Choose the Manual or Routine queue to clear."
+    with automation_queue_condition:
+        entries = [task for task in automation_queue_tasks if _automation_queue_view(task) == view]
+        if not _remove_queue_entries_locked(entries):
+            return False, automation_queue_persistence_error
+        running = any(task.get("remove_after_run") for task in entries)
+    message = f"{view.title()} queue cleared."
+    if running:
+        message = f"{view.title()} queue cleared. Active entries will be removed when their current runs finish."
+    return True, message
 
 
 def clear_finished_automation_queue_tasks():
     with automation_queue_condition:
-        before = len(automation_queue_tasks)
-        automation_queue_tasks[:] = [
+        entries = [
             task for task in automation_queue_tasks
-            if task.get("status") in {"queued", "running", "idle"}
+            if _automation_queue_view(task) == "manual" and task.get("status") not in {"queued", "running", "idle"}
         ]
-        removed = before - len(automation_queue_tasks)
-        if not _persist_automation_queue_locked():
+        if not _remove_queue_entries_locked(entries):
             return False, automation_queue_persistence_error
-        automation_queue_condition.notify_all()
+        removed = len(entries)
     return True, f"Cleared {removed} finished queue entr{'y' if removed == 1 else 'ies'}."
 
 
-def reorder_automation_queue(task_ids):
+def reorder_automation_queue(task_ids, view="manual"):
     desired = [str(value or "").strip() for value in (task_ids if isinstance(task_ids, list) else [])]
     desired = [value for value in desired if value]
     with automation_queue_condition:
-        queued = [task for task in automation_queue_tasks if task.get("status") == "queued"]
+        if view not in ("manual", "routine"):
+            return False, "Choose the Manual or Routine queue to reorder.", _automation_queue_snapshot_locked()
+        queued = [task for task in automation_queue_tasks if task.get("status") == "queued"
+                  and _automation_queue_view(task) == view]
         queued_by_id = {task.get("id"): task for task in queued}
-        reordered = [queued_by_id[task_id] for task_id in desired if task_id in queued_by_id]
+        reordered = [queued_by_id[task_id] for task_id in dict.fromkeys(desired) if task_id in queued_by_id]
         reordered_ids = {task.get("id") for task in reordered}
         reordered.extend([task for task in queued if task.get("id") not in reordered_ids])
         queue_iter = iter(reordered)
         rebuilt = []
         for task in automation_queue_tasks:
-            if task.get("status") == "queued":
+            if task.get("id") in queued_by_id:
                 rebuilt.append(next(queue_iter))
             else:
                 rebuilt.append(task)
+        original = list(automation_queue_tasks)
         automation_queue_tasks[:] = rebuilt
         if not _persist_automation_queue_locked():
+            automation_queue_tasks[:] = original
             return False, automation_queue_persistence_error, _automation_queue_snapshot_locked()
         automation_queue_condition.notify_all()
         payload = _automation_queue_snapshot_locked()
@@ -3737,10 +3695,6 @@ def force_stop_automation():
         if crm_auto_splitter_runtime.get("running"):
             crm_auto_splitter_runtime["lastMessage"] = "Force stop requested by user."
             crm_auto_splitter_runtime["lastSuccess"] = False
-    with crm_mass_emailer_runtime_lock:
-        if crm_mass_emailer_runtime.get("running"):
-            crm_mass_emailer_runtime["lastMessage"] = "Force stop requested by user."
-            crm_mass_emailer_runtime["lastSuccess"] = False
     with crm_processing_runtime_lock:
         if crm_processing_runtime.get("running"):
             crm_processing_runtime["lastMessage"] = "Force stop requested by user."
@@ -6239,7 +6193,7 @@ CRM_PROCESSING_FILTERS = ("rush", "free", "all", "813", "high_value", "custom")
 CRM_PROCESSING_REPORT_FILTERS = CRM_PROCESSING_FILTERS + ("all_reports",)
 CRM_PROCESSING_REPORT_STEPS = (
     "auto_process",
-    "mass_emailer",
+    "order_action",
     "address_validator_batch",
     "product_separator",
     "auto_splitter",
@@ -6440,8 +6394,8 @@ def _apply_crm_processing_mode_preferences_to_state(state, processing_filter=Non
 def _crm_processing_step_label(step_key):
     if step_key == "auto_process":
         return "Auto-Process"
-    if step_key == "mass_emailer":
-        return "Sheets Scanner"
+    if step_key == "order_action":
+        return "Cancel / Reachout"
     if step_key == "address_validator_batch":
         return "Address Validator (Batch)"
     if step_key == "product_separator":
@@ -6640,7 +6594,6 @@ def _default_crm_processing_state():
         "last_step_results": [],
         "total_runs": 0,
         "run_history": [],
-        "report_sheet_scanner_available": True,
         "report_tracking_started_at": None,
         "report_totals": {},
         "report_daily": {},
@@ -6881,7 +6834,7 @@ def _normalize_crm_processing_step_results(items):
         if not isinstance(item, dict):
             continue
         step_key = str(item.get("key") or "").strip()
-        if step_key not in {"auto_process", "mass_emailer", "address_validator_batch", "product_separator", "auto_splitter", "stock_unlocker", "order_goods", "shipping_bypasser", "push_back"}:
+        if step_key not in {"auto_process", "order_action", "address_validator_batch", "product_separator", "auto_splitter", "stock_unlocker", "order_goods", "shipping_bypasser", "push_back"}:
             continue
         metrics = _crm_processing_infer_step_metrics(item)
         cleaned.append(
@@ -6977,48 +6930,6 @@ def _crm_processing_report_from_history(history):
             _add_crm_processing_report_step(totals, result)
             _add_crm_processing_report_step(day_rows, result)
     return totals, daily, tracking_started_at
-
-
-def _crm_processing_sheet_scanner_history_results():
-    if not os.path.exists(CRM_MASS_EMAILER_STATE_FILE):
-        return []
-    try:
-        with open(CRM_MASS_EMAILER_STATE_FILE, "r", encoding="utf-8-sig") as handle:
-            state = json.load(handle)
-    except Exception:
-        return []
-    history = state.get("run_history") if isinstance(state, dict) and isinstance(state.get("run_history"), list) else []
-    results = []
-    for entry in reversed(history[:20]):
-        if not isinstance(entry, dict):
-            continue
-        action = str(entry.get("action") or "process_queue").strip().lower()
-        if action in {"scan", "scan_sheet"} or bool(entry.get("dry_run")):
-            continue
-        timestamp = str(entry.get("timestamp") or "").strip()
-        try:
-            datetime.fromisoformat(timestamp)
-        except Exception:
-            continue
-        successful_count = max(0, int(_safe_float(entry.get("order_count"), 0)))
-        error_count = max(0, int(_safe_float(entry.get("failure_count"), 0)))
-        if not entry.get("success") and successful_count <= 0 and error_count <= 0:
-            error_count = 1
-        results.append(
-            (
-                timestamp,
-                {
-                    "key": "mass_emailer",
-                    "success": bool(entry.get("success")),
-                    "order_count": successful_count + error_count,
-                    "successful_order_count": successful_count,
-                    "error_count": error_count,
-                    "duration_seconds": _normalize_duration_seconds(entry.get("duration_seconds")),
-                    "message": str(entry.get("message") or ""),
-                },
-            )
-        )
-    return results
 
 
 def _normalize_crm_processing_report_daily(raw_daily):
@@ -7202,7 +7113,6 @@ def load_crm_processing_state():
     loaded_expanded_modes_available = False
     loaded_has_processing_report = False
     loaded_has_processing_report_modes = False
-    loaded_has_sheet_scanner_report = False
     if os.path.exists(CRM_PROCESSING_STATE_FILE):
         try:
             with open(CRM_PROCESSING_STATE_FILE, "r", encoding="utf-8-sig") as f:
@@ -7215,12 +7125,12 @@ def load_crm_processing_state():
                 loaded_has_processing_report_modes = (
                     "report_mode_totals" in loaded and "report_mode_daily" in loaded
                 )
-                loaded_has_sheet_scanner_report = bool(loaded.get("report_sheet_scanner_available"))
                 state.update(loaded)
         except Exception as e:
             logger.warning("Could not read %s: %s", CRM_PROCESSING_STATE_FILE, e)
 
     state.pop("mass_emailer_enabled", None)
+    state.pop("report_sheet_scanner_available", None)
     state["stock_unlocker_enabled"] = _normalize_crm_processing_enabled(state.get("stock_unlocker_enabled"), default=True)
     state["address_validator_enabled"] = _normalize_crm_processing_enabled(state.get("address_validator_enabled"), default=True)
     state["product_separator_enabled"] = _normalize_crm_processing_enabled(state.get("product_separator_enabled"), default=True)
@@ -7291,10 +7201,6 @@ def load_crm_processing_state():
         state["report_mode_daily"] = _normalize_crm_processing_report_mode_daily(state.get("report_mode_daily"))
     else:
         state["report_mode_totals"], state["report_mode_daily"] = _crm_processing_report_modes_from_history(cleaned_history)
-    if not loaded_has_sheet_scanner_report:
-        for scanner_timestamp, scanner_result in _crm_processing_sheet_scanner_history_results():
-            _add_crm_processing_report_result_at(state, scanner_timestamp, scanner_result)
-    state["report_sheet_scanner_available"] = True
     tracking_started_at = str(state.get("report_tracking_started_at") or "").strip()
     state["report_tracking_started_at"] = tracking_started_at or None
     return state
@@ -10983,551 +10889,36 @@ def get_crm_auto_splitter_status_payload():
     }
 
 
-def _default_crm_mass_emailer_state():
-    return {
-        "last_run_timestamp": None,
-        "last_run_success": None,
-        "last_run_message": None,
-        "last_run_duration_seconds": None,
-        "last_action": "process_queue",
-        "last_order_count": 0,
-        "last_failure_count": 0,
-        "last_skipped_count": 0,
-        "last_parallel_workers": 1,
-        "last_order_ids": [],
-        "last_payload": None,
-        "total_runs": 0,
-        "total_orders_processed": 0,
-        "run_history": [],
-    }
-
-
-CRM_SHEET_SCANNER_RETRYABLE_PROCESSES = frozenset(
-    {
-        "copyright_cancel",
-        "content_violation_cancel",
-        "existing_designs_cancel",
-        "outside_limit_cancel",
-        "unresponsive_cancel",
-        "complicated_emb_to_hdd",
-        "oversize_emb_to_hdd",
-        "copyright_removal",
-        "copyright_reachout",
-    }
-)
-
-
-def ensure_crm_mass_emailer_state_file():
-    if os.path.exists(CRM_MASS_EMAILER_STATE_FILE):
-        return
-    _write_json_file_atomic(CRM_MASS_EMAILER_STATE_FILE, _default_crm_mass_emailer_state())
-
-
-def _normalize_crm_mass_emailer_action(value):
-    key = str(value or "").strip().lower()
-    if key in {"scan", "scan_sheet"}:
-        return "scan_sheet"
-    if key in {"process_order", "order"}:
-        return "process_order"
-    return "process_queue"
-
-
-def _crm_mass_emailer_sheet_function_label(row):
-    if not isinstance(row, dict):
-        return ""
-    for key in ("function_label", "sheet_function", "issue_type"):
-        value = str(row.get(key) or "").strip()
-        if value:
-            return value
-    process_key = str(row.get("process") or row.get("outcome") or "").strip()
-    if not process_key:
-        return ""
-    labels = {
-        "copyright_cancel": getattr(config_module, "COPYRIGHT_CANCEL_ISSUE_TYPE", "Copyright - Cancel"),
-        "content_violation_cancel": getattr(config_module, "CONTENT_VIOLATION_CANCEL_ISSUE_TYPE", "Content Violation - Cancel"),
-        "existing_designs_cancel": getattr(config_module, "EXISTING_DESIGNS_CANCEL_ISSUE_TYPE", "CANCEL - Existing Designs"),
-        "outside_limit_cancel": getattr(config_module, "OUTSIDE_LIMIT_CANCEL_ISSUE_TYPE", "CANCEL - Outside Limit"),
-        "unresponsive_cancel": getattr(config_module, "UNRESPONSIVE_CANCEL_ISSUE_TYPE", "CANCEL - Unresponsive"),
-        "complicated_emb_to_hdd": getattr(config_module, "COMPLICATED_EMB_ISSUE_TYPE", "Complicated EMB to HDD"),
-        "oversize_emb_to_hdd": getattr(config_module, "OVERSIZE_EMB_TO_HDD_ISSUE_TYPE", "Oversize EMB to HDD"),
-        "copyright_reachout": getattr(config_module, "COPYRIGHT_REACHOUT_ISSUE_TYPE", "Copyright - Reachout"),
-        "copyright_removal": getattr(config_module, "COPYRIGHT_REMOVAL_ISSUE_TYPE", "Copyright Removal"),
-        "auto_splitter": getattr(config_module, "AUTO_SPLITTER_ISSUE_TYPE", "Auto Splitter"),
-        "manual_stock_order": getattr(config_module, "MANUAL_STOCK_ORDER_ISSUE_TYPE", "Manual Stock Order"),
-    }
-    label = labels.get(process_key)
-    if label:
-        return str(label)
-    return process_key.replace("_", " ").strip().title()
-
-
-def _crm_mass_emailer_order_ids_from_payload(payload):
-    if not isinstance(payload, dict):
-        return []
-    rows = []
-    for key in ("processed", "failures", "eligible_rows", "order_details"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            rows.extend(value)
-    rows.extend(payload.get("order_ids") if isinstance(payload.get("order_ids"), list) else [])
-    if payload.get("order_id"):
-        rows.append(payload.get("order_id"))
-    cleaned = []
-    seen = set()
-    for item in rows:
-        raw = item.get("order_id") if isinstance(item, dict) else item
-        text = "".join(ch for ch in str(raw or "") if ch.isdigit())
-        if len(text) != 7 or text in seen:
-            continue
-        seen.add(text)
-        cleaned.append(text)
-    return cleaned
-
-
-def _crm_mass_emailer_order_details_from_payload(payload):
-    if not isinstance(payload, dict):
-        return []
-
-    def _row_message(row):
-        for key in ("message", "error", "outcome"):
-            value = row.get(key)
-            if value:
-                return str(value)
-        for key in ("auto_splitter", "shipping_bypasser", "preflight_dry_run"):
-            value = row.get(key)
-            if isinstance(value, dict) and value.get("message"):
-                return str(value.get("message"))
-        return ""
-
-    details = []
-    seen = set()
-
-    def _append(row, success, status, default_message=""):
-        if not isinstance(row, dict):
-            return
-        order_id = _extract_crm_order_ids({"order_ids": [row.get("order_id")]})
-        if not order_id:
-            return
-        order_id = order_id[0]
-        message = _row_message(row) or default_message
-        message = _append_salesforce_refresh_warnings(message, _salesforce_email_refresh_warnings(row))
-        process_key = str(row.get("process") or "").strip()
-        legacy_outcome = str(row.get("outcome") or "").strip()
-        if not process_key and legacy_outcome in CRM_SHEET_SCANNER_RETRYABLE_PROCESSES:
-            process_key = legacy_outcome
-        process_identity = str(row.get("process") or row.get("outcome") or row.get("issue_type") or "").strip()
-        row_identity = str(row.get("row_number") or "").strip()
-        detail_key = (order_id, row_identity or process_identity or order_id)
-        if detail_key in seen:
-            if not success:
-                for detail in details:
-                    if detail.get("_detail_key") == detail_key:
-                        detail["success"] = False
-                        detail["status"] = str(status)
-                        detail["message"] = str(message or detail.get("message") or "")
-                        break
-            return
-        seen.add(detail_key)
-        details.append(
-            {
-                "_detail_key": detail_key,
-                "order_id": order_id,
-                "success": bool(success),
-                "status": str(status),
-                "outcome": str(row.get("outcome") or row.get("process") or row.get("issue_type") or ""),
-                "function_label": _crm_mass_emailer_sheet_function_label(row),
-                "message": str(message or ""),
-                "duration_seconds": _normalize_duration_seconds(row.get("duration_seconds")),
-                "row_number": max(0, int(_safe_float(row.get("row_number") or row.get("sheet_row_number"), 0))),
-                "process": process_key,
-                "reason": str(row.get("reason") or row.get("cancellation_reason") or "").strip(),
-                "retryable": bool(
-                    not success
-                    and _normalize_crm_mass_emailer_action(payload.get("action")) == "process_queue"
-                    and not bool(payload.get("dry_run"))
-                    and process_key in CRM_SHEET_SCANNER_RETRYABLE_PROCESSES
-                ),
-            }
-        )
-
-    for row in (payload.get("processed") if isinstance(payload.get("processed"), list) else []):
-        _append(row, True, "Success", "Completed successfully.")
-    for row in (payload.get("failures") if isinstance(payload.get("failures"), list) else []):
-        _append(row, False, "Needs attention")
-    for row in (payload.get("eligible_rows") if isinstance(payload.get("eligible_rows"), list) else []):
-        has_error = bool(str(row.get("error") or "").strip()) if isinstance(row, dict) else False
-        _append(row, not has_error, "Needs attention" if has_error else "Ready")
-    for row in (payload.get("order_details") if isinstance(payload.get("order_details"), list) else []):
-        if not isinstance(row, dict):
-            continue
-        success = row.get("success")
-        if success is None:
-            success = str(row.get("status") or "").strip().lower() not in {"needs attention", "failed", "error"}
-        _append(row, bool(success), row.get("status") or ("Success" if success else "Needs attention"))
-
-    for detail in details:
-        detail.pop("_detail_key", None)
-    return details
-
-
-def _crm_mass_emailer_counts(payload):
-    payload = payload if isinstance(payload, dict) else {}
-    processed = payload.get("processed") if isinstance(payload.get("processed"), list) else []
-    failures = payload.get("failures") if isinstance(payload.get("failures"), list) else []
-    eligible = payload.get("eligible_rows") if isinstance(payload.get("eligible_rows"), list) else []
-    skipped = payload.get("skipped_rows") if isinstance(payload.get("skipped_rows"), list) else []
-    action = _normalize_crm_mass_emailer_action(payload.get("action"))
-    if action == "scan_sheet":
-        order_count = len(eligible)
-    elif action == "process_order":
-        order_count = 1 if payload.get("success") else 0
-    else:
-        order_count = len(processed)
-    return {
-        "order_count": max(0, int(_safe_float(payload.get("order_count"), order_count))),
-        "failure_count": len(failures),
-        "skipped_count": len(skipped),
-        "eligible_count": len(eligible) if eligible else len(processed) + len(failures),
-        "order_ids": _crm_mass_emailer_order_ids_from_payload(payload),
-    }
-
-
-def _crm_mass_emailer_payload_snapshot(payload):
-    payload = payload if isinstance(payload, dict) else {}
-    clean = dict(payload)
-    clean.pop("state", None)
-    try:
-        return json.loads(json.dumps(clean))
-    except Exception:
-        return {
-            "success": bool(clean.get("success")),
-            "message": str(clean.get("message") or ""),
-            "action": _normalize_crm_mass_emailer_action(clean.get("action")),
-        }
-
-
-def _normalize_crm_mass_emailer_history(rows):
-    cleaned = []
-    source = rows if isinstance(rows, list) else []
-    for item in source[:20]:
-        if not isinstance(item, dict):
-            continue
-        row = dict(item)
-        row["action"] = _normalize_crm_mass_emailer_action(row.get("action"))
-        row["duration_seconds"] = _normalize_duration_seconds(row.get("duration_seconds"))
-        row["order_count"] = max(0, int(_safe_float(row.get("order_count"), 0)))
-        row["failure_count"] = max(0, int(_safe_float(row.get("failure_count"), 0)))
-        row["skipped_count"] = max(0, int(_safe_float(row.get("skipped_count"), 0)))
-        row["order_details"] = _crm_mass_emailer_order_details_from_payload(row)
-        row["order_ids"] = _crm_mass_emailer_order_ids_from_payload(row)
-        row["success"] = bool(row.get("success"))
-        row["message"] = str(row.get("message") or "")
-        cleaned.append(row)
-    return cleaned
-
-
-def load_crm_mass_emailer_state():
-    state = _default_crm_mass_emailer_state()
-    if os.path.exists(CRM_MASS_EMAILER_STATE_FILE):
-        try:
-            with open(CRM_MASS_EMAILER_STATE_FILE, "r", encoding="utf-8-sig") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict):
-                state.update(loaded)
-        except Exception as e:
-            logger.warning("Could not read %s: %s", CRM_MASS_EMAILER_STATE_FILE, e)
-    state["last_run_duration_seconds"] = _normalize_duration_seconds(state.get("last_run_duration_seconds"))
-    state["last_action"] = _normalize_crm_mass_emailer_action(state.get("last_action"))
-    state["last_order_count"] = max(0, int(_safe_float(state.get("last_order_count"), 0)))
-    state["last_failure_count"] = max(0, int(_safe_float(state.get("last_failure_count"), 0)))
-    state["last_skipped_count"] = max(0, int(_safe_float(state.get("last_skipped_count"), 0)))
-    state["last_parallel_workers"] = _normalize_crm_positive_int(
-        state.get("last_parallel_workers"),
-        default=1,
-        minimum=1,
-        maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-    )
-    state["last_order_ids"] = _extract_crm_order_ids({"order_ids": state.get("last_order_ids")})
-    state["total_runs"] = max(0, int(_safe_float(state.get("total_runs"), 0)))
-    state["total_orders_processed"] = max(0, int(_safe_float(state.get("total_orders_processed"), 0)))
-    state["run_history"] = _normalize_crm_mass_emailer_history(state.get("run_history"))
-    # Older saved history omitted retry context, while last_payload retained the
-    # original failed sheet rows. Enrich the latest matching run so an existing
-    # failure gains the Retry button immediately after this update.
-    last_payload = state.get("last_payload")
-    if isinstance(last_payload, dict) and state["run_history"]:
-        latest = state["run_history"][0]
-        if str(latest.get("timestamp") or "") == str(state.get("last_run_timestamp") or ""):
-            recovered_details = _crm_mass_emailer_order_details_from_payload(last_payload)
-            if recovered_details:
-                latest["order_details"] = recovered_details
-    return state
-
-
-def save_crm_mass_emailer_state(state):
-    _write_json_file_atomic(CRM_MASS_EMAILER_STATE_FILE, state)
-
-
-def _crm_mass_emailer_runtime_snapshot():
-    with crm_mass_emailer_runtime_lock:
-        return dict(crm_mass_emailer_runtime)
-
-
-def _start_crm_mass_emailer_runtime(action="process_queue", dry_run=True, limit=None, retry_errors=True, parallel_workers=1):
-    normalized_action = _normalize_crm_mass_emailer_action(action)
-    with crm_mass_emailer_runtime_lock:
-        crm_mass_emailer_runtime["running"] = True
-        crm_mass_emailer_runtime["startedAt"] = datetime.now().isoformat()
-        crm_mass_emailer_runtime["completedAt"] = None
-        crm_mass_emailer_runtime["lastAction"] = normalized_action
-        crm_mass_emailer_runtime["orderCount"] = 0
-        crm_mass_emailer_runtime["failureCount"] = 0
-        crm_mass_emailer_runtime["skippedCount"] = 0
-        crm_mass_emailer_runtime["currentOrderIndex"] = 0
-        crm_mass_emailer_runtime["totalOrderCount"] = 0
-        crm_mass_emailer_runtime["parallelWorkers"] = _normalize_crm_positive_int(
-            parallel_workers,
-            default=1,
-            minimum=1,
-            maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-        )
-        crm_mass_emailer_runtime["currentStage"] = "queued"
-        if normalized_action == "scan_sheet":
-            message = "Sheets Scanner sheet scan queued."
-        else:
-            mode = "dry run" if dry_run else "live run"
-            suffix = f" | Limit {int(limit)}" if int(_safe_float(limit, 0)) > 0 else ""
-            message = f"Sheets Scanner {mode} queued{suffix} | Includes previous errors."
-        crm_mass_emailer_runtime["lastMessage"] = message
-        crm_mass_emailer_runtime["lastSuccess"] = None
-        crm_mass_emailer_runtime["dryRun"] = bool(dry_run)
-        crm_mass_emailer_runtime["payload"] = None
-
-
-def _finish_crm_mass_emailer_runtime(ok, message, payload, release_lock=True):
-    payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
-    counts = _crm_mass_emailer_counts(payload)
-    runtime_payload = _crm_mass_emailer_payload_snapshot(payload)
-    with crm_mass_emailer_runtime_lock:
-        crm_mass_emailer_runtime["running"] = False
-        crm_mass_emailer_runtime["completedAt"] = datetime.now().isoformat()
-        crm_mass_emailer_runtime["lastMessage"] = _automation_runtime_display_message("crm.mass_emailer", ok, message, payload)
-        crm_mass_emailer_runtime["lastSuccess"] = bool(ok)
-        crm_mass_emailer_runtime["lastAction"] = _normalize_crm_mass_emailer_action(payload.get("action") or crm_mass_emailer_runtime.get("lastAction"))
-        crm_mass_emailer_runtime["orderCount"] = counts["order_count"]
-        crm_mass_emailer_runtime["failureCount"] = counts["failure_count"]
-        crm_mass_emailer_runtime["skippedCount"] = counts["skipped_count"]
-        crm_mass_emailer_runtime["currentOrderIndex"] = counts["order_count"]
-        crm_mass_emailer_runtime["totalOrderCount"] = counts["eligible_count"]
-        crm_mass_emailer_runtime["parallelWorkers"] = _normalize_crm_positive_int(
-            payload.get("parallel_workers"),
-            default=crm_mass_emailer_runtime.get("parallelWorkers") or 1,
-            minimum=1,
-            maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-        )
-        crm_mass_emailer_runtime["currentStage"] = None
-        crm_mass_emailer_runtime["payload"] = runtime_payload
-    if release_lock and crm_lock.locked():
-        crm_lock.release()
-
-
-def _execute_crm_mass_emailer_worker(
-    action="process_queue",
-    dry_run=True,
-    limit=None,
-    retry_errors=True,
-    show_terminal=None,
-    order_id=None,
-    process=None,
-    reason="",
-    delete_sheet_row=False,
-    sheet_row_number=None,
-    parallel_workers=1,
-    designs=None,
-    print_method=None,
-):
-    normalized_action = _normalize_crm_mass_emailer_action(action)
-    args = ["--action", normalized_action]
-    if normalized_action == "process_order":
-        normalized_order_id = _normalize_crm_single_order_id(order_id)
-        if not normalized_order_id:
-            return False, "A valid 7-digit CRM order number is required.", {
-                "success": False,
-                "message": "A valid 7-digit CRM order number is required.",
-                "action": normalized_action,
-            }
-        args.extend(["--order-id", normalized_order_id])
-        if designs is not None:
-            selection_flag = "--copyright-designs-json" if process == "copyright_cancel" else "--emb-designs-json"
-            args.extend([selection_flag, json.dumps(designs)])
-        if print_method is not None:
-            args.extend(["--emb-print-method", print_method])
-        if process:
-            args.extend(["--process", str(process).strip()])
-        if str(reason or "").strip():
-            args.extend(["--reason", str(reason).strip()])
-        if delete_sheet_row:
-            args.append("--delete-sheet-row")
-        if int(_safe_float(sheet_row_number, 0)) > 0:
-            args.extend(["--sheet-row-number", str(int(_safe_float(sheet_row_number, 0)))])
-    if int(_safe_float(limit, 0)) > 0:
-        args.extend(["--limit", str(int(_safe_float(limit, 0)))])
-    if retry_errors or normalized_action in {"scan_sheet", "process_queue"}:
-        args.append("--retry-errors")
-    normalized_parallel_workers = _normalize_crm_positive_int(
-        parallel_workers,
-        default=1,
-        minimum=1,
-        maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-    )
-    if normalized_action == "process_queue":
-        args.extend(["--parallel-workers", str(normalized_parallel_workers)])
-    if normalized_action != "scan_sheet":
-        if dry_run:
-            args.append("--dry-run")
-        else:
-            args.append("--real")
+def _execute_crm_order_action_worker(order_id, process, reason="", *, designs=None, print_method=None):
+    args = ["--action", "process_order", "--order-id", order_id, "--process", process, "--real"]
+    if reason:
+        args.extend(["--reason", reason])
+    if designs is not None:
+        selection_flag = "--copyright-designs-json" if process == "copyright_cancel" else "--emb-designs-json"
+        args.extend([selection_flag, json.dumps(designs)])
+    if print_method is not None:
+        args.extend(["--emb-print-method", print_method])
     ok, message, payload = _run_script(
-        CRM_MASS_EMAILER_SCRIPT,
-        args,
-        "CRMMassEmailer",
-        timeout=CRM_MASS_EMAILER_TIMEOUT_SECONDS,
-        show_terminal=bool(show_terminal),
-        require_result=True,
+        CRM_ORDER_ACTION_SCRIPT, args, "CRMOrderAction", timeout=CRM_ORDER_ACTION_TIMEOUT_SECONDS,
+        show_terminal=False, require_result=True,
     )
-    if not isinstance(payload, dict):
-        payload = {"success": bool(ok), "message": str(message)}
-    payload.setdefault("action", normalized_action)
-    payload.setdefault("dry_run", bool(dry_run))
-    payload.setdefault("parallel_workers", normalized_parallel_workers if normalized_action == "process_queue" else 1)
     return _report_salesforce_email_result(ok, message, payload)
 
 
-def _persist_crm_mass_emailer_run_result(ok, message, payload, dry_run=True):
-    ensure_crm_mass_emailer_state_file()
-    payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
-    counts = _crm_mass_emailer_counts(payload)
-    timestamp = datetime.now().isoformat()
-    duration_seconds = payload.get("duration_seconds")
-    if duration_seconds is None:
-        duration_seconds = _runtime_duration_seconds(_crm_mass_emailer_runtime_snapshot())
-    duration_seconds = _normalize_duration_seconds(duration_seconds)
-    action = _normalize_crm_mass_emailer_action(payload.get("action"))
-    entry = {
-        "timestamp": timestamp,
+def _record_crm_order_action_result(ok, message, payload):
+    _audit_result("crm.order_action", ok, message)
+    _record_crm_processing_report_result(datetime.now().isoformat(), {
+        "key": "order_action",
         "success": bool(ok),
-        "action": action,
-        "dry_run": bool(dry_run),
-        "order_count": counts["order_count"],
-        "failure_count": counts["failure_count"],
-        "skipped_count": counts["skipped_count"],
-        "parallel_workers": _normalize_crm_positive_int(
-            payload.get("parallel_workers"),
-            default=1,
-            minimum=1,
-            maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-        ),
-        "order_ids": counts["order_ids"],
-        "order_details": _crm_mass_emailer_order_details_from_payload(payload),
-        "duration_seconds": duration_seconds,
+        "order_count": 1,
+        "successful_order_count": int(bool(ok)),
+        "error_count": int(not ok),
+        "duration_seconds": (payload or {}).get("duration_seconds"),
         "message": str(message),
-    }
-    with crm_mass_emailer_state_lock:
-        state = load_crm_mass_emailer_state()
-        state["last_run_timestamp"] = timestamp
-        state["last_run_success"] = bool(ok)
-        state["last_run_message"] = str(message)
-        state["last_run_duration_seconds"] = duration_seconds
-        state["last_action"] = action
-        state["last_order_count"] = counts["order_count"]
-        state["last_failure_count"] = counts["failure_count"]
-        state["last_skipped_count"] = counts["skipped_count"]
-        state["last_parallel_workers"] = entry["parallel_workers"]
-        state["last_order_ids"] = counts["order_ids"]
-        state["last_payload"] = _crm_mass_emailer_payload_snapshot(payload)
-        state["total_runs"] = max(0, int(_safe_float(state.get("total_runs"), 0))) + 1
-        if action != "scan_sheet" and not dry_run:
-            state["total_orders_processed"] = max(0, int(_safe_float(state.get("total_orders_processed"), 0))) + counts["order_count"]
-            try:
-                _record_crm_processing_report_result(
-                    timestamp,
-                    {
-                        "key": "mass_emailer",
-                        "success": bool(ok),
-                        "order_count": counts["order_count"] + counts["failure_count"],
-                        "successful_order_count": counts["order_count"],
-                        "error_count": counts["failure_count"],
-                        "duration_seconds": duration_seconds,
-                        "message": str(message),
-                    },
-                )
-            except Exception as e:
-                logger.warning("Could not update Processing Quick Report with Sheets Scanner result: %s", e)
-        history = state.get("run_history") if isinstance(state.get("run_history"), list) else []
-        state["run_history"] = _normalize_crm_mass_emailer_history([entry] + history[:19])
-        save_crm_mass_emailer_state(state)
-    _audit_result("crm.mass_emailer", ok, message)
-    return state
+    })
 
 
-def _crm_mass_emailer_run_thread(action="process_queue", dry_run=True, limit=None, retry_errors=True, parallel_workers=1):
-    ok = False
-    message = "Sheets Scanner did not run."
-    payload = {"success": False, "message": message}
-    try:
-        ok, message, payload = _execute_crm_mass_emailer_worker(
-            action=action,
-            dry_run=dry_run,
-            limit=limit,
-            retry_errors=retry_errors,
-            parallel_workers=parallel_workers,
-            show_terminal=False,
-        )
-    except Exception as e:
-        logger.exception("Sheets Scanner run failed unexpectedly")
-        ok = False
-        message = str(e)
-        payload = {"success": False, "message": message, "error_type": type(e).__name__, "action": action}
-    finally:
-        state = _persist_crm_mass_emailer_run_result(ok, message, payload, dry_run=dry_run)
-        payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
-        payload["state"] = state
-        _finish_crm_mass_emailer_runtime(ok, message, payload, release_lock=True)
-
-
-def start_crm_mass_emailer_run(action="process_queue", dry_run=True, limit=None, retry_errors=True, parallel_workers=None):
-    normalized_action = _normalize_crm_mass_emailer_action(action)
-    normalized_parallel_workers = (
-        1
-        if normalized_action == "scan_sheet"
-        else _normalize_crm_positive_int(
-            parallel_workers,
-            default=_saved_crm_automation_parallel_workers(default=1),
-            minimum=1,
-            maximum=CRM_SHARED_MAX_PARALLEL_WORKERS,
-        )
-    )
-    if not crm_lock.acquire(blocking=False):
-        return False, "A CRM automation run is already in progress."
-    _start_crm_mass_emailer_runtime(
-        normalized_action,
-        dry_run=dry_run,
-        limit=limit,
-        retry_errors=retry_errors,
-        parallel_workers=normalized_parallel_workers,
-    )
-    threading.Thread(
-        target=_crm_mass_emailer_run_thread,
-        args=(normalized_action, bool(dry_run), limit, bool(retry_errors), normalized_parallel_workers),
-        daemon=True,
-    ).start()
-    if normalized_action == "scan_sheet":
-        return True, "Sheets Scanner sheet scan started."
-    mode = "dry run" if dry_run else "live run"
-    return True, f"Sheets Scanner {mode} started with {normalized_parallel_workers} worker(s)."
-
-
-CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS = {
+CRM_EXTENSION_ORDER_ACTIONS = {
     "copyright_cancel": {"label": "Copyright - Cancel", "requires_reason": True},
     "content_violation_cancel": {"label": "Content Violation - Cancel", "requires_reason": True},
     "existing_designs_cancel": {"label": "CANCEL - Existing Designs", "requires_reason": False},
@@ -11541,104 +10932,34 @@ CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS = {
 }
 
 
-def run_crm_sheet_scanner_order_queued(order_id, process, reason="", delete_sheet_row=False, sheet_row_number=None,
-                                       designs=None, print_method=None):
-    """Run one confirmed Sheets Scanner process for one CRM order.
-
-    This is separate from the report-wide scanner queue: extension controls
-    may only operate on the currently open order.
-    """
+def run_crm_order_action_queued(order_id, process, reason="", designs=None, print_method=None):
+    """Run an extension cancellation or reachout for one confirmed CRM order."""
     normalized_order_id = _normalize_crm_single_order_id(order_id)
     process_key = str(process or "").strip().lower()
-    automation = CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS.get(process_key)
+    automation = CRM_EXTENSION_ORDER_ACTIONS.get(process_key)
     if not normalized_order_id:
-        return False, "Open a CRM order with a valid 7-digit order number first."
+        return False, "Open a CRM order with a valid 7-digit order number first.", {}
     if not automation:
-        return False, "Choose a supported Sheets Scanner automation."
+        return False, "Choose a supported single-order automation.", {}
     clean_reason = str(reason or "").strip()
     if automation["requires_reason"] and not clean_reason:
-        return False, f"{automation['label']} requires a reason before it can be queued."
+        return False, f"{automation['label']} requires a reason before it can be queued.", {}
     if not crm_lock.acquire(blocking=False):
-        return False, "A CRM automation run is already in progress."
+        return False, "A CRM automation run is already in progress.", {}
     try:
-        ok, message, payload = _execute_crm_mass_emailer_worker(
-            action="process_order",
-            dry_run=False,
-            show_terminal=False,
-            order_id=normalized_order_id,
-            process=process_key,
-            reason=clean_reason,
-            delete_sheet_row=bool(delete_sheet_row),
-            sheet_row_number=sheet_row_number,
-            **({"designs": designs} if designs is not None else {}),
-            **({"print_method": print_method} if print_method is not None else {}),
+        ok, message, payload = _execute_crm_order_action_worker(
+            normalized_order_id, process_key, clean_reason, designs=designs, print_method=print_method,
         )
-        _persist_crm_mass_emailer_run_result(ok, message, payload, dry_run=False)
-        return ok, message
+        try:
+            _record_crm_order_action_result(ok, message, payload)
+        except Exception:
+            logger.exception("Could not update order workflow history; retaining the queue result")
+        return ok, message, payload
     finally:
         crm_lock.release()
 
 
-def queue_crm_sheet_scanner_retry_order(order_id, process, reason="", sheet_row_number=None):
-    """Queue a resume-safe retry for one failed live Sheets Scanner row."""
-    normalized_order_id = _normalize_crm_single_order_id(order_id)
-    process_key = str(process or "").strip().lower()
-    automation = CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS.get(process_key)
-    clean_reason = str(reason or "").strip()
-    if not normalized_order_id:
-        return False, "A valid 7-digit CRM order number is required for retry.", None
-    if not automation:
-        return False, "This failed Sheets Scanner automation cannot be retried safely.", None
-    if automation["requires_reason"] and not clean_reason:
-        return False, f"{automation['label']} requires its original reason before retry.", None
-    row_number = max(0, int(_safe_float(sheet_row_number, 0)))
-    task_arguments = {
-        "order_id": normalized_order_id,
-        "process": process_key,
-        "reason": clean_reason,
-        "delete_sheet_row": True,
-        "sheet_row_number": row_number or None,
-    }
-    return enqueue_automation(
-        f"Retry {automation['label']} Order {normalized_order_id}",
-        "Processing",
-        lambda: run_crm_sheet_scanner_order_queued(**task_arguments),
-        details="Resume failed Sheets Scanner order; completed CRM actions are detected and skipped.",
-        status_fn=get_crm_mass_emailer_status_payload,
-        task_type="crm.sheet_scanner_order",
-        task_arguments=task_arguments,
-    )
-
-
-def get_crm_mass_emailer_status_payload():
-    ensure_crm_mass_emailer_state_file()
-    runtime = _merge_live_automation_status(
-        _crm_mass_emailer_runtime_snapshot(),
-        "crm.copyright_cancel",
-    )
-    with crm_mass_emailer_state_lock:
-        state = load_crm_mass_emailer_state()
-    return {
-        "success": True,
-        "running": bool(runtime.get("running")),
-        "runtime": runtime,
-        "state": state,
-        "salesforce_verification_requests": list_pending_salesforce_verification_requests(),
-    }
-
-
-def clear_crm_mass_emailer_history():
-    ensure_crm_mass_emailer_state_file()
-    with crm_mass_emailer_state_lock:
-        state = load_crm_mass_emailer_state()
-        state["run_history"] = []
-        state["total_runs"] = 0
-        state["total_orders_processed"] = 0
-        save_crm_mass_emailer_state(state)
-    return True, "Sheets Scanner history cleared."
-
-
-def update_crm_processing_preferences(stock_unlocker_enabled=None, mass_emailer_enabled=None, address_validator_enabled=None, product_separator_enabled=None, auto_splitter_enabled=None, order_goods_enabled=None, shipping_bypasser_enabled=None, push_back_enabled=None, processing_filter=None, custom_list_url=None, custom_input_type=None, custom_order_ids=None, rush_contracted_steps=None):
+def update_crm_processing_preferences(stock_unlocker_enabled=None, address_validator_enabled=None, product_separator_enabled=None, auto_splitter_enabled=None, order_goods_enabled=None, shipping_bypasser_enabled=None, push_back_enabled=None, processing_filter=None, custom_list_url=None, custom_input_type=None, custom_order_ids=None, rush_contracted_steps=None):
     ensure_crm_processing_state_file()
     unlock_supplied = _crm_processing_value_supplied(stock_unlocker_enabled)
     address_supplied = _crm_processing_value_supplied(address_validator_enabled)
@@ -12516,7 +11837,6 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
 
 def start_crm_processing_run(
     stock_unlocker_enabled=None,
-    mass_emailer_enabled=None,
     address_validator_enabled=None,
     product_separator_enabled=None,
     auto_splitter_enabled=None,
@@ -13751,18 +13071,18 @@ CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["stock_issue_size"] = {
 }
 
 
-for _process_key, _process_automation in CRM_EXTENSION_SHEET_SCANNER_ORDER_AUTOMATIONS.items():
+for _process_key, _process_automation in CRM_EXTENSION_ORDER_ACTIONS.items():
     CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS[_process_key] = {
         "label": _process_automation["label"],
-        "task_type": "crm.sheet_scanner_order",
-        "status_fn": get_crm_mass_emailer_status_payload,
+        "task_type": "crm.order_action",
+        "status_fn": get_crm_extension_order_status_payload,
         "requires_reason": _process_automation["requires_reason"],
         "task_arguments": lambda order_id, reason="", process_key=_process_key: {
             "order_id": order_id,
             "process": process_key,
             "reason": str(reason or "").strip(),
         },
-        "runner": lambda order_id, reason="", process_key=_process_key: run_crm_sheet_scanner_order_queued(
+        "runner": lambda order_id, reason="", process_key=_process_key: run_crm_order_action_queued(
             order_id, process_key, reason
         ),
     }
@@ -13794,7 +13114,7 @@ CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS["copyright_cancel"].update({
         "order_id": order_id, "process": "copyright_cancel", "reason": str(reason or "").strip(),
         "designs": (request_data or {}).get("designs"),
     },
-    "runner": lambda order_id, reason="", request_data=None, progress_callback=None: run_crm_sheet_scanner_order_queued(
+    "runner": lambda order_id, reason="", request_data=None, progress_callback=None: run_crm_order_action_queued(
         order_id, "copyright_cancel", reason, designs=(request_data or {}).get("designs"),
     ),
 })
@@ -13811,7 +13131,7 @@ for _emb_key in _EMBROIDERY_REACHOUT_PROCESSES:
             "designs": (request_data or {}).get("designs"),
             **({"print_method": request_data["print_method"]} if "print_method" in (request_data or {}) else {}),
         },
-        "runner": lambda order_id, reason="", request_data=None, progress_callback=None, process_key=_emb_key: run_crm_sheet_scanner_order_queued(
+        "runner": lambda order_id, reason="", request_data=None, progress_callback=None, process_key=_emb_key: run_crm_order_action_queued(
             order_id, process_key, reason, designs=(request_data or {}).get("designs"),
             **({"print_method": request_data["print_method"]} if "print_method" in (request_data or {}) else {}),
         ),
@@ -14823,23 +14143,9 @@ def run_crm_auto_splitter_run_queued(order_target=None, tab_count=None, division
     return _wait_for_status_completion(get_crm_auto_splitter_status_payload, msg)
 
 
-def run_crm_mass_emailer_run_queued(action="process_queue", dry_run=True, limit=None, retry_errors=True, parallel_workers=None):
-    ok, msg = start_crm_mass_emailer_run(
-        action=action,
-        dry_run=dry_run,
-        limit=limit,
-        retry_errors=retry_errors,
-        parallel_workers=parallel_workers,
-    )
-    if not ok:
-        return ok, msg
-    return _wait_for_status_completion(get_crm_mass_emailer_status_payload, msg)
-
-
-def run_crm_processing_run_queued(stock_unlocker_enabled=None, mass_emailer_enabled=None, address_validator_enabled=None, product_separator_enabled=None, auto_splitter_enabled=None, order_goods_enabled=None, shipping_bypasser_enabled=None, push_back_enabled=None, processing_filter=None, retry_plan=None, custom_list_url=None, custom_input_type=None, custom_order_ids=None, rush_contracted_steps=None):
+def run_crm_processing_run_queued(stock_unlocker_enabled=None, address_validator_enabled=None, product_separator_enabled=None, auto_splitter_enabled=None, order_goods_enabled=None, shipping_bypasser_enabled=None, push_back_enabled=None, processing_filter=None, retry_plan=None, custom_list_url=None, custom_input_type=None, custom_order_ids=None, rush_contracted_steps=None):
     ok, msg = start_crm_processing_run(
         stock_unlocker_enabled=stock_unlocker_enabled,
-        mass_emailer_enabled=mass_emailer_enabled,
         address_validator_enabled=address_validator_enabled,
         product_separator_enabled=product_separator_enabled,
         auto_splitter_enabled=auto_splitter_enabled,
@@ -15091,6 +14397,7 @@ def _version_lock_allows_request(path):
         "/automation/force-stop",
         "/api/queue/cancel-all",
         "/api/queue/clear-finished",
+        "/api/queue/clear",
         "/pc/cancel-schedule",
         "/work/cancel-schedule",
         "/slack/lunch/cancel",
@@ -15100,7 +14407,7 @@ def _version_lock_allows_request(path):
         return True
     if normalized in safe_paths:
         return True
-    return normalized.startswith("/api/queue/") and normalized.endswith("/cancel")
+    return normalized.startswith("/api/queue/") and normalized.endswith(("/cancel", "/delete"))
 
 
 @app.before_request
@@ -15730,10 +15037,21 @@ def api_queue_clear_finished():
     return jsonify(payload), (200 if ok else 400)
 
 
+@app.route("/api/queue/clear", methods=["POST"])
+def api_queue_clear():
+    data = request.get_json(silent=True)
+    view = data.get("view") if isinstance(data, dict) else None
+    ok, msg = clear_automation_queue(view)
+    payload = get_automation_queue_payload()
+    payload.update({"success": ok, "message": msg})
+    return jsonify(payload), (200 if ok else 400)
+
+
 @app.route("/api/queue/reorder", methods=["POST"])
 def api_queue_reorder():
-    data = request.get_json(silent=True) or {}
-    ok, msg, payload = reorder_automation_queue(data.get("task_ids") or data.get("taskIds") or [])
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    ok, msg, payload = reorder_automation_queue(data.get("task_ids") or data.get("taskIds") or [], data.get("view", "manual"))
     payload.update({"success": ok, "message": msg})
     return jsonify(payload), (200 if ok else 400)
 
@@ -15789,7 +15107,7 @@ def _salesforce_worker_profile_path(worker_slot):
     return os.path.join(
         GENERATED_PROFILES_DIR,
         "chrome_profile_crm_worker_pool",
-        "sheet_scanner_crm",
+        SALESFORCE_ORDER_PROFILE_POOL,
         f"worker_{int(worker_slot)}",
     )
 
@@ -15807,9 +15125,9 @@ def _ensure_salesforce_worker_profile(worker_slot):
     )
     _temp_root, profile_path = _clone_profile_for_worker(
         base_profile,
-        f"sheet_scanner_crm_{worker_slot}",
+        f"{SALESFORCE_ORDER_PROFILE_POOL}_{worker_slot}",
         worker_slot=worker_slot,
-        pool_name="sheet_scanner_crm",
+        pool_name=SALESFORCE_ORDER_PROFILE_POOL,
     )
     return profile_path
 
@@ -16143,7 +15461,7 @@ def automation_salesforce_worker_test():
                 "worker": worker_slot,
                 "message": (
                     f"Salesforce Worker {worker_slot} is still open or in use. "
-                    "Close its setup browser and wait for any Sheets Scanner run to finish, then test again."
+                    "Close its setup browser and wait for any order action to finish, then test again."
                 ),
             }
         ), 409
@@ -16375,11 +15693,6 @@ register_work_routes(
     run_crm_auto_splitter_run_queued=run_crm_auto_splitter_run_queued,
     get_crm_auto_splitter_status_payload=get_crm_auto_splitter_status_payload,
     clear_crm_auto_splitter_history=clear_crm_auto_splitter_history,
-    start_crm_mass_emailer_run=start_crm_mass_emailer_run,
-    run_crm_mass_emailer_run_queued=run_crm_mass_emailer_run_queued,
-    get_crm_mass_emailer_status_payload=get_crm_mass_emailer_status_payload,
-    clear_crm_mass_emailer_history=clear_crm_mass_emailer_history,
-    queue_crm_sheet_scanner_retry_order=queue_crm_sheet_scanner_retry_order,
     start_crm_processing_run=start_crm_processing_run,
     run_crm_processing_run_queued=run_crm_processing_run_queued,
     get_crm_processing_status_payload=get_crm_processing_status_payload,

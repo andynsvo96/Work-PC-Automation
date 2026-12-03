@@ -1097,7 +1097,6 @@ and use **Retry**. No app restart, extension reload, or CRM refresh is needed
 for these fixes.
 
 The extension always requires a complete scan and explicit design selection.
-Existing Sheets Scanner copyright rows continue to target the whole order.
 The worker's `--copyright-designs-json` argument carries the complete scan and
 selected IDs for a selected single-order request; `--dry-run` validates the
 selection and email draft without removing/saving designs, refunding, creating
@@ -1515,7 +1514,7 @@ The worker rechecks each selection before processing and stops if its name or
 area changed, the tab is unavailable, or its print methods cannot be read.
 Choose the replacement method in the [print method picker](#embroidery-reachout-print-methods---1824).
 Older queued requests without area selections can resolve one unambiguous area per selected design;
-multiple areas stop for selection through the extension. Sheets Scanner runs
+multiple areas stop for selection through the extension. Direct single-order runs
 without design selections require one available design with one area.
 
 For an order with one active design tab, the sales note starts with
@@ -1555,7 +1554,7 @@ print areas before CRM notes and email preparation, and stops for review when
 an area changed, is unavailable, or cannot be identified uniquely. The existing
 email Activity confirmation, resend limit, and durable receipts still apply.
 
-Sheets Scanner runs without extension selections can resolve a single available
+Direct single-order runs without extension selections can resolve a single available
 design with one print area. Multiple designs or areas stop for selection through
 the extension instead of guessing which area is oversized.
 

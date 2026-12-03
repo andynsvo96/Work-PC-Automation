@@ -9,7 +9,7 @@ const names = [
   'resolveCrmProcessingScheduledDateTime', 'syncScheduledTimeInput', 'syncCrmProcessingAdvancedControls',
   'buildCrmProcessingAdvancedPayload', 'communicationSchedulePayload', 'syncCommunicationScheduleControls',
   'renderM6PostingToggle', 'loadM6Posting', 'toggleM6Posting',
-  'buildCrmMassEmailerPayload',
+  'routineFrequency', 'routineSchedulePayload', 'syncRoutineScheduleControls',
 ];
 const functions = names.map(name => {
   let start = source.indexOf(`function ${name}(`);
@@ -25,6 +25,8 @@ function dashboard({ now = new Date(2026, 10, 16, 14, 0, 20), api } = {}) {
     'crmProcessingRepeatToggle', 'crmProcessingScheduledToggle', 'crmProcessingRepeatMinutesInput',
     'crmProcessingScheduledTimeInput', 'crmProcessingAdvancedSummaryText', 'communicationScheduledToggle',
     'communicationScheduledTimeInput', 'communicationAdvancedSummary', 'm6PostingToggle',
+    'communicationRoutineFrequency', 'communicationRoutineTime', 'communicationRoutineWeekdays',
+    'crmProcessingRoutineFrequency', 'crmProcessingRoutineTime', 'crmProcessingRoutineWeekdays',
   ].map(id => [id, { checked: false, value: '', disabled: false, textContent: '', attributes: {},
     setAttribute(key, value) { this.attributes[key] = value; },
     setCustomValidity(value) { this.validationMessage = value; },
@@ -45,10 +47,37 @@ function dashboard({ now = new Date(2026, 10, 16, 14, 0, 20), api } = {}) {
   return { context, elements, messages };
 }
 
-test('Sheets Scanner always includes earlier errors without the removed retry checkbox', () => {
-  const {context} = dashboard();
-  const payload = JSON.parse(JSON.stringify(context.buildCrmMassEmailerPayload()));
-  assert.deepEqual(payload, {retry_errors: true, parallel_workers: 4});
+test('weekly lunch and daily Processing build a clock-time routine without one-time limits', () => {
+  const {context, elements, messages} = dashboard();
+  elements.communicationRoutineFrequency.value = 'weekly';
+  elements.communicationRoutineTime.value = '13:00';
+  elements.communicationRoutineWeekdays.querySelectorAll = () => [1, 2, 3, 4, 5].map(value => ({value}));
+  context.syncCommunicationScheduleControls();
+  assert.equal(elements.communicationScheduledToggle.disabled, true);
+  assert.equal(elements.communicationRoutineWeekdays.hidden, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communicationSchedulePayload())), {
+    advanced_mode: 'routine',
+    routine_schedule: {frequency: 'weekly', time: '13:00', weekdays: [1, 2, 3, 4, 5]},
+  });
+  elements.communicationRoutineWeekdays.querySelectorAll = () => [];
+  assert.equal(context.communicationSchedulePayload(), null);
+  assert.match(messages.at(-1), /at least one day/);
+
+  elements.crmProcessingRoutineFrequency.value = 'daily';
+  elements.crmProcessingRoutineTime.value = '11:00';
+  elements.crmProcessingRepeatToggle.checked = true;
+  elements.crmProcessingScheduledToggle.checked = true;
+  context.syncCrmProcessingAdvancedControls();
+  assert.equal(elements.crmProcessingScheduledTimeInput.disabled, true);
+  assert.equal(elements.crmProcessingRepeatMinutesInput.disabled, true);
+  assert.equal(elements.crmProcessingRoutineWeekdays.hidden, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.buildCrmProcessingAdvancedPayload())), {
+    advanced_mode: 'routine',
+    routine_schedule: {frequency: 'daily', time: '11:00', weekdays: []},
+  });
+  elements.crmProcessingRoutineFrequency.value = '';
+  context.syncCrmProcessingAdvancedControls();
+  assert.equal(context.buildCrmProcessingAdvancedPayload().advanced_mode, 'scheduled_repeat');
 });
 
 test('repeat and scheduled remain enabled together, with both values in the request', () => {
@@ -204,7 +233,6 @@ test('routine confirmations and automation outcomes stay inline without popups',
     ['Last Automate Processing run completed successfully.', 'processing', 'processingStatusBox'],
     ['Automate Processing stopped: Salesforce email failed.', 'processing', 'processingStatusBox'],
     ['Stock issue needs manual review; required stock is unavailable.', 'processing', 'processingStatusBox'],
-    ['Queuing failed Sheets Scanner rows for retry.', 'processing', 'processingStatusBox'],
     ['Work clock-in completed. Slack failed.', 'automation', 'statusBox'],
     ['Settings saved.', 'settings', 'settingsStatusBox'],
     ['Post to M6 is off.', 'automation', 'statusBox'],

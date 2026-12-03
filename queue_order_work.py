@@ -11,13 +11,13 @@ MANUAL_WORKERS = {
     "order_goods": "crm_order_goods.py",
     "push_back": "crm_push_back.py",
 }
-SCANNER_WORKFLOWS = frozenset({
+ORDER_ACTION_WORKFLOWS = frozenset({
     "copyright_cancel", "content_violation_cancel", "existing_designs_cancel",
     "outside_limit_cancel", "unresponsive_cancel", "copyright_removal",
     "copyright_reachout", "complicated_emb_to_hdd", "complicated_emb_feedback",
     "oversize_emb_to_hdd",
 })
-PARALLEL_ORDER_WORKFLOWS = frozenset(MANUAL_WORKERS) | SCANNER_WORKFLOWS
+PARALLEL_ORDER_WORKFLOWS = frozenset(MANUAL_WORKERS) | ORDER_ACTION_WORKFLOWS
 
 
 def parallel_order_request(task):
@@ -35,13 +35,13 @@ def parallel_order_request(task):
         arguments = task.get("task_arguments") or {}
         if not isinstance(arguments, dict):
             return None
-        if arguments.get("list_url") or arguments.get("delete_sheet_row") or arguments.get("dry_run"):
+        if arguments.get("list_url") or arguments.get("dry_run"):
             return None
         task_type = str(task.get("task_type") or "")
-        if task_type not in {"crm." + key for key in MANUAL_WORKERS} | {"crm.sheet_scanner_order"}:
+        if task_type not in {"crm." + key for key in MANUAL_WORKERS} | {"crm.order_action"}:
             return None
         automation = task_type.removeprefix("crm.")
-        if task_type == "crm.sheet_scanner_order":
+        if task_type == "crm.order_action":
             automation = arguments.get("process")
         elif automation not in MANUAL_WORKERS:
             return None
@@ -71,7 +71,7 @@ def worker_invocation(request, profile_path, result_path):
         raise ValueError("A supported workflow and exact seven-digit order ID are required.")
     args = ["--order-id", order_id, "--result-file", result_path]
     dry_run = bool(request.get("dry_run"))
-    if automation in SCANNER_WORKFLOWS:
+    if automation in ORDER_ACTION_WORKFLOWS:
         args += ["--action", "process_order", "--process", automation, "--profile-dir", profile_path,
                  "--dry-run" if dry_run else "--real"]
         if request.get("reason"):

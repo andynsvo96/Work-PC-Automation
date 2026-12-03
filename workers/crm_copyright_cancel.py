@@ -1,13 +1,11 @@
 """
 Isolated CRM copyright-cancel automation.
 
-Default behavior is dry-run: read the Google Sheet queue, open/inspect CRM and
-Salesforce, and stop before customer email send, order cancellation, and refund
-save. Use --real only after selector verification on a safe test order.
+Default behavior is dry-run: inspect the specified CRM order and Salesforce
+record and stop before sending email, canceling an order, or saving a refund. Use --real only after selector verification on a safe test order.
 """
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import ctypes
 import hashlib
 import html
@@ -51,12 +49,6 @@ from config import (
     CONTENT_VIOLATION_CANCEL_ISSUE_TYPE,
     COPYRIGHT_CANCEL_ISSUE_TYPE,
     EXISTING_DESIGNS_CANCEL_ISSUE_TYPE,
-    GOOGLE_SHEET_ERROR_COLUMN,
-    GOOGLE_SHEET_ID,
-    GOOGLE_SHEET_ISSUE_TYPE_COLUMN,
-    GOOGLE_SHEET_ORDER_REFERENCE_COLUMN,
-    GOOGLE_SHEET_REASON_COLUMN,
-    GOOGLE_SHEET_WORKSHEET,
     PROCESSOR_ACTION_TIMEOUT,
     PROCESSOR_DRY_RUN,
     PROCESSOR_HEADLESS,
@@ -83,9 +75,7 @@ from workers.salesforce_verification import (
 )
 from credential_store import (
     CRM_CREDENTIAL_TARGET,
-    GOOGLE_SHEETS_CREDENTIAL_TARGET,
     SALESFORCE_CREDENTIAL_TARGET,
-    read_json_credential,
     read_windows_credential,
 )
 from workers.crm_auto_splitter import (
@@ -176,29 +166,6 @@ class CopyrightCancelError(Exception):
     """Raised when the copyright-cancel workflow must stop."""
 
 
-@dataclass
-class QueueRow:
-    row_number: int
-    order_reference: str
-    order_id: str
-    issue_type: str
-    reason: str
-    process_key: str = "copyright_cancel"
-    error: str = ""
-
-    @property
-    def order_url(self):
-        return PROCESSOR_ORDER_URL_TEMPLATE.format(order_id=self.order_id)
-
-    @property
-    def cancel_process(self):
-        return _cancel_process_for_key(self.process_key)
-
-    @property
-    def process(self):
-        return _cancel_process_for_key(self.process_key)
-
-
 @dataclass(frozen=True)
 class CancelProcess:
     key: str
@@ -232,7 +199,7 @@ COPYRIGHT_CANCEL_PROCESS = CancelProcess(
     replace_body_placeholder_with_reason=True,
 )
 # Internal only: this process is chosen from a verified partial selection, never
-# exposed as a standalone cancel action or a sheet-wide process.
+# exposed as a standalone cancel action.
 COPYRIGHT_CANCEL_PARTIAL_PROCESS = CancelProcess(
     key="copyright_cancel_partial",
     issue_type=COPYRIGHT_CANCEL_ISSUE_TYPE,
@@ -432,14 +399,6 @@ def _cancel_process_for_key(key):
     return process
 
 
-def _cancel_process_for_issue_type(issue_type):
-    clean_issue = str(issue_type or "").strip().lower()
-    for process in CANCEL_PROCESSES:
-        if clean_issue == process.issue_type.lower():
-            return process
-    return None
-
-
 def _missing_reason_error(process):
     return f"Missing Reason. {process.display_name} must have a reason."
 
@@ -468,7 +427,7 @@ def _write_result(success, message, result_file=None, **extra_fields):
 
 
 def _publish_status(message, *, stage=None, current=None, total=None, order_id=None):
-    """Publish Sheets Scanner progress for the control-panel status poll."""
+    """Publish order progress for the control-panel status poll."""
     try:
         write_status_payload(
             AUTOMATION_NAME,
@@ -479,7 +438,7 @@ def _publish_status(message, *, stage=None, current=None, total=None, order_id=N
             order_id=order_id,
         )
     except Exception:
-        # Live-status reporting must never interrupt the actual sheet workflow.
+        # Live-status reporting must never interrupt the order workflow.
         pass
 
 
@@ -521,164 +480,6 @@ def _render_email_template(template_key, **values):
         }
     except KeyError as exc:
         raise CopyrightCancelError(f"Email template '{template_key}' is missing value for {exc}.") from exc
-
-
-def _load_gspread():
-    try:
-        import gspread
-    except ImportError as exc:
-        raise CopyrightCancelError(
-            "Missing Google Sheets dependency. Run: python3 -m pip install -r requirements.txt"
-        ) from exc
-    return gspread
-
-
-def _open_sheet():
-    gspread = _load_gspread()
-    credentials = read_json_credential(GOOGLE_SHEETS_CREDENTIAL_TARGET)
-    client = gspread.service_account_from_dict(credentials)
-    spreadsheet = client.open_by_key(GOOGLE_SHEET_ID)
-    worksheet = spreadsheet.worksheet(GOOGLE_SHEET_WORKSHEET)
-    return spreadsheet, worksheet
-
-
-def _header_indexes(headers):
-    required = [
-        GOOGLE_SHEET_ORDER_REFERENCE_COLUMN,
-        GOOGLE_SHEET_ISSUE_TYPE_COLUMN,
-        GOOGLE_SHEET_REASON_COLUMN,
-        GOOGLE_SHEET_ERROR_COLUMN,
-    ]
-    missing = [name for name in required if name not in headers]
-    if missing:
-        raise CopyrightCancelError(f"Missing Google Sheet column(s): {', '.join(missing)}")
-    return {
-        "order": headers.index(GOOGLE_SHEET_ORDER_REFERENCE_COLUMN),
-        "issue": headers.index(GOOGLE_SHEET_ISSUE_TYPE_COLUMN),
-        "reason": headers.index(GOOGLE_SHEET_REASON_COLUMN),
-        "error": headers.index(GOOGLE_SHEET_ERROR_COLUMN),
-    }
-
-
-def _scan_queue_rows(include_error_rows=True):
-    """Read current requests, retaining prior errors as diagnostics.
-
-    include_error_rows remains accepted for older callers and saved queue tasks;
-    an ERROR value never excludes an otherwise valid request from a new run.
-    """
-    spreadsheet, worksheet = _open_sheet()
-    values = worksheet.get_all_values()
-    headers = values[0] if values else []
-    indexes = _header_indexes(headers)
-    eligible = []
-    skipped = []
-    for row_number, row in enumerate(values[1:], start=2):
-        order_ref = row[indexes["order"]].strip() if indexes["order"] < len(row) else ""
-        issue_type = row[indexes["issue"]].strip() if indexes["issue"] < len(row) else ""
-        reason = row[indexes["reason"]].strip() if indexes["reason"] < len(row) else ""
-        error = row[indexes["error"]].strip() if indexes["error"] < len(row) else ""
-        if not (order_ref or issue_type or reason or error):
-            continue
-        record = {
-            "row_number": row_number,
-            "order_reference": order_ref,
-            "issue_type": issue_type,
-            "cancellation_reason": reason,
-            "error": error,
-        }
-        try:
-            order_id = _normalize_order_id(order_ref)
-        except CopyrightCancelError as exc:
-            skipped.append({**record, "reason": str(exc)})
-            continue
-        if not issue_type:
-            skipped.append({**record, "order_id": order_id, "reason": "Issue is blank."})
-            continue
-        process = _cancel_process_for_issue_type(issue_type)
-        if process is None:
-            skipped.append({**record, "order_id": order_id, "reason": "Unsupported issue type."})
-            continue
-        if process.requires_reason and not reason:
-            skipped.append({**record, "order_id": order_id, "reason": _missing_reason_error(process)})
-            continue
-        eligible.append(QueueRow(row_number, order_ref, order_id, issue_type, reason, process.key, error))
-    return spreadsheet, worksheet, headers, eligible, skipped
-
-
-def _write_sheet_error(worksheet, headers, row_number, message):
-    index = headers.index(GOOGLE_SHEET_ERROR_COLUMN)
-    lines = [line.strip() for line in str(message or "").splitlines() if line.strip()]
-    concise_message = lines[0] if lines else ""
-    worksheet.update_cell(row_number, index + 1, concise_message[:500])
-
-
-def _write_missing_reason_errors(worksheet, headers, skipped_rows):
-    written = 0
-    for row in skipped_rows or []:
-        if not str(row.get("reason") or "").startswith("Missing Reason."):
-            continue
-        row_number = row.get("row_number")
-        if not row_number:
-            continue
-        _write_sheet_error(worksheet, headers, row_number, row.get("reason") or MISSING_REASON_ERROR)
-        written += 1
-    return written
-
-
-def _clear_sheet_queue_row(worksheet, row_number):
-    range_name = f"A{int(row_number)}:D{int(row_number)}"
-    if hasattr(worksheet, "batch_clear"):
-        worksheet.batch_clear([range_name])
-        return
-    worksheet.update(range_name, [["", "", "", ""]])
-
-
-def _find_retried_sheet_queue_row(order_id, process_key, reason="", expected_row_number=None):
-    """Find only the sheet row that a one-order retry is allowed to resume.
-
-    Row numbers can move while a retry is waiting in the automation queue, so
-    the stored row number is accepted only when its order/process still match.
-    Otherwise a unique matching row may be used; ambiguous matches fail closed
-    instead of deleting the wrong operator request.
-    """
-    _spreadsheet, worksheet, _headers, eligible, _skipped = _scan_queue_rows(include_error_rows=True)
-    normalized_order_id = _normalize_order_id(order_id)
-    normalized_process = str(process_key or "").strip()
-    normalized_reason = _clean_text(reason)
-    matches = [
-        row
-        for row in eligible
-        if row.order_id == normalized_order_id
-        and row.process_key == normalized_process
-        and (not normalized_reason or _clean_text(row.reason) == normalized_reason)
-    ]
-    try:
-        expected = int(expected_row_number) if expected_row_number not in (None, "") else None
-    except (TypeError, ValueError):
-        expected = None
-    selected = next((row for row in matches if expected and row.row_number == expected), None)
-    if selected is None and len(matches) == 1:
-        selected = matches[0]
-    if selected is None:
-        if not matches:
-            raise CopyrightCancelError(
-                f"Retry completed for order {normalized_order_id}, but its Google Sheet row could not be found to clear."
-            )
-        raise CopyrightCancelError(
-            f"Retry completed for order {normalized_order_id}, but multiple matching Google Sheet rows remain; none were cleared."
-        )
-    return worksheet, selected
-
-
-def _clear_retried_sheet_queue_row(order_id, process_key, reason="", expected_row_number=None):
-    worksheet, selected = _find_retried_sheet_queue_row(
-        order_id,
-        process_key,
-        reason,
-        expected_row_number=expected_row_number,
-    )
-    _clear_sheet_queue_row(worksheet, selected.row_number)
-    return selected.row_number
 
 
 def _visible_text(driver):
@@ -2071,7 +1872,7 @@ def _attempt_salesforce_login(driver, timeout=45, order_id=None):
     if _is_salesforce_login_approval_page(driver):
         if saved_session_required:
             raise CopyrightCancelError(
-                "This Sheets Scanner worker's saved Salesforce session requires verification. "
+                "This order worker's saved Salesforce session requires verification. "
                 "Use Salesforce worker setup and complete 2FA for this worker."
             )
         _complete_salesforce_login_approval(
@@ -2084,7 +1885,7 @@ def _attempt_salesforce_login(driver, timeout=45, order_id=None):
         return False
     if saved_session_required:
         raise CopyrightCancelError(
-            "This Sheets Scanner worker's saved Salesforce session is no longer authenticated. "
+            "This order worker's saved Salesforce session is no longer authenticated. "
             "Use Salesforce worker setup and complete 2FA for this worker; automatic login was skipped "
             "so Salesforce will not send another verification code."
         )
@@ -8359,7 +8160,7 @@ def _refund_via_stripe_payment_modal(driver, dry_run, click_refund_button=True, 
         if "refund dialog did not open" not in str(exc).lower():
             raise
         # The legacy CRM sometimes leaves only a Bootstrap backdrop after a
-        # Refund click, especially when several sheet workers render at once.
+        # Refund click, especially when several order workers render at once.
         # Reloading is safe here: no refund is submitted until the later Save
         # click, and cancellation/refund-fee changes were already persisted.
         driver.refresh()
@@ -9030,8 +8831,8 @@ def _hold_retained_browsers_for_inspection():
         time.sleep(5)
 
 
-def _concise_sheet_scanner_error(error):
-    """Keep known Selenium wrapper noise out of Sheets Scanner results."""
+def _concise_order_error(error):
+    """Keep known Selenium wrapper noise out of order results."""
     message = str(error or "").strip()
     marker = re.search(r"\border scope not found\b", message, flags=re.IGNORECASE)
     if marker:
@@ -9039,7 +8840,7 @@ def _concise_sheet_scanner_error(error):
     return message
 
 
-def _sheet_scanner_email_error(details):
+def _order_email_error(details):
     """Keep legacy skipped-email results failed until a confirmed send replaces them."""
     salesforce = (details or {}).get("salesforce") or {}
     if salesforce.get("skip_reason") == "salesforce_contact":
@@ -9138,7 +8939,7 @@ def process_single_order(
         if process.key == COPYRIGHT_CANCEL_PROCESS.key:
             from workers import copyright_cancel_designs as copyright_designs
             if designs is None:
-                # Existing sheet rows still target the complete order. Extension
+                # Whole-order requests still target every design. Extension
                 # requests must include their explicit complete scan and selection.
                 scanned = copyright_designs.scan_designs(driver, order_id)
                 copyright_selection = copyright_designs.normalize_selection({
@@ -9487,54 +9288,6 @@ def run_create_refund_case_order(args):
         return 1
 
 
-def run_scan_sheet(result_file=None, include_error_rows=True):
-    try:
-        spreadsheet, worksheet, headers, eligible, skipped = _scan_queue_rows(include_error_rows=include_error_rows)
-    except Exception as exc:
-        _write_result(
-            False,
-            f"Sheet scanner could not read the Google Sheet: {exc}",
-            result_file=result_file,
-            action="scan_sheet",
-            error_type=type(exc).__name__,
-            eligible_rows=[],
-            skipped_rows=[],
-        )
-        return 1
-
-    # A scan is strictly read-only.  In particular, do not fill the ERROR
-    # column for rows with a missing reason; the operator may only be
-    # inspecting the queue.
-    missing_reason_error_count = 0
-    payload = {
-        "spreadsheet_title": spreadsheet.title,
-        "worksheet_title": worksheet.title,
-        "headers": headers,
-        "missing_reason_error_count": missing_reason_error_count,
-        "eligible_rows": [
-            {
-                "row_number": row.row_number,
-                "order_id": row.order_id,
-                "issue_type": row.issue_type,
-                "process": row.process_key,
-                "reason": row.reason,
-                "error": row.error,
-                "order_url": row.order_url,
-            }
-            for row in eligible
-        ],
-        "skipped_rows": skipped,
-    }
-    _write_result(
-        True,
-        f"Found {len(eligible)} eligible sheet scanner row(s) in Google Sheet.",
-        result_file=result_file,
-        action="scan_sheet",
-        **payload,
-    )
-    return 0
-
-
 def _run_auto_splitter_once(order_id, dry_run, result_file, visible=False, attach_browser=False, debugger_address="127.0.0.1:9222", login_wait_seconds=0, tab_count=None, divisions=None):
     exit_code = _run_auto_split_order(
         order_id=order_id,
@@ -9568,7 +9321,7 @@ def process_auto_splitter_order(
     login_wait_seconds=0,
 ):
     order_id = _normalize_order_id(order_id)
-    tmp = tempfile.NamedTemporaryFile(prefix="auto_splitter_sheet_", suffix=".json", delete=False)
+    tmp = tempfile.NamedTemporaryFile(prefix="auto_splitter_order_", suffix=".json", delete=False)
     result_file = tmp.name
     tmp.close()
     try:
@@ -9626,7 +9379,7 @@ def process_manual_stock_order(
     visible=False,
 ):
     order_id = _normalize_order_id(order_id)
-    tmp = tempfile.NamedTemporaryFile(prefix="shipping_bypasser_sheet_", suffix=".json", delete=False)
+    tmp = tempfile.NamedTemporaryFile(prefix="shipping_bypasser_order_", suffix=".json", delete=False)
     result_file = tmp.name
     tmp.close()
     try:
@@ -9668,18 +9421,7 @@ def _hold_browser_after_result_if_requested(args):
 def run_process_order(args):
     started = time.monotonic()
     order_ref = args.order_id or args.order_url
-    delete_sheet_row = getattr(args, "delete_sheet_row", False) is True
     try:
-        if delete_sheet_row and not args.dry_run:
-            # Refuse duplicate/stale retry tasks before touching CRM. A prior
-            # successful retry clears this row, so a second queued click cannot
-            # repeat the email or any other side effect.
-            _find_retried_sheet_queue_row(
-                order_ref,
-                args.process,
-                args.reason,
-                expected_row_number=args.sheet_row_number,
-            )
         details = process_single_order(
             order_ref,
             args.reason,
@@ -9696,18 +9438,10 @@ def run_process_order(args):
                else {"designs": json.loads(args.emb_designs_json)} if getattr(args, "emb_designs_json", "") else {}),
             **({"print_method": args.emb_print_method} if getattr(args, "emb_print_method", None) is not None else {}),
         )
-        email_error = _sheet_scanner_email_error(details)
-        cleared_sheet_row = None
-        if not email_error and delete_sheet_row and not args.dry_run:
-            cleared_sheet_row = _clear_retried_sheet_queue_row(
-                details["order_id"],
-                args.process,
-                args.reason,
-                expected_row_number=args.sheet_row_number,
-            )
-        message = f"Sheet scanner {'dry run' if args.dry_run else 'automation'} complete for order {details['order_id']}."
+        email_error = _order_email_error(details)
+        message = f"CRM order {'dry run' if args.dry_run else 'automation'} complete for order {details['order_id']}."
         if email_error:
-            message = f"Sheet scanner order failed: {email_error}"
+            message = f"Order failed: {email_error}"
         elif (details.get("salesforce") or {}).get("skipped"):
             message += f" {(details.get('salesforce') or {}).get('message')}"
         _write_result(
@@ -9715,7 +9449,6 @@ def run_process_order(args):
             message,
             result_file=args.result_file,
             action="process_order",
-            cleared_sheet_row=cleared_sheet_row,
             duration_seconds=round(time.monotonic() - started, 2),
             **details,
         )
@@ -9724,14 +9457,13 @@ def run_process_order(args):
     except Exception as exc:
         _write_result(
             False,
-            f"Sheet scanner order failed: {_concise_sheet_scanner_error(exc)}",
+            f"Order failed: {_concise_order_error(exc)}",
             result_file=args.result_file,
             action="process_order",
             dry_run=bool(args.dry_run),
             order_reference=order_ref,
             process=args.process,
             reason=args.reason,
-            sheet_row_number=args.sheet_row_number,
             error_type=type(exc).__name__,
             duration_seconds=round(time.monotonic() - started, 2),
         )
@@ -9758,7 +9490,7 @@ def run_send_email_order(args):
             skip_ready_verify=args.skip_ready_verify,
             **({"designs": json.loads(args.emb_designs_json)} if getattr(args, "emb_designs_json", "") else {}),
         )
-        email_error = _sheet_scanner_email_error(details)
+        email_error = _order_email_error(details)
         message = f"Copyright-cancel Salesforce email {'dry run' if args.dry_run else 'send'} complete for order {details['order_id']}."
         if email_error:
             message = f"Copyright-cancel Salesforce email recovery failed: {email_error}"
@@ -9806,24 +9538,12 @@ def run_refund_order(args):
             keep_browser_open=args.keep_browser_open,
             keep_browser_open_on_error=args.keep_browser_open_on_error,
         )
-        cleared_sheet_queue_row = False
-        if args.delete_sheet_row and not args.dry_run and not args.skip_refund_click:
-            spreadsheet, worksheet, headers, eligible, _skipped = _scan_queue_rows(include_error_rows=True)
-            for row in sorted(eligible, key=lambda item: item.row_number, reverse=True):
-                if row.order_id == details["order_id"]:
-                    _clear_sheet_queue_row(worksheet, row.row_number)
-                    cleared_sheet_queue_row = True
-                    details["cleared_sheet_queue_row_number"] = row.row_number
-                    details["spreadsheet_title"] = spreadsheet.title
-                    details["worksheet_title"] = worksheet.title
-                    break
         _write_result(
             True,
             f"Copyright-cancel refund {'dry run' if args.dry_run else 'recovery'} complete for order {details['order_id']}.",
             result_file=args.result_file,
             action="refund_order",
             duration_seconds=round(time.monotonic() - started, 2),
-            cleared_sheet_queue_row=cleared_sheet_queue_row,
             **details,
         )
         _hold_browser_after_result_if_requested(args)
@@ -9882,343 +9602,18 @@ def run_post_cancel_stock_slack_order(args):
         return 1
 
 
-SHEET_SCANNER_SERIAL_PROCESS_KEYS = frozenset(
-    {
-        AUTO_SPLITTER_PROCESS.key,
-        MANUAL_STOCK_ORDER_PROCESS.key,
-    }
-)
-
-
-def _sheet_scanner_should_clear_row(row, args):
-    process = row.process
-    return not args.dry_run and (
-        row.process_key == AUTO_SPLITTER_PROCESS.key
-        or row.process_key == MANUAL_STOCK_ORDER_PROCESS.key
-        or not process.cancel_and_refund
-        or not args.skip_refund_click
-    )
-
-
-def _process_sheet_scanner_row_in_process(row, args):
-    if row.process_key == AUTO_SPLITTER_PROCESS.key:
-        return process_auto_splitter_order(
-            row.order_id,
-            dry_run=args.dry_run,
-            visible=args.visible,
-            attach_browser=args.attach_browser,
-            debugger_address=args.debugger_address,
-            login_wait_seconds=args.login_wait_seconds,
-        )
-    if row.process_key == MANUAL_STOCK_ORDER_PROCESS.key:
-        return process_manual_stock_order(
-            row.order_id,
-            dry_run=args.dry_run,
-            visible=args.visible,
-        )
-    return process_single_order(
-        row.order_id,
-        row.reason,
-        dry_run=args.dry_run,
-        process=row.process_key,
-        visible=args.visible,
-        attach_browser=args.attach_browser,
-        debugger_address=args.debugger_address,
-        login_wait_seconds=args.login_wait_seconds,
-        click_refund_button=not args.skip_refund_click,
-        keep_browser_open=args.keep_browser_open,
-        keep_browser_open_on_error=args.keep_browser_open_on_error,
-    )
-
-
-def _sheet_scanner_worker_profiles(worker_count):
-    crm_base_profile = resolve_existing_automation_profile_path(_profile_path())
-    slack_base_profile = resolve_existing_automation_profile_path(os.path.join(PROJECT_ROOT, "slack_chrome_profile"))
-    if not os.path.isdir(slack_base_profile):
-        raise CopyrightCancelError(
-            "Parallel Sheets Scanner requires an initialized Slack browser profile so each worker can send isolated notifications."
-        )
-    profiles = []
-    for slot in range(1, max(1, int(worker_count or 1)) + 1):
-        _temp_root, crm_profile = _clone_profile_for_worker(
-            crm_base_profile,
-            f"sheet_scanner_crm_{slot}",
-            worker_slot=slot,
-            pool_name="sheet_scanner_crm",
-        )
-        _temp_root, slack_profile = _clone_profile_for_worker(
-            slack_base_profile,
-            f"sheet_scanner_slack_{slot}",
-            worker_slot=slot,
-            pool_name="sheet_scanner_slack",
-        )
-        profiles.append((crm_profile, slack_profile))
-    return profiles
-
-
-def _sheet_scanner_row_subprocess(row, args, crm_profile, slack_profile):
-    result_handle = tempfile.NamedTemporaryFile(prefix=f"sheet_scanner_{row.order_id}_", suffix=".json", delete=False)
-    result_file = result_handle.name
-    result_handle.close()
-    command = [
-        sys.executable,
-        os.path.abspath(__file__),
-        "--action",
-        "process_order",
-        "--order-id",
-        row.order_id,
-        "--process",
-        row.process_key,
-        "--profile-dir",
-        crm_profile,
-        "--result-file",
-        result_file,
-    ]
-    if row.reason:
-        command.extend(["--reason", row.reason])
-    command.append("--dry-run" if args.dry_run else "--real")
-    if args.visible:
-        command.append("--visible")
-    if int(args.login_wait_seconds or 0) > 0:
-        command.extend(["--login-wait-seconds", str(int(args.login_wait_seconds))])
-    if args.skip_refund_click:
-        command.append("--skip-refund-click")
-
-    env = os.environ.copy()
-    env["SLACK_PROFILE_DIR"] = slack_profile
-    env["SALESFORCE_INTERACTIVE_VERIFICATION"] = "1"
-    env["SALESFORCE_VERIFICATION_ORDER_ID"] = str(row.order_id or "")
-    worker_match = re.search(r"worker_(\d+)$", os.path.basename(os.path.normpath(crm_profile)), re.IGNORECASE)
-    if worker_match:
-        env["SALESFORCE_WORKER_SLOT"] = worker_match.group(1)
-    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=PROJECT_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=max(900, PROCESSOR_ACTION_TIMEOUT * 60),
-            creationflags=creation_flags,
-        )
-        try:
-            with open(result_file, "r", encoding="utf-8-sig") as handle:
-                payload = json.load(handle)
-        except Exception as exc:
-            stderr = str(completed.stderr or "").strip()
-            detail = stderr[-2000:] if stderr else f"exit code {completed.returncode}"
-            raise CopyrightCancelError(f"Sheets Scanner worker returned no readable result ({detail}): {exc}") from exc
-        if completed.returncode != 0 or not payload.get("success"):
-            raise CopyrightCancelError(payload.get("message") or f"Sheets Scanner worker exited with code {completed.returncode}.")
-        return payload
-    finally:
-        try:
-            os.remove(result_file)
-        except OSError:
-            pass
-
-
-def _run_sheet_scanner_parallel_rows(rows, args, worker_limit):
-    worker_count = max(1, min(int(worker_limit or 1), len(rows) or 1))
-    profiles = _sheet_scanner_worker_profiles(worker_count)
-    chunks = [[] for _ in range(worker_count)]
-    order_slots = {}
-    next_slot = 0
-    for row in rows:
-        slot = order_slots.get(row.order_id)
-        if slot is None:
-            slot = next_slot % worker_count
-            order_slots[row.order_id] = slot
-            next_slot += 1
-        chunks[slot].append(row)
-
-    def _run_chunk(chunk, profile_pair):
-        chunk_results = []
-        for row in chunk:
-            try:
-                details = _sheet_scanner_row_subprocess(row, args, profile_pair[0], profile_pair[1])
-                chunk_results.append((row, details, None))
-            except Exception as exc:
-                chunk_results.append((row, None, exc))
-        return chunk_results
-
-    results = []
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
-        futures = {
-            executor.submit(_run_chunk, chunk, profiles[index]): chunk
-            for index, chunk in enumerate(chunks)
-            if chunk
-        }
-        for future in as_completed(futures):
-            try:
-                results.extend(future.result())
-            except Exception as exc:
-                results.extend((row, None, exc) for row in futures[future])
-    row_positions = {row.row_number: index for index, row in enumerate(rows)}
-    results.sort(key=lambda item: row_positions.get(item[0].row_number, 999999))
-    return results, worker_count
-
-
-def run_process_queue(args):
-    started = time.monotonic()
-    try:
-        spreadsheet, worksheet, headers, eligible, skipped = _scan_queue_rows(include_error_rows=args.retry_errors)
-    except Exception as exc:
-        _write_result(
-            False,
-            f"Sheet scanner could not read the Google Sheet: {exc}",
-            result_file=args.result_file,
-            action="process_queue",
-            dry_run=bool(args.dry_run),
-            error_type=type(exc).__name__,
-            processed=[],
-            failures=[],
-            skipped_rows=[],
-            duration_seconds=round(time.monotonic() - started, 2),
-        )
-        _hold_browser_after_result_if_requested(args)
-        return 1
-
-    # Dry runs must not modify the queue, including validation feedback in
-    # the ERROR column.  Live runs retain the existing operator feedback.
-    missing_reason_error_count = 0
-    if not args.dry_run:
-        missing_reason_error_count = _write_missing_reason_errors(worksheet, headers, skipped)
-    limit = int(args.limit or 0)
-    if limit > 0:
-        eligible = eligible[:limit]
-    processed = []
-    failures = []
-    total_orders = len(eligible)
-    _publish_status(
-        "No eligible Sheets Scanner orders found." if total_orders == 0 else f"Found {total_orders} eligible Sheets Scanner order(s).",
-        stage="scanned",
-        current=0,
-        total=total_orders,
-    )
-    try:
-        requested_workers = max(1, int(getattr(args, "parallel_workers", 1) or 1))
-    except (TypeError, ValueError):
-        requested_workers = 1
-    worker_limit = min(requested_workers, max(1, total_orders))
-    if args.attach_browser or args.keep_browser_open or args.keep_browser_open_on_error:
-        worker_limit = 1
-    launched_workers = 1
-
-    def _record_row_result(row, details=None, error=None):
-        nonlocal launched_workers
-        current_order = len(processed) + len(failures) + 1
-        _publish_status(
-            f"Processing Sheets Scanner order {row.order_id} ({current_order}/{total_orders}).",
-            stage="processing_order",
-            current=current_order,
-            total=total_orders,
-            order_id=row.order_id,
-        )
-        email_error = _sheet_scanner_email_error(details)
-        if error is None and email_error:
-            error = CopyrightCancelError(email_error)
-        if error is None:
-            processed.append(
-                {
-                    "row_number": row.row_number,
-                    "order_id": row.order_id,
-                    "issue_type": row.issue_type,
-                    "reason": row.reason,
-                    **details,
-                }
-            )
-            if _sheet_scanner_should_clear_row(row, args):
-                _clear_sheet_queue_row(worksheet, row.row_number)
-            return
-        error_text = _concise_sheet_scanner_error(error)
-        failures.append(
-            {
-                **(details or {}),
-                "row_number": row.row_number,
-                "order_id": row.order_id,
-                "issue_type": row.issue_type,
-                "process": row.process_key,
-                "reason": row.reason,
-                "error": error_text,
-                "message": error_text,
-                "error_type": type(error).__name__,
-                "success": False,
-            }
-        )
-        if not args.dry_run:
-            _write_sheet_error(worksheet, headers, row.row_number, error_text)
-
-    def _flush_parallel_rows(rows):
-        nonlocal launched_workers
-        if not rows:
-            return
-        try:
-            results, actual_workers = _run_sheet_scanner_parallel_rows(rows, args, worker_limit)
-            launched_workers = max(launched_workers, actual_workers)
-        except Exception as exc:
-            # Falling back to the base CRM profile bypasses the Salesforce
-            # worker sessions configured in the UI and can trigger fresh 2FA.
-            results = [(row, None, exc) for row in rows]
-        for row, details, error in results:
-            _record_row_result(row, details=details, error=error)
-
-    # Auto Splitter and Manual Stock Order are serial barriers. Manual Stock
-    # Order uses the single SanMar account/cart, while Auto Splitter owns its
-    # own CRM profile lifecycle. All Sheet writes remain in this parent process.
-    pending_parallel_rows = []
-    for row in sorted(eligible, key=lambda item: item.row_number, reverse=True):
-        if row.process_key in SHEET_SCANNER_SERIAL_PROCESS_KEYS:
-            _flush_parallel_rows(pending_parallel_rows)
-            pending_parallel_rows = []
-            try:
-                details = _process_sheet_scanner_row_in_process(row, args)
-                _record_row_result(row, details=details)
-            except Exception as exc:
-                _record_row_result(row, error=exc)
-        else:
-            pending_parallel_rows.append(row)
-    _flush_parallel_rows(pending_parallel_rows)
-    ok = not failures
-    message = (
-        f"Processed {len(processed)} sheet scanner row(s); {len(failures)} failed."
-        if eligible
-        else "No eligible sheet scanner rows found."
-    )
-    _write_result(
-        ok,
-        message,
-        result_file=args.result_file,
-        action="process_queue",
-        dry_run=bool(args.dry_run),
-        spreadsheet_title=spreadsheet.title,
-        worksheet_title=worksheet.title,
-        processed=processed,
-        failures=failures,
-        skipped_rows=skipped,
-        missing_reason_error_count=missing_reason_error_count,
-        parallel_workers=launched_workers,
-        duration_seconds=round(time.monotonic() - started, 2),
-    )
-    _hold_browser_after_result_if_requested(args)
-    return 0 if ok else 1
-
-
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="CRM sheet scanner automation worker.")
+    parser = argparse.ArgumentParser(description="Single-order CRM cancellation, reachout, and recovery worker.")
     parser.add_argument(
         "--action",
         choices=[
-            "scan_sheet",
-            "process_queue",
             "process_order",
             "send_email_order",
             "refund_order",
             "post_cancel_stock_slack_order",
             "create_refund_case_order",
         ],
-        default="scan_sheet",
+        required=True,
     )
     parser.add_argument("--order-id", default="")
     parser.add_argument("--order-url", default="")
@@ -10227,17 +9622,6 @@ def main(argv=None):
     parser.add_argument("--emb-print-method", help="Print method to apply to the selected reachout areas before emailing.")
     parser.add_argument("--copyright-designs-json", default="", help="Complete copyright design scan and selected stable design IDs from the extension.")
     parser.add_argument("--process", choices=sorted(CANCEL_PROCESSES_BY_KEY), default=COPYRIGHT_CANCEL_PROCESS.key)
-    parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument(
-        "--parallel-workers",
-        type=int,
-        default=1,
-        help="Process independent Sheets Scanner rows with up to this many isolated workers. Auto Splitter and Manual Stock Order rows remain serial.",
-    )
-    parser.add_argument("--retry-errors", action="store_true", default=True,
-                        help="Compatibility option; valid rows with earlier errors are always included.")
-    parser.add_argument("--delete-sheet-row", action="store_true")
-    parser.add_argument("--sheet-row-number", type=int, default=0)
     parser.add_argument("--refund-fee-amount", default="", help="Override the CRM Refund fee amount for one-off recovery.")
     parser.add_argument(
         "--skip-refund-click",
@@ -10258,7 +9642,7 @@ def main(argv=None):
     parser.add_argument("--skip-from-selection", action="store_true", help="Inspection-only: do not change the Salesforce From field.")
     parser.add_argument("--skip-ready-verify", action="store_true", help="Inspection-only: do not enforce pre-send From/body verification.")
     parser.add_argument("--dry-run", action="store_true", default=PROCESSOR_DRY_RUN)
-    parser.add_argument("--real", action="store_true", help="Process sheet rows live and delete successful sheet rows.")
+    parser.add_argument("--real", action="store_true", help="Perform the selected single-order action live.")
     parser.add_argument("--visible", action="store_true")
     parser.add_argument("--result-file", default=RESULT_FILE)
     args = parser.parse_args(argv)
@@ -10268,8 +9652,6 @@ def main(argv=None):
     global PROFILE_DIR_OVERRIDE
     PROFILE_DIR_OVERRIDE = str(args.profile_dir or "").strip()
 
-    if args.action == "scan_sheet":
-        return run_scan_sheet(result_file=args.result_file, include_error_rows=args.retry_errors)
     if args.action == "process_order":
         if not (args.order_id or args.order_url):
             _write_result(False, "--order-id or --order-url is required.", result_file=args.result_file, action=args.action)
@@ -10295,8 +9677,6 @@ def main(argv=None):
             _write_result(False, "--order-id or --order-url is required.", result_file=args.result_file, action=args.action)
             return 2
         return run_create_refund_case_order(args)
-    if args.action == "process_queue":
-        return run_process_queue(args)
     _write_result(False, f"Unsupported action: {args.action}", result_file=args.result_file)
     return 2
 

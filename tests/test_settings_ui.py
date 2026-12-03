@@ -139,25 +139,14 @@ class SettingsUiStructureTests(unittest.TestCase):
         ):
             self.assertEqual(len(re.findall(rf"\bid=['\"]{element_id}['\"]", self.html)), 1)
 
-    def test_sheet_scanner_has_one_simple_live_action(self):
-        self.assertEqual(len(re.findall(r"id=['\"]crmMassEmailerRunBtn['\"]", self.html)), 1)
-        for removed_id in (
-            "crmMassEmailerScanBtn",
-            "crmMassEmailerDryRunBtn",
-            "crmMassEmailerLimitInput",
-            "crmMassEmailerRetryErrorsInput",
-        ):
-            self.assertNotRegex(self.html, rf"\bid=['\"]{removed_id}['\"]")
-
-    def test_processing_run_buttons_remain_queue_controls_while_a_run_is_active(self):
+    def test_main_processing_button_remains_a_queue_control_while_a_run_is_active(self):
         self.assertIn("Add to Queue →", self.html)
-        self.assertIn("Add Scanner to Queue", self.html)
+        self.assertNotIn("Add Scanner to Queue", self.html)
         self.assertIn("const submitting = runBtn.dataset.busy === 'true';", self.html)
         self.assertIn(
             "setAutomationButtonRunning(runBtn, submitting || selectedSteps.length === 0);",
             self.html,
         )
-        self.assertIn("setAutomationButtonRunning(runBtn, submitting);", self.html)
         self.assertNotIn("setAutomationButtonRunning(runBtn, running || selectedSteps.length === 0);", self.html)
         self.assertNotIn("? 'Running…'", self.html)
 
@@ -237,7 +226,7 @@ class SettingsUiStructureTests(unittest.TestCase):
 
     def test_processing_reports_and_shared_schedule_controls_are_visible(self):
         self.assertNotRegex(self.html, r"<details[^>]*rough-advanced-details")
-        self.assertIn("Optional controls apply to either Main automation or Sheet Scanner.", self.html)
+        self.assertIn("Choose when the selected tools run.", self.html)
         self.assertIn("id='crmProcessingLatestReportBtn'", self.html)
         self.assertIn("function openCrmProcessingRunReport(", self.html)
         self.assertIn(">View Report</button>", self.html)
@@ -270,17 +259,14 @@ class SettingsUiStructureTests(unittest.TestCase):
         ):
             self.assertEqual(len(re.findall(rf"\bid=['\"]{element_id}['\"]", self.html)), 1)
 
-    def test_repeat_queue_reuses_existing_main_and_scanner_run_reports(self):
+    def test_repeat_queue_reuses_existing_main_run_reports(self):
         self.assertIn("function queuePersistedRepeatHistory(task)", self.html)
         self.assertIn("function queueRepeatHistoryRowsInWindow(task, history, historyIndexKey)", self.html)
         self.assertIn("const repeatCompletedGraceMs = Math.max(120000, durationMs + 60000)", self.html)
         self.assertIn("crmProcessingStatusPayload.state", self.html)
-        self.assertIn("crmMassEmailerStatusPayload.state", self.html)
         self.assertIn("processing_history_index", self.html)
         self.assertIn("openCrmProcessingRunReport(${Number(row.processing_history_index)})", self.html)
-        self.assertIn("scanner_history_index", self.html)
         self.assertIn("openCrmOrderIdsDialogFromButton(this)", self.html)
-        self.assertIn("Orders ${scannerOrderCount} | Failed ${scannerFailures} | Skipped ${scannerSkipped}", self.html)
 
     def test_shipping_issue_history_messages_use_orange_attention_style(self):
         self.assertIn("--vscode-orange:#b45309", self.html)
@@ -299,7 +285,8 @@ class SettingsUiStructureTests(unittest.TestCase):
             "powerStatusBox",
             "clipboardAutoToggleBtn",
             "crmProcessingRunBtn",
-            "crmMassEmailerRunBtn",
+            "queueViewManual",
+            "queueViewRoutine",
         ):
             with self.subTest(element_id=element_id):
                 self.assertEqual(len(re.findall(rf"\bid=['\"]{element_id}['\"]", self.html)), 1)

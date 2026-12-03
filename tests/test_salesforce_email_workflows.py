@@ -220,11 +220,11 @@ class SalesforceEmailNotificationTests(unittest.TestCase):
                 notify.assert_called_once()
                 lock.release.assert_called_once()
 
-    def test_mass_emailer_failure_notifies_from_worker_payload(self):
-        payload = {'success': False, 'message': 'One order failed', 'failures': [{'error': self.message}]}
+    def test_order_action_failure_notifies_from_worker_payload(self):
+        payload = {'success': False, 'message': 'One order failed', 'salesforce': {'error': self.message}}
         with patch.object(server, '_run_script', return_value=(False, 'One order failed', payload)), \
                 patch.object(server, 'notify_user') as notify:
-            server._execute_crm_mass_emailer_worker(dry_run=False)
+            server._execute_crm_order_action_worker("1234567", "copyright_reachout")
         notify.assert_called_once()
 
 
@@ -294,28 +294,21 @@ class SalesforceRefreshIndicatorTests(unittest.TestCase):
                 notify.assert_called_once_with('Salesforce Activity Refresh Used', self.warning)
                 lock.release.assert_called_once()
 
-    def test_batch_refresh_is_visible_in_summary_and_persisted_order_details(self):
-        other = confirmation.refresh_warning('7654321')
-        payload = {'success': True, 'processed': [
-            {'order_id': '1234567', 'process': 'copyright_reachout', 'salesforce': self.email_result()},
-            {'order_id': '7654321', 'process': 'complicated_emb_to_hdd',
-             'salesforce': self.email_result(order_id='7654321', refresh_warning=other)},
-        ]}
-        with patch.object(server, '_run_script', return_value=(True, 'Processed 2 orders.', payload)), \
+    def test_order_action_refresh_is_visible_in_queue_report(self):
+        payload = {'success': True, 'order_id': '1234567', 'salesforce': self.email_result()}
+        with patch.object(server, '_run_script', return_value=(True, 'Completed.', payload)), \
                 patch.object(server, 'notify_user') as notify:
-            ok, message, result = server._execute_crm_mass_emailer_worker(dry_run=False)
+            ok, message, result = server._execute_crm_order_action_worker("1234567", "copyright_reachout")
         self.assertTrue(ok)
-        self.assertIn(self.warning, message)
-        self.assertIn(other, message)
-        self.assertEqual(notify.call_count, 2)
-        details = server._crm_mass_emailer_order_details_from_payload(result)
-        self.assertIn(self.warning, details[0]['message'])
-        self.assertIn(other, details[1]['message'])
-        history = server._normalize_crm_mass_emailer_history([{
-            'success': True, 'action': 'process_queue', 'message': message, 'order_details': details,
-        }])
-        self.assertEqual(history[0]['message'], message)
-        self.assertEqual(history[0]['order_details'][0]['message'].count(self.warning), 1)
+        notify.assert_called_once_with('Salesforce Activity Refresh Used', self.warning)
+        task = {
+            'task_type': 'crm.order_action', 'label': 'Copyright - Reachout Order 1234567',
+            'task_arguments': {'order_id': '1234567', 'process': 'copyright_reachout'},
+            'worker_result_payload': result,
+        }
+        report = server._automation_queue_result_context(task, ok, message)['report']
+        self.assertIn(self.warning, report['message'])
+        self.assertEqual(report['order_details'][0]['message'].count(self.warning), 1)
 
 
 if __name__ == '__main__':

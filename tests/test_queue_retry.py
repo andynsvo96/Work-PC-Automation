@@ -14,7 +14,7 @@ class LocalQueueRetryTests(unittest.TestCase):
             "details": "Single CRM order 5010529",
             "status": status,
             "queue_mode": "normal",
-            "task_type": "crm.sheet_scanner_order",
+            "task_type": "crm.order_action",
             "task_arguments": {
                 "order_id": "5010529",
                 "process": "complicated_emb_to_hdd",
@@ -86,7 +86,7 @@ class LocalQueueRetryTests(unittest.TestCase):
             "crm.stock_issue_extension": {"days": 5, "products": [{"design_item_ids": ["123"], "sizes": ["XL"]}]},
             "crm.stock_issue_color": {"colors": ["Red", "Navy"], "products": [{"design_item_ids": ["123"]}]},
             "crm.stock_issue_size": {"sizes": ["L", "XL"], "products": [{"design_item_ids": ["123"], "sizes": ["M"]}]},
-            "crm.sheet_scanner_order": {"process": "copyright_cancel", "reason": "Selected artwork", "designs": {
+            "crm.order_action": {"process": "copyright_cancel", "reason": "Selected artwork", "designs": {
                 "selected_design_ids": ["order-design:901"], "all_designs": [{"order_design_id": "901"}],
             }},
         }
@@ -289,10 +289,10 @@ class LocalQueueRetryTests(unittest.TestCase):
 
     def test_outside_limit_failure_names_missing_salesforce_template(self):
         task = {
-            "task_type": "crm.mass_emailer",
+            "task_type": "crm.order_action",
             "status": "failed",
             "message": (
-                "Sheet scanner order failed: Outside limit cancel template was not selectable "
+                "Order failed: Outside limit cancel template was not selectable "
                 "in Salesforce. Tried: [AUTO] Outside Limit Cancel"
             ),
             "result_context": {"report": {"order_details": []}},
@@ -325,9 +325,9 @@ class LocalQueueRetryTests(unittest.TestCase):
 
     def test_unknown_specific_failure_is_preserved_instead_of_generic_task_label(self):
         task = {
-            "task_type": "crm.mass_emailer",
+            "task_type": "crm.order_action",
             "status": "failed",
-            "message": "Sheet scanner order failed: Customer email address is blank.",
+            "message": "Order failed: Customer email address is blank.",
             "result_context": {"report": {"order_details": []}},
         }
 
@@ -337,9 +337,9 @@ class LocalQueueRetryTests(unittest.TestCase):
 
     def test_generic_failure_reports_that_the_cause_was_not_recorded(self):
         task = {
-            "task_type": "crm.mass_emailer",
+            "task_type": "crm.order_action",
             "status": "failed",
-            "message": "Sheets Scanner needs attention.",
+            "message": "Order needs attention.",
             "result_context": {"report": {"order_details": []}},
         }
 

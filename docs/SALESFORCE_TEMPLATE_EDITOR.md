@@ -174,7 +174,7 @@ partial Copyright Cancel, Content Violation, Existing T-shirt, Outside Limit,
 Unresponsive, Copyright Reachout and Removal, both Complicated Embroidery routes,
 Oversize Embroidery, Additional Requests, Comp Sleeves, and Stock Extension,
 Color, Size, Item, and Stock Swap. Sleeve, side, reverse-print, and extra embroidery requests share
-the Additional Requests sender. Sheets Scanner, queue actions, direct single-order
+the Additional Requests sender. Queue actions, direct single-order
 actions, and email recovery use the same sender paths.
 
 Once the customer account and Orders sender are verified, the worker fills the
