@@ -326,6 +326,11 @@ class NjStockOrderTests(unittest.TestCase):
         result = self.run_order()
         self.assertFalse(result["success"])
         self.assertEqual(result["outcome"], "eta_after_due_date")
+        report = server._build_crm_shipping_bypasser_order_results({"report": [result]})[0]
+        self.assertIn("SanMar delivery ETA 2026-10-07", report["message"])
+        self.assertIn("Current CRM production date 2026-10-05", report["message"])
+        self.assertIn("CRM due date 2026-10-07", report["message"])
+        self.assertIn("No ADD stock was ordered", report["message"])
         self.assertEqual(self.purchases(), [])
         self.mocks["_record_crm_manual_order"].assert_not_called()
 

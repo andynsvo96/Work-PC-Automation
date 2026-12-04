@@ -160,6 +160,11 @@ class SubcontractorPurchaseTests(unittest.TestCase):
     def test_weekend_arrival_cannot_move_production_onto_deadline(self):
         result, mocks, _cart = self.run_order(eta=date(2026, 10, 10), overrides={"latest_ship_date": date(2026, 10, 12)})
         self.assertEqual(result["outcome"], "eta_after_latest_ship_date")
+        self.assertIn("SanMar delivery ETA 2026-10-10", result["message"])
+        self.assertIn("Current CRM production date 2026-10-05", result["message"])
+        self.assertIn("CRM due date 2026-10-15", result["message"])
+        self.assertIn("earliest production date with this stock is 2026-10-12", result["message"])
+        self.assertIn("LATEST SHIP DATE 2026-10-12", result["message"])
         DeliveryHarness()._assert_no_purchase(mocks)
 
     def test_dry_run_proposes_date_without_saving_crm_or_purchasing(self):

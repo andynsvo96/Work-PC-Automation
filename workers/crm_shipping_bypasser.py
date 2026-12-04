@@ -3116,15 +3116,41 @@ def _late_eta_stock_context(product_lines, order_type, selected_warehouses, stoc
     )
 
 
+def _shipping_dates_message(order, eta=None):
+    return (
+        f"SanMar delivery ETA {eta or 'unavailable'}. "
+        f"Current CRM production date {order.get('production_date') or 'unavailable'}. "
+        f"CRM due date {order.get('due_date') or 'unavailable'}."
+    )
+
+
+def _earlier_late_eta_message(plan):
+    return (
+        f"The earlier shipment from {', '.join(plan['warehouses'])} "
+        f"had a delivery ETA of {plan['eta']}, which was too late."
+    )
+
+
+def _add_unavailable_eta_details(failure, order, earlier_late_plan=None):
+    if failure["outcome"] == "sanmar_cart_mismatch":
+        failure["message"] += " Checkout stopped at cart validation."
+    failure["message"] += f" {_shipping_dates_message(order)}"
+    if earlier_late_plan is not None:
+        failure["message"] += f" {_earlier_late_eta_message(earlier_late_plan)}"
+    return failure
+
+
 def _late_eta_failure_message(order, product_lines, selected_warehouses, eta, production_target, stock_buffer=SANMAR_WAREHOUSE_STOCK_BUFFER):
     context = _late_eta_stock_context(product_lines, order.get("order_type"), selected_warehouses, stock_buffer=stock_buffer)
-    deadline = order["latest_ship_date"] if subcontractor_destination(order.get("order_type")) else order["due_date"]
-    deadline_label = "LATEST SHIP DATE" if subcontractor_destination(order.get("order_type")) else "CRM due date"
-    timing = (
-        f"Its UPS ETA is {eta.isoformat()}, with production required on {production_target.isoformat()}; "
-        f"that is not before the {deadline_label} {deadline.isoformat()}."
+    deadline = (
+        f"LATEST SHIP DATE {order['latest_ship_date']}"
+        if subcontractor_destination(order.get("order_type")) else "the CRM due date"
     )
-    return " ".join(part for part in (context, timing, "No SanMar stock was ordered.") if part)
+    timing = (
+        f"{_shipping_dates_message(order, eta)} The earliest production date with this stock is {production_target}, "
+        f"which misses the cutoff. Production must start before {deadline}."
+    )
+    return " ".join(part for part in (timing, context, "No SanMar stock was ordered.") if part)
 
 
 def _single_warehouse_from_plan(warehouse, plan):
@@ -5222,9 +5248,15 @@ def _verify_subcontractor_deadline_before_submit(driver, order, eta, dry_run=Fal
         raise RuntimeError("Stock ETA and saved production date must be confirmed before purchasing.")
     arrival_production = _shipping_bypasser_production_target_for_eta(eta)
     if eta >= deadline or max(production, arrival_production) >= deadline:
-        raise RuntimeError(f"Stock ETA and production must be before LATEST SHIP DATE {deadline.isoformat()}.")
+        raise RuntimeError(
+            f"Stock ETA and production must be before LATEST SHIP DATE {deadline.isoformat()}. "
+            f"{_shipping_dates_message(current, eta)}"
+        )
     if production < arrival_production and not dry_run:
-        raise RuntimeError("The saved production date is earlier than stock arrival. Review the production-date save before purchasing.")
+        raise RuntimeError(
+            f"Production can start on {arrival_production} at the earliest with this stock. "
+            f"{_shipping_dates_message(current, eta)} Review the production-date save before purchasing."
+        )
 
 
 def _change_crm_due_date(driver, order_id, target_date):
@@ -6212,6 +6244,7 @@ def _saved_nj_warehouse_plan(plan):
 
 
 def _prepare_nj_group_review(sanmar_driver, order, group, stock_buffer):
+    earlier_late_plan = None
     for attempt in range(2):
         shipping_state = _prepare_sanmar_shipping_plan(
             sanmar_driver, order["order_id"], order, group["plan"]["expanded_lines"], group["plan"], check_closed_warehouses=True,
@@ -6224,11 +6257,19 @@ def _prepare_nj_group_review(sanmar_driver, order, group, stock_buffer):
             attempt or group["kind"] != "add" or failure.get("outcome") != "eta_after_due_date"
             or group["plan"].get("mode") != "single_warehouse"
         ):
+            if failure["outcome"] in {"sanmar_cart_mismatch", "sanmar_ups_unavailable"} or (
+                earlier_late_plan is not None and failure["outcome"] != "eta_after_due_date"
+            ):
+                _add_unavailable_eta_details(failure, order, earlier_late_plan)
             return shipping_state, failure
         # Preserve the existing late single-warehouse fallback for the ADD order.
         cleanup = _clear_sanmar_cart(sanmar_driver, order_id=order["order_id"])
         if not cleanup.get("success"):
-            return shipping_state, _result(order["order_id"], False, "sanmar_cart_cleanup_failed", "Could not replace the late ADD cart with split stock.", stop_run=True)
+            return shipping_state, _result(
+                order["order_id"], False, "sanmar_cart_cleanup_failed",
+                f"Could not replace the late ADD cart with split stock. {_shipping_dates_message(order, shipping_state['eta'])}",
+                stop_run=True,
+            )
         lines = []
         for line in group["plan"]["expanded_lines"]:
             product = line["product"]
@@ -6241,6 +6282,7 @@ def _prepare_nj_group_review(sanmar_driver, order, group, stock_buffer):
         if not split or split["mode"] != "multi_warehouse":
             return shipping_state, failure
         group["plan"] = _saved_nj_warehouse_plan(split)
+        earlier_late_plan = shipping_state
     if (shipping_state.get("shipping") or {}).get("ship_mode") == "ship":
         _click_sanmar_button(sanmar_driver, r"Proceed\s+To\s+Payment")
     _wait_for_text(sanmar_driver, r"Review\s+&\s+Submit|Review\s+and\s+Submit|Customer\s+PO", timeout=20)
@@ -6687,7 +6729,8 @@ def _process_open_order(
     if new_subcontractor and order["production_date"] >= deadline:
         return done(_result(
             order_id, False, "production_not_before_latest_ship_date",
-            f"Saved production date {order['production_date'].isoformat()} must be before LATEST SHIP DATE {deadline.isoformat()}. No SanMar stock was ordered.",
+            f"Saved production date must be before LATEST SHIP DATE {deadline.isoformat()}. "
+            f"{_shipping_dates_message(order)} No SanMar stock was ordered.",
             order=order, retryable=False,
         ))
     _publish_status(f"Loading SanMar for order {order_id}.", stage="loading_sanmar", order_id=order_id)
@@ -6781,12 +6824,15 @@ def _process_open_order(
             crm_driver, sanmar_driver, order, warehouse_plan=warehouse_plan, dry_run=dry_run, stock_buffer=stock_buffer,
         ))
 
+    earlier_late_plan = None
     for plan_attempt in range(2):
         shipping_state = _prepare_sanmar_shipping_plan(
             sanmar_driver, order_id, order, product_lines, warehouse_plan,
             nj_pickup_order=allow_nj_only_pickup,
         )
         if not shipping_state.get("success"):
+            if earlier_late_plan is not None or shipping_state["outcome"] in {"sanmar_cart_mismatch", "sanmar_ups_unavailable"}:
+                _add_unavailable_eta_details(shipping_state, order, earlier_late_plan)
             return done(shipping_state)
         warehouse = shipping_state["warehouse"]
         selected_warehouses = shipping_state["warehouses"]
@@ -6811,6 +6857,7 @@ def _process_open_order(
         split_plan = _choose_multi_warehouse_plan(product_lines, order["order_type"], stock_buffer=stock_buffer, include_nj=True)
         if not split_plan or split_plan.get("mode") != "multi_warehouse":
             break
+        earlier_late_plan = shipping_state
         _publish_status(
             f"Single-warehouse stock would arrive too late for order {order_id}; checking a split across "
             f"{', '.join(split_plan['warehouses'])} with the same PO.",
@@ -6825,6 +6872,7 @@ def _process_open_order(
                 False,
                 "sanmar_cart_cleanup_failed",
                 "Could not replace the late single-warehouse cart with split stock. "
+                f"{_shipping_dates_message(order, eta)} "
                 + str(cleanup.get("message") or ""),
                 order=order,
                 warehouse=warehouse,
@@ -6836,26 +6884,29 @@ def _process_open_order(
             ))
         warehouse_plan = _inhouse_nj_split_plan(split_plan) if order["order_type"] == "inhouse" else split_plan
         if warehouse_plan.get("mode") == "nj_pickup_and_add":
-            return done(_process_nj_stock_order(
+            result = _process_nj_stock_order(
                 crm_driver, sanmar_driver, order, warehouse_plan=warehouse_plan, dry_run=dry_run, stock_buffer=stock_buffer,
-            ))
+            )
+            if result["outcome"] in {"sanmar_cart_mismatch", "sanmar_ups_unavailable"}:
+                result["message"] += f" {_earlier_late_eta_message(earlier_late_plan)}"
+            return done(result)
 
     if shipping.get("ship_mode") == "ship":
         if eta is None:
             if new_subcontractor:
-                return done(_result(
+                failure = _result(
                     order_id, False, "sanmar_eta_unavailable",
                     f"UPS delivery dates could not be confirmed before LATEST SHIP DATE {deadline.isoformat()}. No SanMar stock was ordered.",
                     order=order, warehouses=selected_warehouses, products=product_lines,
                     warehouse_plan=warehouse_plan, shipping=shipping, retryable=False,
-                ))
-            if len(shipping_plan_attempts) > 1:
-                return done(_result(
+                )
+                return done(_add_unavailable_eta_details(failure, order, earlier_late_plan))
+            if earlier_late_plan is not None:
+                failure = _result(
                     order_id,
                     False,
                     "sanmar_ups_unavailable",
-                    "Split-warehouse delivery dates could not be confirmed. The preferred single-warehouse "
-                    "shipment would arrive too late. No SanMar stock was ordered.",
+                    "Split-warehouse delivery dates could not be confirmed. No SanMar stock was ordered.",
                     order=order,
                     warehouses=selected_warehouses,
                     products=product_lines,
@@ -6863,9 +6914,10 @@ def _process_open_order(
                     shipping=shipping,
                     manual_review_required=True,
                     retryable=False,
-                ))
+                )
+                return done(_add_unavailable_eta_details(failure, order, earlier_late_plan))
             if not shipping_state.get("freight_calculation_unavailable"):
-                raise RuntimeError("UPS was selected but no estimated delivery date was returned.")
+                raise RuntimeError(f"UPS was selected but no estimated delivery date was returned. {_shipping_dates_message(order)}")
             _publish_status(
                 f"SanMar freight calculation is unavailable for order {order_id}; proceeding with selected UPS and no ETA.",
                 stage="selecting_sanmar_shipping",

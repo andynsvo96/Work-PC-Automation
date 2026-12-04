@@ -763,7 +763,7 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
         allow_low_stock_buffer=False,
         allow_nj_only_pickup=False,
         cleanup_success=True,
-        split_cart_mismatch=False,
+        cart_mismatch_attempt=None,
         shipping_class="rush",
         dry_run=False,
         order_type="inhouse",
@@ -818,8 +818,8 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
             nonlocal cart_reads
             cart_reads += 1
             rows = [dict(row) for row in cart]
-            if split_cart_mismatch and cart_reads == 2:
-                rows[-1]["quantity"] += 1
+            if cart_reads == cart_mismatch_attempt:
+                rows[-1]["size"] = "2XL"
             return rows
 
         def clear_cart(_driver, order_id):
@@ -1010,6 +1010,9 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "eta_after_due_date")
         self.assertEqual(result["eta"], "2026-10-07")
         self.assertEqual(result["warehouses"], ["Richmond, VA", "Cincinnati, OH"])
+        self.assertIn("SanMar delivery ETA 2026-10-07", result["message"])
+        self.assertIn("Current CRM production date 2026-10-06", result["message"])
+        self.assertIn("CRM due date 2026-10-07", result["message"])
         self._assert_no_purchase(mocks)
 
     def test_split_stops_when_delivery_dates_are_unavailable(self):
@@ -1018,6 +1021,8 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["outcome"], "sanmar_ups_unavailable")
         self.assertIn("Split-warehouse delivery dates could not be confirmed", result["message"])
+        self.assertIn("SanMar delivery ETA unavailable", result["message"])
+        self.assertIn("earlier shipment from Seattle, WA had a delivery ETA of 2026-10-08", result["message"])
         self._assert_no_purchase(mocks)
 
     def test_split_stops_when_a_warehouse_eta_cannot_be_read(self):
@@ -1038,11 +1043,26 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
         self.assertEqual({row["warehouse"] for row in cart}, {"Seattle, WA"})
         self._assert_no_purchase(mocks)
 
-    def test_split_cart_is_validated_again_before_shipping_and_submission(self):
-        result, mocks, _cart = self._run_order(split_cart_mismatch=True)
+    def test_cart_mismatch_before_checkout_reports_crm_dates_without_an_eta(self):
+        result, mocks, _cart = self._run_order(cart_mismatch_attempt=1)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["outcome"], "sanmar_cart_mismatch")
+        self.assertIn("size 2XL", result["message"])
+        self.assertIn("Checkout stopped at cart validation", result["message"])
+        self.assertIn("SanMar delivery ETA unavailable", result["message"])
+        self.assertIn("Current CRM production date 2026-10-06", result["message"])
+        self.assertIn("CRM due date 2026-10-07", result["message"])
+        mocks["_select_ups_eta_for_shipping_plan"].assert_not_called()
+        self._assert_no_purchase(mocks)
+
+    def test_split_cart_mismatch_reports_the_prior_late_estimate(self):
+        result, mocks, _cart = self._run_order(cart_mismatch_attempt=2)
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["outcome"], "sanmar_cart_mismatch")
+        self.assertIn("SanMar delivery ETA unavailable", result["message"])
+        self.assertIn("earlier shipment from Seattle, WA had a delivery ETA of 2026-10-08", result["message"])
         self.assertEqual(mocks["_wait_for_sanmar_cart_lines"].call_count, 2)
         self.assertEqual(mocks["_select_ups_eta_for_shipping_plan"].call_count, 1)
         self._assert_no_purchase(mocks)
