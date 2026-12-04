@@ -297,10 +297,6 @@ class CrmDueDateExtensionSaveTests(unittest.TestCase):
                     mock.call.verify(driver, NOTE),
                 ])
 
-    def test_inline_bypasser_cannot_extend_due_date(self):
-        self.assertTrue(bypass._can_extend_shipping_due_date(order(), PROPOSED_PRODUCTION, ORIGINAL_DUE))
-        self.assertFalse(bypass._can_extend_shipping_due_date(order(from_push_back=True), PROPOSED_PRODUCTION, ORIGINAL_DUE))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1086,14 +1086,34 @@ class ShippingBypassDeliveryFallbackTests(unittest.TestCase):
         self.assertEqual(len(result["shipping_plan_attempts"]), 1)
         mocks["_clear_sanmar_cart"].assert_not_called()
 
-    def test_free_shipping_preserves_existing_due_date_extension(self):
-        result, mocks, _cart = self._run_order(shipping_class="free")
+    def test_free_shipping_uses_on_time_split_and_preserves_due_date(self):
+        day = lambda value: crm_shipping_bypasser.datetime(2026, 10, value).date()
+        result, mocks, _cart = self._run_order(shipping_class="free", order_overrides={"production_date": day(5)})
 
         self.assertTrue(result["success"], result["message"])
-        self.assertEqual(result["order"]["due_date"], "2026-10-09")
-        self.assertEqual(result["warehouses"], ["Seattle, WA"])
-        mocks["_change_crm_due_date"].assert_called_once()
-        mocks["_clear_sanmar_cart"].assert_not_called()
+        self.assertEqual(result["order"]["due_date"], "2026-10-07")
+        self.assertEqual(result["warehouses"], ["Richmond, VA", "Cincinnati, OH"])
+        mocks["_change_crm_due_date"].assert_not_called()
+        mocks["_change_crm_production_date"].assert_called_once_with(
+            mock.ANY, "5000001", day(6), expected_due_date=day(7),
+        )
+        mocks["_clear_sanmar_cart"].assert_called_once()
+
+    def test_late_free_shipping_without_a_split_stops_in_live_and_dry_runs(self):
+        late = crm_shipping_bypasser.datetime(2026, 10, 8).date()
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run):
+                result, mocks, _cart = self._run_order(
+                    shipping_class="free", dry_run=dry_run,
+                    inventory=[{"warehouse": "Seattle, WA", "stock": {"3XL": 20, "4XL": 22}}],
+                    eta_states=[{"Seattle, WA": late}],
+                )
+
+                self.assertFalse(result["success"])
+                self.assertEqual(result["outcome"], "eta_after_due_date")
+                self.assertEqual(result["order"]["due_date"], "2026-10-07")
+                self.assertNotIn("proposed_due_date", result["order"])
+                self._assert_no_purchase(mocks)
 
     def test_split_dry_run_stops_at_review_with_production_note_ready(self):
         result, mocks, _cart = self._run_order(dry_run=True)

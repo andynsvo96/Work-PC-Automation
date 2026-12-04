@@ -6195,8 +6195,6 @@ def _nj_shipping_failure(order, group, shipping_state, stock_buffer):
     if shipping.get("ship_mode") != "ship" or eta is None:
         return _result(order["order_id"], False, "sanmar_ups_unavailable", "ADD stock delivery dates could not be confirmed. No ADD stock was ordered.")
     target = _shipping_bypasser_production_target_for_eta(eta)
-    if _can_extend_shipping_due_date(order, eta, order["due_date"]):
-        return None
     if target >= order["due_date"]:
         return _result(
             order["order_id"], False, "eta_after_due_date",
@@ -6254,23 +6252,15 @@ def _prepare_nj_group_review(sanmar_driver, order, group, stock_buffer):
     return shipping_state, None
 
 
-def _apply_nj_shipping_dates(crm_driver, order, shipping_state):
+def _apply_nj_production_date(crm_driver, order, shipping_state):
     eta = shipping_state.get("eta")
     if eta is None:
         return
     production_target = _shipping_bypasser_production_target_for_eta(eta)
-    if _can_extend_shipping_due_date(order, eta, order["due_date"]):
-        due_target = _next_business_day_on_or_after(eta)
-        if due_target <= production_target:
-            due_target = _next_business_day_after(production_target)
-        order["due_date"] = _change_crm_due_date(crm_driver, order["order_id"], due_target)
     if production_target > order["production_date"]:
-        options = {"expected_due_date": order["due_date"]} if order.get("from_push_back") else {}
-        order["production_date"] = _change_crm_production_date(crm_driver, order["order_id"], production_target, **options)
-
-
-def _can_extend_shipping_due_date(order, eta, deadline):
-    return not order.get("from_push_back") and order.get("shipping_class") == "free" and eta > deadline
+        order["production_date"] = _change_crm_production_date(
+            crm_driver, order["order_id"], production_target, expected_due_date=order["due_date"],
+        )
 
 
 class _CrmProductionNotePersistenceError(RuntimeError):
@@ -6427,7 +6417,7 @@ def _process_nj_stock_order(crm_driver, sanmar_driver, order, warehouse_plan=Non
         if dry_run:
             return result(True, "shipping_bypass_ready", "NJ pickup and separate ADD stock reached review; no orders were submitted or CRM changes saved.", dry_run=True, dry_run_shipping_plans=preflight_states)
         for shipping_state in preflight_states:
-            _apply_nj_shipping_dates(crm_driver, order, shipping_state)
+            _apply_nj_production_date(crm_driver, order, shipping_state)
 
         for group in groups:
             if group["state"] == "recorded":
@@ -6437,7 +6427,7 @@ def _process_nj_stock_order(crm_driver, sanmar_driver, order, warehouse_plan=Non
                 shipping_state, failure = prepare(group)
                 if failure:
                     return result(False, failure["outcome"], failure["message"], retryable=False, stop_run=bool(failure.get("stop_run")))
-                _apply_nj_shipping_dates(crm_driver, order, shipping_state)
+                _apply_nj_production_date(crm_driver, order, shipping_state)
                 group["shipping_state"] = _json_safe(shipping_state)
                 group["state"] = "submitting"
                 _save_nj_stock_order(receipt)
@@ -6553,14 +6543,12 @@ def _process_open_order(
         if stock_tab_count and stock_tab_count > 1 and stock_tab_index:
             _activate_stock_tab(crm_driver, int(stock_tab_index) - 1)
         order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context)
-    if from_push_back:
-        if order.get("absolute_latest_date") != "":
-            return done(_result(
-                order_id, False, "absolute_latest_date_skipped",
-                f"Skipped Shipping Bypasser for order {order_id}. Absolute Latest Date is set or could not be verified.",
-                retryable=False,
-            ))
-        order["from_push_back"] = True
+    if from_push_back and order.get("absolute_latest_date") != "":
+        return done(_result(
+            order_id, False, "absolute_latest_date_skipped",
+            f"Skipped Shipping Bypasser for order {order_id}. Absolute Latest Date is set or could not be verified.",
+            retryable=False,
+        ))
     nj_receipt = _load_nj_stock_order(order_id, order.get("po"))
     if nj_receipt:
         return done(_process_nj_stock_order(crm_driver, sanmar_driver, order, receipt=nj_receipt, dry_run=dry_run))
@@ -6816,13 +6804,7 @@ def _process_open_order(
         production_target = _shipping_bypasser_production_target_for_eta(eta)
         if new_subcontractor:
             production_target = max(production_target, order["production_date"])
-        free_due_extension = not new_subcontractor and _can_extend_shipping_due_date(order, eta, deadline)
-        if (
-            plan_attempt
-            or multi_warehouse
-            or production_target < deadline
-            or free_due_extension
-        ):
+        if plan_attempt or multi_warehouse or production_target < deadline:
             break
 
         # A complete warehouse is preferred only while its shipment can meet the deadline.
@@ -6893,43 +6875,11 @@ def _process_open_order(
             production_target = _shipping_bypasser_production_target_for_eta(eta)
             if new_subcontractor:
                 production_target = max(production_target, order["production_date"])
-            late_outcome = "eta_after_latest_ship_date" if new_subcontractor else "eta_after_due_date"
-            if eta > deadline:
-                if not new_subcontractor and _can_extend_shipping_due_date(order, eta, deadline):
-                    # Free-ship orders may be moved out to receive stock; paid/rush orders may not.
-                    due_target = _next_business_day_on_or_after(eta)
-                    if due_target <= production_target:
-                        due_target = _next_business_day_after(production_target)
-                    if not dry_run:
-                        _change_crm_due_date(crm_driver, order_id, due_target)
-                        order["due_date"] = due_target
-                    else:
-                        order["proposed_due_date"] = due_target
-                    deadline = due_target
-                else:
-                    return done(_result(
-                        order_id,
-                        False,
-                        late_outcome,
-                        _late_eta_failure_message(
-                            order,
-                            product_lines,
-                            selected_warehouses,
-                            eta,
-                            production_target,
-                            stock_buffer=stock_buffer,
-                        ),
-                        order=order,
-                        warehouse=warehouse,
-                        warehouses=selected_warehouses,
-                        eta=str(eta),
-                        eta_by_warehouse=eta_by_warehouse,
-                    ))
             if production_target >= deadline:
                 return done(_result(
                     order_id,
                     False,
-                    late_outcome,
+                    "eta_after_latest_ship_date" if new_subcontractor else "eta_after_due_date",
                     _late_eta_failure_message(
                         order,
                         product_lines,
@@ -6944,35 +6894,31 @@ def _process_open_order(
                     eta=str(eta),
                     eta_by_warehouse=eta_by_warehouse,
                 ))
-            if production_target < deadline and production_target > order["production_date"]:
+            if production_target > order["production_date"]:
                 try:
                     if dry_run:
                         order["proposed_production_date"] = production_target
-                    elif new_subcontractor or from_push_back:
+                    else:
                         order["production_date"] = _change_crm_production_date(
                             crm_driver, order_id, production_target, expected_due_date=order["due_date"],
                         )
-                    else:
-                        order["production_date"] = _change_crm_production_date(crm_driver, order_id, production_target)
                 except RuntimeError as exc:
-                    if new_subcontractor or from_push_back or "production date did not persist" in str(exc).lower():
-                        return done(_result(
-                            order_id,
-                            False,
-                            "crm_production_date_not_persisted",
-                            f"{exc} Skipped before submitting the SanMar order.",
-                            order=order,
-                            warehouse=warehouse,
-                            warehouses=selected_warehouses,
-                            products=product_lines,
-                            warehouse_plan=warehouse_plan,
-                            eta=str(eta) if eta else None,
-                            eta_by_warehouse=eta_by_warehouse,
-                            shipping=shipping,
-                            manual_review_required=True,
-                            retryable=False,
-                        ))
-                    raise
+                    return done(_result(
+                        order_id,
+                        False,
+                        "crm_production_date_not_persisted",
+                        f"{exc} Skipped before submitting the SanMar order.",
+                        order=order,
+                        warehouse=warehouse,
+                        warehouses=selected_warehouses,
+                        products=product_lines,
+                        warehouse_plan=warehouse_plan,
+                        eta=str(eta),
+                        eta_by_warehouse=eta_by_warehouse,
+                        shipping=shipping,
+                        manual_review_required=True,
+                        retryable=False,
+                    ))
         _click_sanmar_button(sanmar_driver, r"Proceed\s+To\s+Payment")
     _wait_for_text(sanmar_driver, r"Review\s+&\s+Submit|Review\s+and\s+Submit|Customer\s+PO", timeout=20)
     if new_subcontractor:

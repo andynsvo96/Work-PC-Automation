@@ -23,7 +23,7 @@ These are the main CRM automation files in this repo:
 | `workers/crm_validate_address.py` | Opens a CRM order, opens the Shipping Transaction edit modal, runs `Save & Verify Address`, handles validation popups, clicks final modal `Save`, and verifies the green `Valid Address` state. |
 | `workers/crm_product_separator.py` | Opens a CRM order, enters `Edit Order`, modifies order/product data through Angular scope and DOM inputs, clicks `Save Order`, and waits until CRM exits edit mode. |
 | `workers/crm_auto_splitter.py` | Uses the same order edit/save contract as product separator, plus quote copy/save flows. |
-| `workers/crm_shipping_bypasser.py` | Changes CRM due date, production date, and production notes through visible `Edit Order` and `Save Order` controls, then refreshes and verifies persisted field values. |
+| `workers/crm_shipping_bypasser.py` | Changes production dates and Production Notes through `Edit Order` and `Save Order`, then refreshes and verifies the saved fields. Shipping Bypasser preserves the CRM Due Date when it saves a new production date. |
 | `workers/crm_order_goods.py` | Collects applicable orders and delegates stock-only submissions to `crm_order_goods_only.py`; feedback helpers are retained for Push Back. |
 | `workers/crm_unlock_orders.py` | Demonstrates report-list bulk actions through the Order Preview panel rather than direct order edit mode. |
 | `server.py` and `routes/work_routes.py` | Orchestrate workers, locks, queues, state, status polling, and `last_result.json` result handoff. |
@@ -948,7 +948,7 @@ When a user asks to save a specific order, do not use the Order Preview flow. Us
 
 ## Direct Date Or Note Change Flow
 
-The shipping bypasser demonstrates a pragmatic DOM path:
+The shared CRM date and note helpers in `workers/crm_shipping_bypasser.py` use these editor steps. Shipping Bypasser uses the saved Due Date for in-house and Mach6 UPS shipments, including free shipping and NJ/ADD orders. Reviewed subcontractors use their saved Latest Ship Date. Reorder Stock uses the Due Date helper when its workflow calls for a date change.
 
 ### Production Date
 

@@ -34,6 +34,9 @@ body{font-family:Segoe UI,Tahoma,sans-serif;margin:0;background:#f4f6f8;color:#1
 .app-version.current{border-color:#86efac;background:#f0fdf4;color:#166534}.app-version.current::before{background:#22c55e}
 .app-version.update-needed{border-color:#fcd34d;background:#fffbeb;color:#92400e}.app-version.update-needed::before{background:#f59e0b}
 .app-version.unavailable{border-color:#fecaca;background:#fef2f2;color:#991b1b}.app-version.unavailable::before{background:#ef4444}
+.app-version:disabled,.version-gate-notice:disabled{cursor:default}
+.app-version:hover:enabled,.version-gate-notice:hover:enabled{text-decoration:underline;text-underline-offset:2px}
+.app-version:focus-visible,.version-gate-notice:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .card{background:#fff;border:1px solid #d9e2ec;border-radius:10px;padding:14px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
@@ -281,6 +284,9 @@ button.icon-btn.active{background:#2563eb;border-color:#2563eb;color:#fff}
 .section-note-body p:last-child{margin-bottom:0}
 .notice{border:1px solid #cbd5e1;background:#f8fafc;border-radius:8px;padding:8px;margin:8px 0;font-size:13px}
 .version-gate-notice,.queue-gate-notice{display:none;border-color:#f59e0b;background:#fffbeb;color:#92400e;font-weight:700}
+.version-gate-notice{width:100%;text-align:left}
+.version-gate-action{margin-inline-start:10px;text-decoration:underline;text-underline-offset:2px}
+.version-gate-notice:disabled .version-gate-action{display:none}
 .action-feedback{position:fixed;right:18px;bottom:18px;z-index:70;display:none;width:min(520px,calc(100vw - 36px));box-sizing:border-box;padding:11px 13px;border:1px solid #93c5fd;border-radius:10px;background:#eff6ff;color:#1e3a8a;box-shadow:0 16px 42px rgba(15,23,42,.28);font-size:13px;line-height:1.45}
 .action-feedback.active{display:block}
 .action-feedback.error{border-color:#fca5a5;background:#fef2f2;color:#991b1b}
@@ -548,8 +554,8 @@ button.icon-btn.has-items:hover:not(:disabled){background:#0062a3;border-color:#
 :root[data-theme='dark'] textarea{background:#3c3c3c!important;border-color:#555!important;color:#f0f0f0!important}
 :root[data-theme='dark'] input::placeholder,
 :root[data-theme='dark'] textarea::placeholder{color:#a6a6a6}
-:root[data-theme='dark'] button{background:var(--vscode-blue);border-color:var(--vscode-blue-hover);color:#fff}
-:root[data-theme='dark'] button:hover:not(:disabled){background:var(--vscode-blue-hover)}
+:root[data-theme='dark'] button:where(:not(.app-version,.version-gate-notice)){background:var(--vscode-blue);border-color:var(--vscode-blue-hover);color:#fff}
+:root[data-theme='dark'] button:where(:not(.app-version,.version-gate-notice)):hover:not(:disabled){background:var(--vscode-blue-hover)}
 :root[data-theme='dark'] button.secondary,
 :root[data-theme='dark'] button.icon-btn,
 :root[data-theme='dark'] .tab-btn{background:#2d2d30;border-color:#555;color:#d4d4d4}
@@ -561,7 +567,7 @@ button.icon-btn.has-items:hover:not(:disabled){background:#0062a3;border-color:#
 :root[data-theme='dark'] button.icon-btn.active,
 :root[data-theme='dark'] .tab-btn.active,
 :root[data-theme='dark'] .processing-report-period.active{background:var(--vscode-blue);border-color:#007acc;color:#fff}
-:root[data-theme='dark'] button:disabled{background:#2d2d30!important;border-color:#3c3c3c!important;color:#777!important}
+:root[data-theme='dark'] button:where(:not(.app-version,.version-gate-notice)):disabled{background:#2d2d30!important;border-color:#3c3c3c!important;color:#777!important}
 :root[data-theme='dark'] .status{background:#181818;color:#d4d4d4;border:1px solid #3c3c3c}
 :root[data-theme='dark'] .muted,
 :root[data-theme='dark'] .queue-meta,
@@ -848,7 +854,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
   <div class='app-title-row'>
     <span class='app-brand-mark' aria-hidden='true'>✓</span>
     <div class='app-brand-copy'><h1>Automation</h1><span class='app-brand-sub'>Control Panel</span></div>
-    <span class='app-version' id='appVersionText' title='Loading app version'>Build: loading</span>
+    <button class='app-version' id='appVersionText' type='button' disabled aria-haspopup='dialog' aria-controls='appUpdateDialog' onclick='openAppUpdateModal(this)' title='Loading app version'>Build: loading</button>
   </div>
   <div class='app-header-actions'>
     <button class='icon-btn' id='themeToggleBtn' type='button' onclick='toggleColorTheme()' title='Switch color theme' aria-label='Switch color theme'>Dark Mode</button>
@@ -871,7 +877,9 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
   <button class='m6-posting-toggle' id='m6PostingToggle' type='button' aria-pressed='mixed' disabled onclick='toggleM6Posting()' title='Controls M6 posts from this computer, including Chrome extension tasks'>Post to M6: Loading…</button>
 </div>
 <div id='platformCapabilityNotice' class='notice platform-capability-notice'>Windows only</div>
-<div id='versionGateNotice' class='notice version-gate-notice'></div>
+<button id='versionGateNotice' class='notice version-gate-notice' type='button' disabled aria-haspopup='dialog' aria-controls='appUpdateDialog' onclick='openAppUpdateModal(this)'>
+  <span id='versionGateMessage'></span><span class='version-gate-action'>View update &rarr;</span>
+</button>
   <div id='actionFeedback' class='action-feedback' role='status' aria-live='polite'>
     <div class='action-feedback-content'>
       <span id='actionFeedbackMessage' class='action-feedback-message'></span>
@@ -879,7 +887,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     </div>
   </div>
 <div id='appUpdateModal' class='modal-backdrop' role='presentation'>
-  <div class='modal app-update-modal' role='dialog' aria-modal='true' aria-labelledby='appUpdateTitle'>
+  <div id='appUpdateDialog' class='modal app-update-modal' role='dialog' aria-modal='true' aria-labelledby='appUpdateTitle' aria-describedby='appUpdateMessage' onkeydown="if (event.key === 'Escape') dismissAppUpdateModal()">
     <div class='modal-title-row'>
       <h2 id='appUpdateTitle'>Update Available</h2>
     </div>
@@ -2102,6 +2110,7 @@ let nodeRuntimePayload = null;
 let clipboardStatusPayload = null;
 let slackHistoryPayload = null;
 let dismissedAppUpdateTarget = null;
+let appUpdateOpener = null;
 let appUpdateInProgress = false;
 let actionFeedbackTimer = null;
 let dismissedActionFeedbackMessage = null;
@@ -4396,14 +4405,20 @@ function renderNodeRuntime(payload) {
       versionText.title = `Running ${loadedCommit}. Git status: ${state}.`;
       versionText.classList.add('update-needed');
     }
+    versionText.disabled = !appUpdate.required;
+    if (appUpdate.required) versionText.title += ' Open update details.';
   }
   const versionNotice = document.getElementById('versionGateNotice');
+  const versionMessage = document.getElementById('versionGateMessage');
   const versionBlocked = Boolean(appUpdate.required || nodeRuntimePayload.version_eligible === false);
   if (versionNotice) {
     versionNotice.style.display = versionBlocked ? 'block' : 'none';
-    versionNotice.textContent = versionBlocked
-      ? (appUpdate.reason || nodeRuntimePayload.version_block_reason || 'Update required before starting another automation.')
-      : '';
+    versionNotice.disabled = !appUpdate.required;
+  }
+  if (versionMessage) {
+    versionMessage.textContent = git.dirty && appUpdate.interactive_available
+      ? 'Update required. This computer has local code changes.'
+      : (appUpdate.reason || nodeRuntimePayload.version_block_reason || 'Update required before starting another automation.');
   }
   renderAppUpdateState(appUpdate);
   const summary = document.getElementById('nodeHardwareSummary');
@@ -4451,39 +4466,58 @@ function renderAppUpdateState(update) {
   if (!update || !update.required) {
     modal.classList.remove('active');
     dismissedAppUpdateTarget = null;
+    appUpdateOpener = null;
     appUpdateInProgress = false;
     return;
   }
   if (appUpdateInProgress) return;
 
-  const automatic = Boolean(update.automatic_available);
-  const interactive = Boolean(update.interactive_available);
-  const waitingReason = String(update.safety_block_reason || '').trim();
+  const canSync = Boolean(update.automatic_available);
+  const canPublish = !canSync && Boolean(update.interactive_available);
+  const automatic = canSync && update.automatic_enabled;
+  const restarting = Boolean(update.automatic_scheduled);
+  const waitingReason = (canSync || canPublish) && update.safety_block_reason;
   const current = update.current_short_commit || 'unknown';
   const target = update.target_short_commit || 'unknown';
+  const status = restarting ? 'Restart scheduled.' : waitingReason;
   if (message) {
-    message.textContent = waitingReason
-      ? waitingReason
-      : (automatic || interactive)
-        ? 'Click Update to safely save local app changes, synchronize both computers, and restart.'
-        : 'This checkout needs manual Git attention before it can update safely.';
+    if (restarting) message.textContent = 'Safe Sync is preparing to restart this computer.';
+    else if (waitingReason) message.textContent = waitingReason;
+    else if (automatic) message.textContent = 'This computer will update automatically when idle. You can also start the update now.';
+    else if (canSync) message.textContent = 'Click Update to sync with origin/main and restart this computer.';
+    else if (canPublish) message.textContent = 'Click Update & Publish to commit and push local app changes to origin/main, then restart this computer.';
+    else message.textContent = 'This checkout needs manual Git attention before it can update safely.';
   }
-  if (details) details.textContent = `${update.reason || 'Update required.'}\nCurrent: ${current}\nAvailable: ${target}\nMode: Manual${waitingReason ? `\nStatus: ${waitingReason}` : ''}`;
+  if (details) details.textContent = `${update.reason || 'Update required.'}\nCurrent: ${current}\nAvailable: ${target}\nMode: ${automatic ? 'Automatic when idle' : 'Manual'}${status ? `\nStatus: ${status}` : ''}`;
   if (updateButton) {
-    updateButton.disabled = (!automatic && !interactive) || Boolean(waitingReason);
-    updateButton.textContent = waitingReason
-      ? 'Waiting for Task...'
-      : ((automatic || interactive) ? 'Update' : 'Manual Update Required');
+    updateButton.disabled = Boolean(restarting || waitingReason || (!canSync && !canPublish));
+    if (restarting) updateButton.textContent = 'Restarting...';
+    else if (waitingReason) updateButton.textContent = 'Waiting for idle';
+    else if (canSync) updateButton.textContent = 'Update';
+    else if (canPublish) updateButton.textContent = 'Update & Publish';
+    else updateButton.textContent = 'Manual Update Required';
   }
   if (dismissButton) dismissButton.disabled = false;
   if (dismissedAppUpdateTarget !== appUpdateIdentity(update)) modal.classList.add('active');
 }
 
+function openAppUpdateModal(opener) {
+  const update = nodeRuntimePayload?.app_update;
+  if (!update?.required || appUpdateInProgress) return;
+  appUpdateOpener = opener;
+  dismissedAppUpdateTarget = null;
+  renderAppUpdateState(update);
+  document.getElementById('appUpdateDismissBtn')?.focus();
+}
+
 function dismissAppUpdateModal() {
-  const update = nodeRuntimePayload && nodeRuntimePayload.app_update ? nodeRuntimePayload.app_update : {};
-  dismissedAppUpdateTarget = appUpdateIdentity(update);
+  if (appUpdateInProgress) return;
+  dismissedAppUpdateTarget = appUpdateIdentity(nodeRuntimePayload?.app_update);
   const modal = document.getElementById('appUpdateModal');
   if (modal) modal.classList.remove('active');
+  const opener = appUpdateOpener || document.getElementById('appVersionText');
+  opener?.focus();
+  appUpdateOpener = null;
 }
 
 function appUpdateDelay(milliseconds) {
@@ -4514,7 +4548,7 @@ async function waitForUpdatedApp(targetCommit) {
 
 async function updateAppNow(button = null) {
   const update = nodeRuntimePayload && nodeRuntimePayload.app_update ? nodeRuntimePayload.app_update : {};
-  if ((!update.automatic_available && !update.interactive_available) || appUpdateInProgress) return;
+  if ((!update.automatic_available && !update.interactive_available) || update.safety_block_reason || update.automatic_scheduled || appUpdateInProgress) return;
   appUpdateInProgress = true;
   const dismissButton = document.getElementById('appUpdateDismissBtn');
   const message = document.getElementById('appUpdateMessage');
@@ -4535,12 +4569,8 @@ async function updateAppNow(button = null) {
     await waitForUpdatedApp(String(completedUpdate.target_commit || ''));
   } catch (error) {
     appUpdateInProgress = false;
+    renderAppUpdateState(nodeRuntimePayload?.app_update);
     if (message) message.textContent = 'Update could not finish: ' + error.message;
-    if (button) {
-      button.disabled = false;
-      button.textContent = 'Update';
-    }
-    if (dismissButton) dismissButton.disabled = false;
   }
 }
 

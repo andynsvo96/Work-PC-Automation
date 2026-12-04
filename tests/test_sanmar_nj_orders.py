@@ -150,7 +150,7 @@ class NjStockOrderTests(unittest.TestCase):
             "_click_sanmar_button": {}, "_wait_for_text": {},
             "_select_shipping_destination": {"side_effect": shipping},
             "_select_ups_eta_for_shipping_plan": {"side_effect": eta}, "_clear_sanmar_cart": {"side_effect": clear},
-            "_change_crm_production_date": {"side_effect": lambda _driver, order_id, target: target},
+            "_change_crm_production_date": {"side_effect": lambda _driver, order_id, target, **_kwargs: target},
             "_change_crm_due_date": {"side_effect": lambda _driver, order_id, target: target},
             "_fill_review_and_submit": {"side_effect": submit}, "_capture_sanmar_confirmation": {"side_effect": confirmation},
             "_remember_pending_shipping_bypass_submission": {}, "_mark_pending_shipping_bypass_submission_recorded": {},
@@ -361,13 +361,17 @@ class NjStockOrderTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(self.purchases(), [])
 
-    def test_free_shipping_due_date_extension_is_kept_for_add_stock(self):
+    def test_late_free_shipping_add_stock_preserves_due_date_and_stops_both_purchases(self):
         self.order["shipping_class"] = "free"
         self.eta = worker.datetime(2026, 10, 8).date()
         result = self.run_order()
-        self.assertTrue(result["success"], result["message"])
-        self.assertEqual(result["order"]["due_date"], "2026-10-09")
-        self.mocks["_change_crm_due_date"].assert_called_once()
+        self.assertFalse(result["success"])
+        self.assertEqual(result["outcome"], "eta_after_due_date")
+        self.assertEqual(result["order"]["due_date"], "2026-10-07")
+        self.assertEqual(self.purchases(), [])
+        self.mocks["_change_crm_due_date"].assert_not_called()
+        self.mocks["_change_crm_production_date"].assert_not_called()
+        self.mocks["_record_crm_manual_order"].assert_not_called()
 
     def test_dry_run_checks_both_pos_without_purchases_crm_saves_or_receipts(self):
         result = self.run_order(dry_run=True)
