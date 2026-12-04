@@ -163,6 +163,24 @@ class PushBackDueDateTests(unittest.TestCase):
         self.save.assert_not_called()
         self.stock.assert_not_called()
 
+    def test_rush_push_back_verifies_a_partially_confirmed_receipt_before_editing(self):
+        self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
+        native = worker.crm_order_goods_worker.native_stock
+        entries = [{"id": "101", "state": "confirmed", "fingerprint": "same stock"},
+                   {"id": "102", "state": "review", "failureConfirmed": True}]
+        self.receipt_block.side_effect = lambda _, *, submission_only=False: None if submission_only else "Review stock."
+        with mock.patch.object(native, "_load", return_value={"submissionOnly": True, "entries": entries}), \
+             mock.patch.object(native, "inspect_feedback_stock") as snapshot:
+            saved = {"id": "101", "kind": "ordered", "stockRecorded": True, "fingerprint": "different stock"}
+            snapshot.return_value = {"designs": [saved]}
+            self.assertEqual(self.process()["outcome"], "native_stock_uncertain")
+            self.save.assert_not_called()
+            self.stock.assert_not_called()
+            saved["fingerprint"] = "same stock"
+            self.assertTrue(self.process()["success"])
+            self.save.assert_called_once()
+            self.stock.assert_called_once()
+
     def test_save_retry_waits_for_dates_before_accepting_or_retrying_the_save(self):
         self.read.return_value = order(due_date=PROPOSED_DUE, shipping_class="rush")
         for already_saved in (True, False):

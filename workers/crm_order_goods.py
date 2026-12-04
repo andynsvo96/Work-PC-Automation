@@ -2337,7 +2337,7 @@ def _order_goods_for_all_stock_tabs(
     # inspection without sending requests. Normal multi-tab Order Goods uses
     # Order All's service, so button reloads cannot cut a batch short. Keep
     # receipts in use if a later edit leaves only one tab.
-    if not dry_run and not wait_for_auto_order_result and (tab_count > 1 or native_stock.receipt_exists(order_id)):
+    if not dry_run and not wait_for_auto_order_result and not protected_stock and (tab_count > 1 or native_stock.receipt_exists(order_id)):
         _publish_status(f"Ordering eligible stock tabs together for order {order_id}.", stage="ordering_stock", order_id=order_id)
         return native_stock.order_stock_tabs(
             driver, order_id, tabs, wait_ready=lambda: _require_order_goods_page_ready(driver, order_id),

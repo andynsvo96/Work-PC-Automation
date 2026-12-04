@@ -427,6 +427,27 @@ class NjStockOrderTests(unittest.TestCase):
         self.assertEqual(results[1]["outcome"], "already_stock_ordered")
         self.assertEqual([event[1] for event in self.purchases()], [self.order["po"], f"ADD-{self.order['po']}"])
 
+    def test_multi_tab_history_does_not_hide_pending_crm_record(self):
+        purchased = dict(self.order, po="H-Confirmed303", stock_tab_index=2)
+        confirmation = {"po": purchased["po"], "po_confirmed": True, "url": "https://www.sanmar.com/orders/303"}
+        tabs = [{"label": "tab 1"}, {"label": "tab 2"}]
+        self.rows.add(self.order["po"])
+        self.mocks["_extract_order_data"].side_effect = [self.order, purchased, purchased]
+        self.mocks["_historical_shipping_bypass_po_exists"].return_value = True
+        self.mocks["_pending_shipping_bypass_submission"].side_effect = (
+            lambda _order_id, po: {"sanmar_confirmation": confirmation} if po == purchased["po"] else None
+        )
+        with mock.patch.object(worker, "_open_target_order"), \
+             mock.patch.object(worker, "_find_stock_tabs", return_value=tabs), \
+             mock.patch.object(worker, "_visible_design_tab_number_hints", return_value=[1, 2]), \
+             mock.patch.object(worker, "_activate_stock_tab", side_effect=lambda _driver, index: tabs[index]):
+            results = worker._run_order_with_drivers(self.crm, self.sanmar, self.order["order_id"])
+
+        self.assertEqual([row["outcome"] for row in results], ["already_stock_ordered", "shipping_bypass_ordered"])
+        self.assertEqual(results[1]["sanmar_submit_state"], "previously_submitted")
+        self.assertEqual(self.purchases(), [])
+        self.assertEqual(self.mocks["_record_crm_manual_order"].call_args.kwargs["record_attempts"], 2)
+
     def test_nj_crm_save_failure_retries_recording_without_rebuying_nj(self):
         self.fail_record = self.order["po"]
         first = self.run_order()

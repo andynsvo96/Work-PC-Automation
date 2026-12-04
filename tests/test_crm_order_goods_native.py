@@ -83,6 +83,47 @@ class NativeStockReceiptTests(unittest.TestCase):
         native._save(self.record)
         self.assertIsNotNone(native.recovery_block("5000001"))
 
+    def test_feedback_orders_remaining_design_after_verifying_confirmed_sibling(self):
+        self.record.update(submissionOnly=True, phase="review")
+        self.record["entries"][0].update(state="confirmed")
+        self.record["entries"].append({"id": "102", "tab": 2, "fingerprint": "other sizes",
+                                       "state": "review", "failureConfirmed": True})
+        native._save(self.record)
+        designs = [
+            {**self.record["entries"][0], "kind": "ordered", "stockRecorded": True, "eligible": False},
+            {**self.record["entries"][1], "kind": "eligible", "stockRecorded": False, "eligible": True},
+        ]
+        tabs = [{"label": "tab 1"}, {"label": "tab 2"}]
+        active = 0
+
+        def activate(_driver, index):
+            nonlocal active
+            active = index
+            return tabs[index]
+
+        driver = mock.Mock()
+        with mock.patch.object(native, "inspect_feedback_stock", side_effect=lambda *_: {
+            "activeDesignId": designs[active]["id"], "designs": designs,
+        }), mock.patch.multiple(worker, _open_target_order_with_refresh=mock.DEFAULT,
+                               _require_order_goods_page_ready=mock.DEFAULT, _publish_status=mock.DEFAULT,
+                               _unlock_current_order_for_auto_ordering=mock.DEFAULT,
+                               _dismiss_visible_auto_order_feedback=mock.DEFAULT,
+                               _click_with_fallback=mock.DEFAULT) as actions, \
+             mock.patch.object(worker, "_page_indicates_stock_locked_for_auto_ordering", return_value=False), \
+             mock.patch.object(worker, "_stock_tab_has_ordered_stock", return_value=False), \
+             mock.patch.object(worker, "_find_stock_tabs", return_value=tabs), \
+             mock.patch.object(worker, "_activate_stock_tab", side_effect=activate), \
+             mock.patch.object(worker, "_find_sanmar_order_goods_button", return_value=mock.Mock()) as button, \
+             mock.patch.object(worker, "_wait_for_auto_order_feedback", return_value={"kind": "ordered"}) as feedback, \
+             mock.patch.object(worker.time, "sleep"):
+            results = worker._run_order_with_feedback(driver, "5000001", wait_for_auto_order_result=True)
+
+        self.assertEqual([row["outcome"] for row in results], ["already_stock_ordered", "auto_order_succeeded"])
+        actions["_unlock_current_order_for_auto_ordering"].assert_not_called()
+        actions["_click_with_fallback"].assert_called_once_with(driver, button.return_value)
+        feedback.assert_called_once_with(driver, stock_tab_index=1)
+        self.assertEqual(native._load("5000001"), self.record)
+
     def test_multi_tab_worker_uses_native_batch_without_activating_tabs(self):
         driver = mock.Mock()
         tabs = [{"index": 0, "label": "tab 1"}, {"index": 1, "label": "tab 2"}]

@@ -101,7 +101,7 @@ def recovery_block(order_id, *, check_lock=True, submission_only=False):
 def inspect_feedback_stock(driver, order_id):
     snapshot = driver.execute_script(_script(), "inspect", str(order_id),
                                      {"submissionOnly": True, "allowIncomplete": True, "verifySavedStock": True})
-    if not isinstance(snapshot, dict) or not snapshot.get("ready"):
+    if not isinstance(snapshot, dict) or not snapshot.get("ready") or not isinstance(snapshot.get("designs"), list):
         raise ValueError("CRM stock tabs could not be verified.")
     return snapshot
 
@@ -131,6 +131,12 @@ def feedback_recovery(driver, order_id):
         if saved.get("kind") != "ordered" or not saved.get("stockRecorded") or saved.get("fingerprint") != entry["fingerprint"]:
             return blocked, set()
         confirmed.add(entry["id"])
+    for entry in receipt.get("history", []):
+        saved = states.get(entry["id"], {})
+        if saved.get("fingerprint") == entry["fingerprint"]:
+            if saved.get("kind") != "ordered" or not saved.get("stockRecorded"):
+                return blocked, set()
+            confirmed.add(entry["id"])
     return (None, confirmed) if confirmed else (blocked, set())
 
 

@@ -21,7 +21,7 @@ from _bootstrap import ensure_project_root_on_path
 
 ensure_project_root_on_path()
 
-from selenium.common.exceptions import JavascriptException, StaleElementReferenceException, TimeoutException
+from selenium.common.exceptions import JavascriptException, StaleElementReferenceException, TimeoutException, WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -5636,6 +5636,7 @@ def _record_crm_manual_order(
     order_url=None, add_box=False, *, order_already_open=False,
     reopen_order=None, wait_for_order_ready=None, record_attempts=None,
 ):
+    """Save the CRM PO and verify it after reload when an attempt count is supplied."""
     vendor_label = _manual_order_vendor_label(vendor_name)
     if dry_run:
         return "dry_run_manual_order_ready"
@@ -5668,6 +5669,12 @@ def _record_crm_manual_order(
     def recorded(page):
         return _crm_manual_order_row_exists(page, po, vendor_name=vendor_label, strict=True)
 
+    def wait_for_record(seconds):
+        try:
+            return WebDriverWait(driver, seconds, poll_frequency=0.4).until(recorded)
+        except TimeoutException:
+            return False
+
     if not order_already_open:
         reopen_order(driver, order_id, order_url=order_url)
     select_target()
@@ -5677,27 +5684,27 @@ def _record_crm_manual_order(
     for attempt in range(attempts):
         form_error = None
         try:
-            _save_crm_manual_order_form(driver, wait, po, vendor_label, add_box)
-        except _CrmManualOrderFormError as exc:
-            if record_attempts is None:
-                raise
-            form_error = exc
-        if form_error is None:
             try:
-                WebDriverWait(driver, max(18, min(30, CRM_ACTION_TIMEOUT * 2)), poll_frequency=0.4).until(recorded)
+                _save_crm_manual_order_form(driver, wait, po, vendor_label, add_box)
+            except _CrmManualOrderFormError as exc:
+                if record_attempts is None:
+                    raise
+                form_error = exc
+            if form_error is None and wait_for_record(max(18, min(30, CRM_ACTION_TIMEOUT * 2))):
+                time.sleep(1.0)
                 if record_attempts is None:
                     return "recorded"
-            except TimeoutException:
-                pass
-        # A row shown immediately after Save can disappear on reload. Use the
-        # persisted PO on the same design to decide whether another save is safe.
-        reopen_order(driver, order_id, order_url=order_url)
-        select_target()
-        try:
-            WebDriverWait(driver, 4, poll_frequency=0.3).until(recorded)
-            return "recorded"
-        except TimeoutException:
-            pass
+            # A row shown immediately after Save can disappear on reload.
+            reopen_order(driver, order_id, order_url=order_url)
+            select_target()
+            if wait_for_record(4):
+                return "recorded"
+        except WebDriverException as exc:
+            if attempt:
+                # The session recovery path may check the first attempt, but
+                # losing the browser on the retry cannot permit another save.
+                raise RuntimeError(f"CRM could not finish or verify the recording retry for PO {po}.") from exc
+            raise
         if attempt + 1 < attempts:
             _publish_status(
                 f"Retrying CRM Manual Order for order {order_id}, PO {po}, after checking the refreshed stock tab.",
@@ -5809,14 +5816,22 @@ function vendorMatches(text, wanted) {
   });
 }
 if (!modal) return { success: false, message: 'CRM Manual Order dialog was unavailable or ambiguous.' };
-const inputs = Array.from(modal.querySelectorAll('input:not([type="hidden"])')).filter(isVisible);
-if (!inputs.length) return { success: false, message: 'PO input not found.' };
+const inputs = Array.from(modal.querySelectorAll('input:not([type]),input[type="text"]')).filter(isVisible);
+const poFields = inputs.filter(input => /\b(?:po|purchase order)\b/i.test([
+  input.id, input.name, input.placeholder, input.getAttribute('aria-label'), input.getAttribute('ng-model')
+].join(' ').replace(/[_-]/g, ' ')));
+const poInput = poFields.length === 1 ? poFields[0] : inputs.length === 1 ? inputs[0] : null;
+if (!poInput) return { success: false, message: 'PO input was unavailable or ambiguous.' };
 const selects = Array.from(modal.querySelectorAll('select')).filter(node => isVisible(node) && !node.disabled);
-if (selects.length) {
-  const matches = selects.flatMap(select => Array.from(select.options)
-    .filter(option => !option.disabled && vendorMatches(`${option.textContent || ''} ${option.value || ''}`, vendorName))
-    .map(option => ({ select, option })));
-  if (matches.length !== 1) return { success: false, message: `${vendorName} vendor option ${matches.length ? 'was ambiguous' : 'not found'}.` };
+const candidates = selects.flatMap(select => Array.from(select.options)
+  .filter(option => !option.disabled && vendorMatches(`${option.textContent || ''} ${option.value || ''}`, vendorName))
+  .map(option => ({ select, option })));
+const vendorKey = value => String(value || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+const vendorKeys = vendorAliases(vendorName).map(vendorKey);
+const exact = candidates.filter(({ option }) => vendorKeys.includes(vendorKey(option.textContent)));
+const matches = exact.length ? exact : candidates;
+if (matches.length > 1) return { success: false, message: `${vendorName} vendor option was ambiguous.` };
+if (matches.length === 1) {
   const { select, option } = matches[0];
   setNativeValue(select, option.value);
   emit(select, 'input');
@@ -5824,12 +5839,13 @@ if (selects.length) {
   digest(select);
 } else {
   const dropdown = Array.from(modal.querySelectorAll('[role="combobox"],[aria-haspopup="listbox"],.dropdown-toggle,.ui-select-toggle')).find(isVisible);
+  if (!dropdown) return { success: false, message: `${vendorName} vendor option not found.` };
   const listId = dropdown?.getAttribute('aria-controls') || dropdown?.getAttribute('aria-owns');
   const list = (listId && document.getElementById(listId)) || modal;
   const options = Array.from(list.querySelectorAll('[role="option"],.dropdown-menu li,.ui-select-choices-row'))
     .filter(node => isVisible(node) && vendorMatches(node.innerText || node.textContent, vendorName));
   if (options.length !== 1) {
-    if (!options.length && dropdown && dropdown.getAttribute('aria-expanded') !== 'true' && !dropdown.dataset.manualOrderOpened) {
+  if (!options.length && dropdown.getAttribute('aria-expanded') !== 'true' && !dropdown.dataset.manualOrderOpened) {
       dropdown.dataset.manualOrderOpened = 'true';
       dropdown.click();
     }
@@ -5837,11 +5853,11 @@ if (selects.length) {
   }
   (options[0].querySelector('a,button') || options[0]).click();
 }
-inputs[0].focus();
-setNativeValue(inputs[0], po);
-emit(inputs[0], 'input');
-emit(inputs[0], 'change');
-digest(inputs[0]);
+poInput.focus();
+setNativeValue(poInput, po);
+emit(poInput, 'input');
+emit(poInput, 'change');
+digest(poInput);
 return { success: true };
 """
     result = None
@@ -6496,13 +6512,10 @@ def _process_nj_stock_order(crm_driver, sanmar_driver, order, warehouse_plan=Non
                 _remember_pending_shipping_bypass_submission(
                     order["order_id"], group["po"], confirmation, vendor_name="Sanmar", nj_order_po=order["po"],
                 )
-            if _crm_manual_order_row_exists(crm_driver, group["po"], vendor_name="Sanmar"):
-                record_state = "already_recorded"
-            else:
-                record_state = _record_crm_manual_order(
-                    crm_driver, order["order_id"], group["po"], stock_tab_index=order.get("stock_tab_index"),
-                    vendor_name="Sanmar", add_box=group["kind"] == "add", record_attempts=2,
-                )
+            record_state = _record_crm_manual_order(
+                crm_driver, order["order_id"], group["po"], stock_tab_index=order.get("stock_tab_index"),
+                vendor_name="Sanmar", add_box=group["kind"] == "add", record_attempts=2,
+            )
             group["crm_record_state"] = record_state
             group["state"] = "recorded"
             _save_nj_stock_order(receipt)
@@ -6612,12 +6625,9 @@ def _process_open_order(
     pending_submission = _pending_shipping_bypass_submission(order_id, order.get("po"))
     saved_confirmation = _saved_shipping_bypass_confirmation(order_id, order.get("po"))
     already_ordered_source = ""
-    if pending_submission:
-        if _crm_manual_order_row_exists(crm_driver, order["po"], vendor_name=pending_submission.get("vendor") or "Sanmar", strict=True):
-            already_ordered_source = "crm_manual_order"
-    elif order.get("po") and _crm_stock_order_yellow_visual_exists(crm_driver, order["po"]):
+    if not pending_submission and order.get("po") and _crm_stock_order_yellow_visual_exists(crm_driver, order["po"]):
         already_ordered_source = "crm_yellow_manual_order"
-    elif order.get("po") and _crm_manual_order_row_exists(crm_driver, order["po"]):
+    elif not pending_submission and order.get("po") and _crm_manual_order_row_exists(crm_driver, order["po"]):
         already_ordered_source = "crm_manual_order"
     if already_ordered_source:
         if already_ordered_source == "crm_yellow_manual_order":
@@ -6626,8 +6636,6 @@ def _process_open_order(
             message = f"Skipped because Sanmar Manual Order PO {order['po']} is already recorded for this tab."
         if stock_tab_label:
             message = f"{message} Stock tab: {stock_tab_label}."
-        if pending_submission and not dry_run:
-            _mark_pending_shipping_bypass_submission_recorded(order_id, order["po"], already_ordered_source)
         return done(
             _result(
                 order_id,

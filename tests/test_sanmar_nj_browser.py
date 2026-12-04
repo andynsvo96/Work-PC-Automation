@@ -309,20 +309,20 @@ document.body.innerHTML = `<div class="order-info row"><div class="header-row"><
 
     def test_manual_order_retries_once_when_a_visible_row_does_not_persist(self):
         order_url = self.fixture + "?page=crm"
-        for failures in (1, 2):
+        for failures in (0, 1, 2):
             with self.subTest(failures=failures):
                 self.driver.get(order_url)
                 self.driver.execute_script("localStorage.clear(); localStorage.setItem('fixture_manual_save_failures', arguments[0]);", failures)
                 po = "H-CJVillafra302"
                 with mock.patch.object(worker, "_publish_status"):
-                    if failures == 1:
+                    if failures < 2:
                         self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2), "recorded")
                         self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2), "already_recorded")
                     else:
                         with self.assertRaisesRegex(RuntimeError, "after one recording retry"):
                             worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2)
-                self.assertEqual(worker._crm_manual_order_row_exists(self.driver, po, vendor_name="Sanmar"), failures == 1)
-                self.assertEqual(self.driver.execute_script("return JSON.parse(localStorage.getItem('fixture_clicks'));"), ["order-goods", "order-goods"])
+                self.assertEqual(worker._crm_manual_order_row_exists(self.driver, po, vendor_name="Sanmar"), failures < 2)
+                self.assertEqual(self.driver.execute_script("return JSON.parse(localStorage.getItem('fixture_clicks'));"), ["order-goods"] * min(failures + 1, 2))
 
     def test_manual_order_retries_when_the_vendor_picker_fails_to_load(self):
         order_url = self.fixture + "?page=crm"
