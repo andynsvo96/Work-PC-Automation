@@ -214,6 +214,40 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertIn("Keep my unsaved Art Note. This is an EXACT reorder", self.driver.find_element(By.ID, "saved-notes").text)
         self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 1])
 
+    def test_exact_reorder_from_po_saves_the_clicked_source_tab(self):
+        self.show_reorder()
+        self.history_link()
+        designs = self.driver.find_elements(By.CSS_SELECTOR, ".research-prior-orders-list-design")
+        third_design = designs[-1]
+        third_design.find_element(By.CSS_SELECTOR, "div:nth-child(2)").click()
+        self.assertEqual(self.driver.execute_script("return calls.saves;"), 0)
+        third_po = third_design.find_element(By.TAG_NAME, "strong")
+        self.assertEqual(third_po.text, "PO: Fixture-1")
+        third_po.click()
+        self.reorder_status("Saved exact reorder of #1234501 tab 3")
+        third_po.click()
+        self.reorder_status("#1234501 tab 3 is already saved")
+        designs[-3].find_element(By.TAG_NAME, "strong").click()
+        self.reorder_status("Saved exact reorder of #1234501 tab 1")
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [2, 1, 2])
+        self.driver.refresh()
+        notes = self.driver.find_element(By.ID, "saved-notes").text
+        expected = ("This is an EXACT reorder of 1234501 tab 3. Please save old files in THIS order’s folder. "
+                    "ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.")
+        self.assertEqual(notes.count(expected), 1)
+        self.assertIn("This is an EXACT reorder of 1234501 tab 1.", notes)
+        self.assertIn("Keep the existing Art Note.", notes)
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "artwork-auto-approval .approval-success").is_displayed())
+
+    def test_exact_reorder_from_po_requires_a_complete_source_design_list(self):
+        self.show_reorder()
+        self.history_link()
+        designs = self.driver.find_elements(By.CSS_SELECTOR, ".research-prior-orders-list-design")
+        self.driver.execute_script("arguments[0].remove();", designs[-3])
+        designs[-1].find_element(By.TAG_NAME, "strong").click()
+        self.reorder_status("Couldn't verify the design tab in customer history.")
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
+
     def test_exact_reorder_respects_disabled_approval_and_stops_on_uncertain_save(self):
         self.show_reorder("&edit&restricted")
         self.history_link().click()

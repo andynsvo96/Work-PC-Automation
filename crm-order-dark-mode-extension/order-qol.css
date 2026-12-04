@@ -6,6 +6,12 @@
     color: #171717 !important;
     -webkit-text-fill-color: #171717 !important;
   }
+  #order-form-prior-orders .research-prior-orders-list-design > div:first-child > strong {
+    cursor: pointer;
+  }
+  #order-form-prior-orders .research-prior-orders-list-design > div:first-child > strong:hover {
+    text-decoration: underline;
+  }
   :is(.crm-order-reorder-status, .crm-order-quick-status) {
     position: fixed;
     left: 16px;

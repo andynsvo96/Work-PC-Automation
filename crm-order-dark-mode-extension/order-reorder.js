@@ -3,8 +3,12 @@
   "use strict";
   const statsSelector = "#order-info-panel research-prior-orders-button";
   const historyPanelSelector = "#order-form-prior-orders";
+  const historyCardSelector = `${historyPanelSelector} .research-prior-orders-list-order`;
   const relatedSelector = "#order-design-details .relatedOrders a[href]";
-  const historySelector = `${historyPanelSelector} .research-prior-orders-list-order > div:first-child > div > strong > a[href]`;
+  const historySelector = `${historyCardSelector} > div:first-child > div > strong > a[href]`;
+  const historyDesignRow = ".research-prior-orders-list-design";
+  const historyDesignSelector = `${historyCardSelector} ${historyDesignRow} > div:first-child > strong`;
+  const historyDesignCount = 'ng-pluralize[count="order.orderDesigns.length"]';
   const historyRetryMs = 500;
   const historyStartupMs = 30000;
   const artSelector = "#order-notes-art-notes";
@@ -30,6 +34,19 @@
       const url = new URL(link.href, location.href);
       return url.origin === location.origin && orderId(url) === id ? id : "";
     } catch (_) { return ""; }
+  }
+
+  function historyDesignSource(heading) {
+    const row = heading.closest(historyDesignRow);
+    const card = row.closest(historyCardSelector);
+    const links = [...card.querySelectorAll(historySelector)].filter(visible);
+    const counts = card.querySelectorAll(historyDesignCount);
+    const rows = [...card.querySelectorAll(historyDesignRow)];
+    const count = clean(counts[0]?.textContent).match(/^(\d+) Design Tabs?$/)?.[1];
+    if (links.length !== 1 || counts.length !== 1 || Number(count) !== rows.length ||
+        rows.some(candidate => candidate.parentElement !== row.parentElement)) return null;
+    const id = linkedOrder(links[0]);
+    return id ? { id, tabNumber: rows.indexOf(row) + 1 } : null;
   }
 
   function view(needsEditor = true) {
@@ -243,8 +260,9 @@
       .filter(visible).map(node => [node, clean(node.textContent)]));
   }
 
-  async function saveReorder(ctx, previousId) {
+  async function saveReorder(ctx, { id, tabNumber }) {
     const { state } = ctx;
+    const source = tabNumber ? `${id} tab ${tabNumber}` : id;
     if (state.needsReview) {
       status(state, "Review the previous Save Order in CRM and refresh this tab before trying again.", "review");
       return;
@@ -255,13 +273,13 @@
     try {
       checkEditor(ctx);
       if (busy(ctx)) throw Error("CRM is busy. Wait for the current action to finish.");
-      const note = `This is an EXACT reorder of ${previousId}. Please save old files in THIS order’s folder. ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.`;
+      const note = `This is an EXACT reorder of ${source}. Please save old files in THIS order’s folder. ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.`;
       const before = artHistory(ctx);
       if (before.includes(note) && approved(ctx) && !ctx.scope.editMode) {
-        status(state, `Exact reorder of #${previousId} is already saved with Artwork Auto Approved.`, "success");
+        status(state, `Exact reorder of #${source} is already saved with Artwork Auto Approved.`, "success");
         return;
       }
-      status(state, `Saving exact reorder of #${previousId}…`, "working");
+      status(state, `Saving exact reorder of #${source}…`, "working");
       if (!ctx.scope.editMode) {
         const edit = nativeButton(ctx, "editModeOn");
         if (!edit) throw Error("CRM's Edit Order button is unavailable.");
@@ -291,7 +309,7 @@
         verifiedResource = verified ? latest.resource : null;
         return stable;
       }, "CRM did not confirm both the saved Art Note and Artwork Auto Approved.");
-      status(state, `Saved exact reorder of #${previousId} with Artwork Auto Approved.`, "success");
+      status(state, `Saved exact reorder of #${source} with Artwork Auto Approved.`, "success");
     } catch (error) {
       state.needsReview = submitted;
       const suffix = submitted ? " Review this order in CRM before trying again." : "";
@@ -305,11 +323,11 @@
     if (!event.isTrusted || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
         !(event.target instanceof Element)) return;
     const stats = event.target.closest(statsSelector);
-    const link = event.target.closest(`${relatedSelector}, ${historySelector}`);
-    if (!stats && !link) return;
-    const related = link?.matches(relatedSelector);
+    const control = event.target.closest(`${relatedSelector}, ${historySelector}, ${historyDesignSelector}`);
+    if (!stats && !control) return;
+    const related = control?.matches(relatedSelector);
     const ctx = view(!stats && !related);
-    if (!ctx?.root.contains(link || stats)) return;
+    if (!ctx?.root.contains(control || stats)) return;
     if (stats) {
       if (enabled(stats) && !event.target.closest(".customer-notes-wrapper, a, button, input, textarea")) {
         if (historyRequested(ctx)) {
@@ -320,14 +338,20 @@
       }
       return;
     }
-    const id = linkedOrder(link);
-    if (!id || id === ctx.state.id) return;
+    const design = control.matches(historyDesignSelector);
+    if (design && !/^PO:\s*\S/i.test(clean(control.textContent))) return;
+    const source = design ? historyDesignSource(control) : { id: linkedOrder(control) };
+    if (!source?.id) {
+      if (design && !ctx.state.saving) status(ctx.state, "Couldn't verify the design tab in customer history.", "review");
+      return;
+    }
+    if (source.id === ctx.state.id) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (related) {
-      const copied = copyOrderNumber(id);
-      if (!ctx.state.saving) void findInHistory(ctx, link, id, copied);
-    } else if (!ctx.state.saving) void saveReorder(ctx, id);
+      const copied = copyOrderNumber(source.id);
+      if (!ctx.state.saving) void findInHistory(ctx, control, source.id, copied);
+    } else if (!ctx.state.saving) void saveReorder(ctx, source);
   }, true);
 
   window.__crmOrderReorderIsSaving = () => Boolean(current?.saving);

@@ -8,7 +8,7 @@
   research-prior-orders-list { display: block; }
   .approval-success { background: #4f4; }
   #order-form-prior-orders { float: left; width: 300px; height: 270px; overflow-y: auto; }
-  .research-prior-orders-list-order { height: 80px; margin: 5px; border: 1px solid #ccc; padding: 5px; }
+  .research-prior-orders-list-order { min-height: 80px; margin: 5px; border: 1px solid #ccc; padding: 5px; }
   #content { margin-left: 320px; }
 </style>
 <main id="view-orders-index">
@@ -94,7 +94,16 @@
       for (const id of ["1234567", "1234550", "1234540", "1234530", "1234520", "1234501"]) {
         const card = document.createElement("div");
         card.className = "research-prior-orders-list-order";
-        card.innerHTML = `<div><div><span>Order </span><strong><a href="/app#/order/${id}" target="_blank">#${id}</a></strong></div>Design preview</div>`;
+        const designs = id === "1234501" ? ["Fixture-9", "Fixture-4", "Fixture-1"] : ["Fixture-A"];
+        const rows = designs.map(po => `
+          <div class="research-prior-orders-list-design" ng-repeat="design in order.orderDesigns track by design.id">
+            <div><strong>PO: ${po}</strong> - 6 pcs</div>
+            <div>Fixture garment</div>
+          </div>`).join("");
+        card.innerHTML = `<div>
+          <div><span>Order </span><strong><a href="/app#/order/${id}" target="_blank">#${id}</a></strong></div>
+          <div><strong>Details:</strong> <ng-pluralize count="order.orderDesigns.length">${designs.length} Design ${designs.length === 1 ? "Tab" : "Tabs"}</ng-pluralize></div>
+        </div><div>${rows}</div>`;
         list.append(card);
       }
       panel.append(list);
