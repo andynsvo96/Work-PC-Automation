@@ -1520,7 +1520,9 @@ require an unambiguous pairing.
 The existing recipient/Orders sender checks, Salesforce Activity confirmation,
 and bounded resend policy apply. Per-order receipts under
 `runtime/state/stock_swap_emails/` also prevent title edits from repeating a
-confirmed email. An uncertain send, changed swap, or changed recipient requires
+confirmed email. A confirmed reachout with a different solution, such as an
+alternate size suggestion, allows the standalone Stock Swap to send for the
+same stock. An uncertain send, changed standalone swap, or changed recipient requires
 review of Salesforce Activity; keep the original queue entry and receipts.
 Use **Retry** on that entry after resolving the reported issue.
 

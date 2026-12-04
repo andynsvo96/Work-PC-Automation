@@ -147,7 +147,7 @@ def send_and_confirm(driver, order_id, subject, recipient, click_send, *, timeou
     if previous is not None:
         return previous
     if stock_issue is not None and not str(receipt_scope).startswith("stock_issue_reachout:"):
-        find_reachout_conflict(STATE_DIR, str(order_id), stock_issue["items"], combined_only=True)
+        find_reachout_conflict(STATE_DIR, str(order_id), stock_issue, combined_only=True)
     check_started = time.perf_counter()
     baseline = driver.execute_script(ACTIVITY_SCRIPT, subject) or []
     baseline_seconds = time.perf_counter() - check_started

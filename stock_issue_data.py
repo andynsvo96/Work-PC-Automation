@@ -41,10 +41,32 @@ def _size_key(label):
     return short.get(key, key)
 
 
-def find_reachout_conflict(state_dir, order_id, items, *, current=None, combined_only=False):
-    """Protect selected stock already covered by a confirmed or uncertain send."""
+def _stock_key(item):
+    return tuple(_text(item[key]).casefold() for key in ("style", "color"))
+
+
+def _offer_key(item, solution):
+    return (*_stock_key(item), _text(item.get("solution") or solution).casefold(),
+            _text(item.get("suggestion")).casefold())
+
+
+def _covers_update(previous, requested):
+    for item in requested["items"]:
+        offer = _offer_key(item, requested["solution"])
+        matches = [old for old in previous["items"] if _offer_key(old, previous["solution"]) == offer]
+        if any(not old["sizes"] for old in matches):
+            continue
+        covered = {_size_key(size) for old in matches for size in old["sizes"]}
+        if not item["sizes"] or not {_size_key(size) for size in item["sizes"]} <= covered:
+            return False
+    return True
+
+
+def find_reachout_conflict(state_dir, order_id, stock_issue, *, assignments=None, current=None, combined_only=False):
+    """Block repeated offers and preserve review for overlapping uncertain sends."""
     root = Path(state_dir)
     confirmations = root / EMAIL_CONFIRMATION_DIRECTORY
+    items = assignments if assignments is not None else stock_issue["items"]
 
     def read(path):
         try:
@@ -60,20 +82,27 @@ def find_reachout_conflict(state_dir, order_id, items, *, current=None, combined
     def overlaps(previous):
         for first in items:
             for second in previous:
-                if any(first[key].casefold() != second[key].casefold() for key in ("style", "color")):
+                if _stock_key(first) != _stock_key(second):
                     continue
                 if (not first["sizes"] or not second["sizes"]
                         or {_size_key(label) for label in first["sizes"]} & {_size_key(label) for label in second["sizes"]}):
                     return True
         return False
 
-    review = "A previous stock email covers one or more selected sizes. Review Salesforce Activity before sending."
+    def check(receipt, previous):
+        if receipt.get("activity_verified") is not True or not previous:
+            raise ValueError("An earlier stock email for the selected sizes needs Salesforce Activity review.")
+        if _covers_update(previous, stock_issue):
+            raise ValueError("A previous stock email already covers this update. Review Salesforce Activity before sending.")
+
     for path in (root / "stock_issue_reachouts" / order_id).glob("*.json"):
         if path == current:
             continue
         record = read(path)
-        if record and overlaps(record["items"]) and read(confirmations / record["confirmation_file"]):
-            raise ValueError(review)
+        if record and overlaps(record["items"]):
+            receipt = read(confirmations / record["confirmation_file"])
+            if receipt:
+                check(receipt, receipt.get(REACHOUT_RECEIPT_FIELD))
     if combined_only:
         return
 
@@ -93,7 +122,7 @@ def find_reachout_conflict(state_dir, order_id, items, *, current=None, combined
         stock = record.get(REACHOUT_RECEIPT_FIELD) or latest.get(path.name)
         if stock:
             if overlaps(stock["items"]):
-                raise ValueError(review)
+                check(record, stock)
         elif record.get("activity_verified") is False and re.search(
                 r"\bstock\b|\bextension required\b", record.get("subject", ""), flags=re.I):
             reviewed = read(path.with_suffix(".reviewed-retry.json"))

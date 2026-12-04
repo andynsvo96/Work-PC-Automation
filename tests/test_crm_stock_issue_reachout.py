@@ -192,35 +192,42 @@ class StockIssueReachoutTests(unittest.TestCase):
             self.assertRegex(data["preview_id"], "^[a-f0-9]{64}$")
             self.assertEqual(len(data["issues"]), 1)
 
-    def test_retry_reuses_confirmed_activity_and_blocks_overlapping_new_email(self):
+    def test_retry_reuses_confirmation_and_changed_offer_can_send(self):
         request = reachout.normalize_request({"issues": self.sections[:2]})
         approved = reachout.render_preview(ORDER, request, store=self.store)
         driver = Mock()
         recipient = "customer@example.test"
 
-        def finish(_driver, order_id, subject, to, _click, *, receipt_scope, **kwargs):
+        def finish(_driver, order_id, subject, to, _click, *, receipt_scope, stock_issue, **kwargs):
             path = reachout.confirmation._receipt_path(order_id, subject, to, receipt_scope)
             path.parent.mkdir(parents=True, exist_ok=True)
             result = {"order_id": order_id, "activity_verified": True}
-            reachout.confirmation._write_receipt(path, result)
+            reachout.confirmation._write_receipt(path, {**result, "stock_issue_reachout": stock_issue})
             return result
 
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(reachout, "STATE_DIR", folder), \
                 patch.object(reachout.confirmation, "STATE_DIR", folder), \
                 patch.object(reachout, "default_template_store", return_value=self.store), \
-                patch.object(reachout, "_prepare_email", return_value={"subject": approved["subject"], "body": "draft"}) as prepare, \
+                patch.object(reachout, "_prepare_email", side_effect=lambda _driver, _crm, _order, _to, preview: {
+                    "subject": preview["subject"], "body": preview["body_html"],
+                }) as prepare, \
                 patch.object(reachout.confirmation, "send_and_confirm", side_effect=finish) as send:
             first = reachout._send_email(driver, "crm", ORDER, recipient, request, approved["preview_id"])
             second = reachout._send_email(driver, "crm", ORDER, recipient, request, approved["preview_id"])
             self.assertTrue(first["activity_verified"])
             self.assertTrue(second["skipped"])
-            overlap = reachout.normalize_request({"issues": [{**self.sections[0], "days": 6}]})
-            with self.assertRaisesRegex(ValueError, "previous stock email covers"):
-                reachout._send_email(driver, "crm", ORDER, recipient, overlap, "unused")
-            prepare.assert_called_once()
-            send.assert_called_once()
-            self.assertEqual(len(list((Path(folder) / "stock_issue_reachouts" / ORDER).glob("*.json"))), 1)
+            same_offer = reachout.normalize_request({"issues": [self.sections[0]]})
+            same_preview = reachout.render_preview(ORDER, same_offer, store=self.store)
+            with self.assertRaisesRegex(ValueError, "previous stock email already covers this update"):
+                reachout._send_email(driver, "crm", ORDER, recipient, same_offer, same_preview["preview_id"])
+            updated = reachout.normalize_request({"issues": [{**self.sections[0], "days": 6}]})
+            updated_preview = reachout.render_preview(ORDER, updated, store=self.store)
+            self.assertTrue(reachout._send_email(driver, "crm", ORDER, recipient, updated,
+                                                updated_preview["preview_id"])["activity_verified"])
+            self.assertEqual(prepare.call_count, 2)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(len(list((Path(folder) / "stock_issue_reachouts" / ORDER).glob("*.json"))), 2)
 
 
 if __name__ == "__main__":

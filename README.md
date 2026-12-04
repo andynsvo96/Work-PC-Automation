@@ -100,6 +100,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
   `chrome://extensions`, and refresh open CRM orders. See the
   [Stock Issue popup guide](crm-order-dark-mode-extension/README.md#stock-issue-reachout---1836).
 
+- **Stock Issue follow-ups:** A confirmed email about a size does not block a
+  new solution or a changed offer for that size. An email that repeats an
+  already confirmed update is blocked, and an overlapping unconfirmed send
+  still requires Salesforce Activity review. The next queued worker loads this
+  change.
+
 - **Supplier links in Edit Order:** CRM Order Assistant **1.8.35** shows
   **S&S / Sanmar** under **Check Stock** for the selected product. Reload the
   extension at `chrome://extensions` and refresh open CRM orders after saving

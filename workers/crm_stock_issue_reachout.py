@@ -358,7 +358,8 @@ def _send_email(driver, crm_handle, order_id, recipient, request, preview_id):
     request_key = _digest(request)
     path = order_dir / f"{request_key}.json"
     scope = f"{AUTOMATION_KEY}:{request_key}"
-    history = list(_history_items(request["issues"]))
+    solution = LABELS[request["issues"][0]["kind"]] if len(request["issues"]) == 1 else "Combined stock reachout"
+    stock_issue = {"solution": solution, "items": list(_history_items(request["issues"]))}
     assignments = [
         {"style": product["style"], "color": product["color"], "sizes": sorted(sizes)}
         for issue in request["issues"] for product, sizes in _issue_stock(issue)
@@ -372,7 +373,7 @@ def _send_email(driver, crm_handle, order_id, recipient, request, preview_id):
             confirmed = confirmation.previous_email_receipt(order_id, previous["subject"], recipient, receipt_scope=scope)
             if confirmed:
                 return confirmed
-        find_reachout_conflict(STATE_DIR, order_id, assignments, current=path)
+        find_reachout_conflict(STATE_DIR, order_id, stock_issue, assignments=assignments, current=path)
         preview = render_preview(order_id, request)
         if preview["preview_id"] != preview_id:
             if len(request["issues"]) == 1:
@@ -387,11 +388,10 @@ def _send_email(driver, crm_handle, order_id, recipient, request, preview_id):
                                                    order_id, " ".join(preview["subject"].split()), recipient, scope).name})
         prepare = lambda: _prepare_email(driver, crm_handle, order_id, recipient, preview)
         draft = prepare()
-        solution = LABELS[request["issues"][0]["kind"]] if len(request["issues"]) == 1 else "Combined stock reachout"
         return confirmation.send_and_confirm(
             driver, order_id, draft["subject"], recipient, shared._click_salesforce_send_button,
             body=draft["body"], receipt_scope=scope, prepare_retry=prepare,
-            stock_issue={"solution": solution, "items": history},
+            stock_issue=stock_issue,
         )
 
 

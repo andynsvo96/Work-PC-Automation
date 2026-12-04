@@ -440,11 +440,12 @@ def _send_email(driver, crm_handle, order_id, customer_email, swaps, *, dry_run=
         affected_stock(swap["stock"], _product_label(swap["product"]), sizes=_affected_sizes(swap["stock"]))
         for swap in swaps
     ]
+    stock_issue = {"solution": "Stock swap", "items": stock_items}
     if previous is None and not dry_run:
-        # A recent Stock Issue reachout may already cover this swap. Check before
-        # reserving a new standalone attempt, including the replacement sizes.
+        # Include replacement sizes when checking for earlier uncertain sends.
         replacements = [affected_stock(swap["product"], "", sizes=_affected_sizes(swap["product"])) for swap in swaps]
-        find_reachout_conflict(STATE_DIR, order_id, stock_items + replacements, combined_only=True)
+        find_reachout_conflict(STATE_DIR, order_id, stock_issue,
+                               assignments=stock_items + replacements, combined_only=True)
     draft = _prepare_email(driver, crm_handle, order_id, customer_email, swaps, login_wait_seconds=login_wait_seconds)
     if dry_run:
         return draft
@@ -458,7 +459,7 @@ def _send_email(driver, crm_handle, order_id, customer_email, swaps, *, dry_run=
     result = confirmation.send_and_confirm(
         driver, order_id, draft["subject"], customer_email, shared._click_salesforce_send_button,
         body=draft["body"], receipt_scope=AUTOMATION_KEY,
-        stock_issue={"solution": "Stock swap", "items": stock_items},
+        stock_issue=stock_issue,
         prepare_retry=lambda: _prepare_email(driver, crm_handle, order_id, customer_email, swaps,
                                              login_wait_seconds=login_wait_seconds),
     )

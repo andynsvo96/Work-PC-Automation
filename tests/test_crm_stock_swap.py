@@ -259,7 +259,7 @@ class StockSwapReceiptTests(unittest.TestCase):
         row = {"subject": self.draft["subject"], "sender": "Orders", "recipient": "Customer"}
         self.driver.execute_script.side_effect = iter([[], [], [], [], [row]])
 
-    def test_overlapping_stock_issue_reachout_blocks_standalone_swap_before_reserving_a_send(self):
+    def test_uncertain_stock_issue_on_replacement_blocks_swap_before_reserving_a_send(self):
         combined = self.root / "stock_issue_reachouts" / "1234567" / "previous.json"
         activity = self.root / stock.confirmation.EMAIL_CONFIRMATION_DIRECTORY / "previous.json"
         combined.parent.mkdir(parents=True)
@@ -267,14 +267,29 @@ class StockSwapReceiptTests(unittest.TestCase):
         replacement = swaps()[0]["product"]
         items = [stock.affected_stock(replacement, "", sizes=stock._affected_sizes(replacement))]
         combined.write_text(json.dumps({"items": items, "confirmation_file": activity.name}), encoding="utf-8")
-        for confirmed in (False, True):
-            with self.subTest(confirmed=confirmed):
-                activity.write_text(json.dumps({"activity_verified": confirmed}), encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "previous stock email covers"):
-                    self.send()
-                self.assertFalse((self.root / "stock_swap_emails" / "1234567.json").exists())
+        activity.write_text(json.dumps({"activity_verified": False}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "earlier stock email.*needs Salesforce Activity review"):
+            self.send()
+        self.assertFalse((self.root / "stock_swap_emails" / "1234567.json").exists())
         self.prepare.assert_not_called()
         self.click.assert_not_called()
+
+    def test_swap_can_follow_confirmed_size_suggestion_for_same_stock(self):
+        combined = self.root / "stock_issue_reachouts" / "1234567" / "size-suggestion.json"
+        activity = self.root / stock.confirmation.EMAIL_CONFIRMATION_DIRECTORY / "size-suggestion.json"
+        combined.parent.mkdir(parents=True)
+        activity.parent.mkdir(parents=True)
+        original = swaps()[0]["stock"]
+        items = [stock.affected_stock(original, "small or large", sizes=stock._affected_sizes(original))]
+        combined.write_text(json.dumps({"items": items, "confirmation_file": activity.name}), encoding="utf-8")
+        activity.write_text(json.dumps({
+            "activity_verified": True,
+            "stock_issue_reachout": {"solution": "Suggest different size", "items": items},
+        }), encoding="utf-8")
+        self.driver.execute_script.side_effect = [[], [{"subject": self.draft["subject"]}]]
+        self.assertTrue(self.send()["activity_verified"])
+        self.assertTrue(self.send()["skipped"])
+        self.click.assert_called_once()
 
     def test_bounded_resend_and_title_edit_cannot_repeat_confirmed_email(self):
         self.confirmed_after_second_attempt()
