@@ -296,15 +296,41 @@ document.body.innerHTML = `<div class="order-info row"><div class="header-row"><
 
     def test_original_order_and_explicit_add_box_save_distinct_pos_and_persist_note(self):
         note = "tab 1: Add box PO ADD-H-CJVillafra302\nAdd box for Navy PC54 for size XL (5 pc) from VA."
+        order_url = self.fixture + "?page=crm"
         with mock.patch.object(worker, "_wait_for_order_goods_page_ready"), mock.patch.object(worker.time, "sleep"):
-            self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", "H-CJVillafra302"), "recorded")
-            self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", "ADD-H-CJVillafra302", add_box=True), "recorded")
+            self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", "H-CJVillafra302", order_url=order_url), "recorded")
+            self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", "ADD-H-CJVillafra302", order_url=order_url, add_box=True), "recorded")
             self.assertEqual(json.loads(self.driver.execute_script("return localStorage.getItem('fixture_clicks');")), ["order-goods", "add-box"])
             self.assertEqual(worker._append_crm_production_note(self.driver, "5000001", note), "recorded")
             worker._verify_crm_production_note(self.driver, "5000001", note)
             self.assertEqual(worker._append_crm_production_note(self.driver, "5000001", note), "already_present")
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_notes');"), note)
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('fixture_sales_notes');"), "Existing sales note")
+
+    def test_manual_order_retries_once_when_a_visible_row_does_not_persist(self):
+        order_url = self.fixture + "?page=crm"
+        for failures in (1, 2):
+            with self.subTest(failures=failures):
+                self.driver.get(order_url)
+                self.driver.execute_script("localStorage.clear(); localStorage.setItem('fixture_manual_save_failures', arguments[0]);", failures)
+                po = "H-CJVillafra302"
+                with mock.patch.object(worker, "_publish_status"):
+                    if failures == 1:
+                        self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2), "recorded")
+                        self.assertEqual(worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2), "already_recorded")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "after one recording retry"):
+                            worker._record_crm_manual_order(self.driver, "5000001", po, order_url=order_url, record_attempts=2)
+                self.assertEqual(worker._crm_manual_order_row_exists(self.driver, po, vendor_name="Sanmar"), failures == 1)
+                self.assertEqual(self.driver.execute_script("return JSON.parse(localStorage.getItem('fixture_clicks'));"), ["order-goods", "order-goods"])
+
+    def test_manual_order_retries_when_the_vendor_picker_fails_to_load(self):
+        order_url = self.fixture + "?page=crm"
+        self.driver.execute_script("localStorage.setItem('fixture_vendor_load_failures', '1');")
+        with mock.patch.object(worker, "_publish_status"):
+            result = worker._record_crm_manual_order(self.driver, "5000001", "H-CJVillafra302", order_url=order_url, record_attempts=2)
+        self.assertEqual(result, "recorded")
+        self.assertEqual(self.driver.execute_script("return JSON.parse(localStorage.getItem('fixture_rows'));"), ["H-CJVillafra302"])
 
     def test_multiline_production_note_rendered_as_breaks_is_saved_once(self):
         self.driver.get(self.fixture + "?page=crm&noteCards=1")

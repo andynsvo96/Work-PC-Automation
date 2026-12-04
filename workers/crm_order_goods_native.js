@@ -133,7 +133,10 @@ return (() => {
   }
   const history = [...(prior?.history || []), ...(prior?.entries || []).filter(entry => entry.state === 'confirmed')]
     .map(({ id, fingerprint }) => ({ id, fingerprint }));
-  if (action === 'inspect' || action === 'verify') return { ready: true, designs: states, history };
+  if (action === 'inspect' || action === 'verify') {
+    const activeDesignId = String(resource.designs[scope.activeDesignIndex]?.id ?? '');
+    return { ready: true, designs: states, history, activeDesignId };
+  }
   if (action !== 'start') return fail('Unknown native stock action.');
 
   // Revalidate all IDs and quantities immediately before the first request.

@@ -17,7 +17,7 @@ from _bootstrap import ensure_project_root_on_path
 
 ensure_project_root_on_path()
 
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
@@ -1996,7 +1996,37 @@ def _order_goods_for_open_order(
     ignore_already_ordered=False,
     wait_for_auto_order_result=False,
     verify_stock_tab=None,
+    protected_stock=None,
 ):
+    if protected_stock:
+        try:
+            saved = native_stock.inspect_feedback_stock(driver, order_id)
+            active_id = saved.get("activeDesignId")
+            active = next((row for row in saved["designs"] if row["id"] == active_id), None)
+        except (ValueError, WebDriverException):
+            active = None
+        if not active or (stock_tab_index is not None and active["tab"] != stock_tab_index + 1):
+            return {"order_id": order_id, "success": False, "outcome": "stock_tab_changed",
+                    "message": "CRM could not verify the selected stock design. No request was sent."}
+        if active_id in protected_stock or active["kind"] == "ordered":
+            return _stock_already_ordered_result(order_id, "Skipped this design because saved CRM stock was verified.")
+
+        def verify_stock_tab():
+            try:
+                current = native_stock.inspect_feedback_stock(driver, order_id)
+            except (ValueError, WebDriverException):
+                return False
+            return current.get("activeDesignId") == active_id and any(
+                row["id"] == active_id and row["fingerprint"] == active["fingerprint"] and row["eligible"]
+                for row in current["designs"]
+            )
+
+        # An unlock may itself buy stock. Use only the verified, enabled control
+        # for this design when the order has a partially confirmed receipt.
+        allow_unlock_retry = False
+        if not verify_stock_tab():
+            return {"order_id": order_id, "success": False, "outcome": "stock_tab_changed",
+                    "message": "CRM could not verify an enabled request for the remaining stock. No request was sent."}
     button = None
     if _stock_tab_has_ordered_stock(driver, ignore_order_status=ignore_already_ordered):
         button = _find_sanmar_order_goods_button(driver, timeout=1)
@@ -2153,7 +2183,7 @@ def _order_goods_for_open_order(
         feedback_kwargs = {"stock_tab_index": stock_tab_index} if stock_tab_index is not None else {}
         feedback = _wait_for_auto_order_feedback(driver, **feedback_kwargs)
         feedback_kind = str(feedback.get("kind") or "")
-        if feedback_kind == "no_purchase_plan" and verify_stock_tab is None:
+        if feedback_kind == "no_purchase_plan" and (verify_stock_tab is None or protected_stock):
             feedback["automated_notes"] = _read_automated_notes_after_no_purchase_plan(driver, order_id)
         outcomes = {
             "ordered": (True, "auto_order_succeeded"),
@@ -2299,6 +2329,7 @@ def _order_goods_for_all_stock_tabs(
     dry_run=False,
     wait_for_auto_order_result=False,
     ignore_already_ordered=False,
+    protected_stock=None,
 ):
     tabs = _find_stock_tabs(driver)
     tab_count = len(tabs)
@@ -2319,6 +2350,8 @@ def _order_goods_for_all_stock_tabs(
         }
         if ignore_already_ordered:
             kwargs["ignore_already_ordered"] = True
+        if protected_stock:
+            kwargs["protected_stock"] = protected_stock
         result = _order_goods_for_open_order(driver, order_id, **kwargs)
         result["stock_tab_index"] = 1
         result["stock_tab_count"] = max(1, tab_count)
@@ -2354,6 +2387,8 @@ def _order_goods_for_all_stock_tabs(
             }
             if ignore_already_ordered:
                 kwargs["ignore_already_ordered"] = True
+            if protected_stock:
+                kwargs["protected_stock"] = protected_stock
             result = _order_goods_for_open_order(driver, order_id, **kwargs)
         except TimeoutException as exc:
             if not _page_indicates_non_vendor_stock_tab(driver):
@@ -2410,7 +2445,7 @@ def _run_order_with_feedback(
     normalized_order_id = _normalize_target_order_id(order_id)
     if not normalized_order_id:
         raise RuntimeError("Order ID must be a 7-digit value or CRM order URL.")
-    blocked = native_stock.recovery_block(normalized_order_id)
+    blocked = native_stock.recovery_block(normalized_order_id, submission_only=True)
     if blocked:
         return [{"order_id": normalized_order_id, "success": False, "outcome": "native_stock_uncertain",
                  "message": blocked, "manual_review_required": True}]
@@ -2418,8 +2453,12 @@ def _run_order_with_feedback(
     _open_target_order_with_refresh(driver, normalized_order_id, shipping_filter=RUSH_FILTER, list_url_override=None)
     _publish_status(f"Checking Order Goods page for order {normalized_order_id}.", stage="checking_order_goods", order_id=normalized_order_id)
     _require_order_goods_page_ready(driver, normalized_order_id)
+    blocked, protected_stock = _feedback_stock_recovery(driver, normalized_order_id)
+    if blocked:
+        return [{"order_id": normalized_order_id, "success": False, "outcome": "native_stock_uncertain",
+                 "message": blocked, "manual_review_required": True}]
     _publish_status(f"Checking stock unlock status for order {normalized_order_id}.", stage="checking_stock_status", order_id=normalized_order_id)
-    unlock_result = _unlock_current_order_for_auto_ordering(driver, normalized_order_id, dry_run=dry_run)
+    unlock_result = None if protected_stock else _unlock_current_order_for_auto_ordering(driver, normalized_order_id, dry_run=dry_run)
     if unlock_result:
         if dry_run or not unlock_result.get("success"):
             return [unlock_result]
@@ -2463,6 +2502,11 @@ def _run_order_with_feedback(
             _mark_result_stock_unlocked(item, unlock_result)
         return results
     _publish_status(f"Ordering stock tabs for order {normalized_order_id}.", stage="ordering_stock", order_id=normalized_order_id)
+    if protected_stock:
+        return _order_goods_for_all_stock_tabs(
+            driver, normalized_order_id, dry_run=dry_run, wait_for_auto_order_result=wait_for_auto_order_result,
+            ignore_already_ordered=ignore_already_ordered, protected_stock=protected_stock,
+        )
     if wait_for_auto_order_result:
         kwargs = {"dry_run": dry_run, "wait_for_auto_order_result": True}
         if ignore_already_ordered:
@@ -2471,6 +2515,13 @@ def _run_order_with_feedback(
     else:
         results = _order_goods_for_all_stock_tabs(driver, normalized_order_id, dry_run=dry_run)
     return results
+
+
+def _feedback_stock_recovery(driver, order_id):
+    blocked, protected_stock = native_stock.feedback_recovery(driver, order_id)
+    if protected_stock and _page_indicates_stock_locked_for_auto_ordering(driver):
+        return "Confirmed stock is saved, but the remaining stock is locked. Review CRM before unlocking the order.", protected_stock
+    return blocked, protected_stock
 
 
 def _summary_message(report_items, refresh_passes=1, order_count=0, row_description=None):

@@ -5634,16 +5634,106 @@ def _reopen_crm_manual_order_target(driver, order_id, order_url=None):
 def _record_crm_manual_order(
     driver, order_id, po, dry_run=False, stock_tab_index=None, vendor_name=None,
     order_url=None, add_box=False, *, order_already_open=False,
-    reopen_order=None, wait_for_order_ready=None,
+    reopen_order=None, wait_for_order_ready=None, record_attempts=None,
 ):
     vendor_label = _manual_order_vendor_label(vendor_name)
     if dry_run:
         return "dry_run_manual_order_ready"
     reopen_order = reopen_order or _reopen_crm_manual_order_target
     wait_for_order_ready = wait_for_order_ready or _wait_for_order_goods_page_ready
+    timeout = max(10, CRM_ACTION_TIMEOUT)
+    wait = WebDriverWait(driver, timeout, poll_frequency=0.3,
+                         ignored_exceptions=(JavascriptException, StaleElementReferenceException))
+
+    def select_target():
+        if not wait_for_order_ready(driver, order_id, timeout=timeout):
+            raise RuntimeError(f"CRM order {order_id} did not become ready for Manual Order.")
+        if stock_tab_index is None:
+            return
+        tab_number = int(stock_tab_index)
+
+        def activate(page):
+            # Some single-design orders have no tab strip.
+            if (not order_already_open and tab_number == 1
+                    and not _find_stock_tabs(page) and not _visible_design_tab_number_hints(page)):
+                return True
+            tab = _activate_stock_tab(page, tab_number - 1)
+            return bool(tab and tab.get("tab_number") == tab_number)
+
+        try:
+            wait.until(activate)
+        except TimeoutException as exc:
+            raise RuntimeError(f"CRM could not select stock tab {tab_number} for Manual Order.") from exc
+
+    def recorded(page):
+        return _crm_manual_order_row_exists(page, po, vendor_name=vendor_label, strict=True)
+
+    if not order_already_open:
+        reopen_order(driver, order_id, order_url=order_url)
+    select_target()
+    if recorded(driver):
+        return "already_recorded"
+    attempts = record_attempts or 1
+    for attempt in range(attempts):
+        form_error = None
+        try:
+            _save_crm_manual_order_form(driver, wait, po, vendor_label, add_box)
+        except _CrmManualOrderFormError as exc:
+            if record_attempts is None:
+                raise
+            form_error = exc
+        if form_error is None:
+            try:
+                WebDriverWait(driver, max(18, min(30, CRM_ACTION_TIMEOUT * 2)), poll_frequency=0.4).until(recorded)
+                if record_attempts is None:
+                    return "recorded"
+            except TimeoutException:
+                pass
+        # A row shown immediately after Save can disappear on reload. Use the
+        # persisted PO on the same design to decide whether another save is safe.
+        reopen_order(driver, order_id, order_url=order_url)
+        select_target()
+        try:
+            WebDriverWait(driver, 4, poll_frequency=0.3).until(recorded)
+            return "recorded"
+        except TimeoutException:
+            pass
+        if attempt + 1 < attempts:
+            _publish_status(
+                f"Retrying CRM Manual Order for order {order_id}, PO {po}, after checking the refreshed stock tab.",
+                stage="recording_crm_manual_order", order_id=order_id,
+            )
+    detail = f" {form_error}" if form_error else ""
+    retry_detail = " after one recording retry" if attempts == 2 else ""
+    raise RuntimeError(f"CRM did not show a saved {vendor_label} Manual Order for PO {po}{retry_detail}.{detail}")
+
+
+class _CrmManualOrderFormError(RuntimeError):
+    pass
+
+
+CRM_MANUAL_ORDER_MODAL_SCRIPT = r"""
+function isVisible(node) {
+  if (!node) return false;
+  const rect = node.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  for (let current = node; current; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility !== 'visible') return false;
+  }
+  return true;
+}
+const dialogs = Array.from(document.querySelectorAll('.modal-content,[role="dialog"]'))
+  .filter(node => isVisible(node) && !node.querySelector('.modal-content'));
+const manualDialogs = dialogs.filter(node => /Manual Order/i.test(node.innerText || ''));
+const modal = manualDialogs.length === 1 ? manualDialogs[0]
+  : !manualDialogs.length && dialogs.length === 1 ? dialogs[0] : null;
+"""
+
+
+def _save_crm_manual_order_form(driver, wait, po, vendor_label, add_box):
     script = r"""
 const addBoxOnly = Boolean(arguments[0]);
-const requireManualOrder = Boolean(arguments[1]);
 function normalize(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
 function isVisible(node) {
   if (!node) return false;
@@ -5659,8 +5749,9 @@ const controls = Array.from(document.querySelectorAll('button,input[type="button
 let best = null;
 for (const control of controls) {
   const text = normalize(control.innerText || control.textContent || control.value || control.getAttribute('aria-label')).toLowerCase();
-  if (addBoxOnly && !/\badd\s+box\b/.test(text)) continue;
-  if (!text.includes('order goods') && !text.includes('add box')) continue;
+  if (!(addBoxOnly ? /^add\s+box$/ : /^order\s+goods$/).test(text)) continue;
+  const row = control.closest('tr[ng-repeat*="provider"]');
+  if (row && !/\bmanual order\b/i.test(row.innerText || '')) continue;
   let score = 999999;
   for (let scope = control; scope && scope !== document.body; scope = scope.parentElement) {
     const scopeText = normalize(scope.innerText || scope.textContent).toLowerCase();
@@ -5669,75 +5760,20 @@ for (const control of controls) {
       break;
     }
   }
-  if (requireManualOrder && (score === 999999 || control.disabled || control.getAttribute('aria-disabled') === 'true')) continue;
+  if (score === 999999 || control.disabled || control.getAttribute('aria-disabled') === 'true') continue;
   if (!best || score < best.score) best = { control, score };
 }
 return best ? best.control : null;
 """
-    timeout = max(10, CRM_ACTION_TIMEOUT)
-    if order_already_open:
-        if not wait_for_order_ready(driver, order_id, timeout=timeout):
-            raise RuntimeError(f"CRM order {order_id} did not become ready for Manual Order.")
-        wait = WebDriverWait(
-            driver, timeout, poll_frequency=0.3,
-            ignored_exceptions=(JavascriptException, StaleElementReferenceException),
-        )
-        if stock_tab_index is not None:
-            tab_number = int(stock_tab_index)
-            try:
-                tab = wait.until(lambda page: _activate_stock_tab(page, tab_number - 1))
-            except TimeoutException as exc:
-                raise RuntimeError(f"CRM stock tab {tab_number} did not become available for Manual Order.") from exc
-            if tab.get("tab_number") != tab_number:
-                raise RuntimeError(f"CRM could not select stock tab {tab_number} for Manual Order.")
-        try:
-            button = wait.until(lambda page: page.execute_script(script, add_box, True))
-        except TimeoutException:
-            button = None
-        if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
-            return "already_recorded"
-        if button is None:
-            raise RuntimeError(
-                f"CRM Manual Order Order Goods/Add box button did not appear within {timeout} seconds on the selected tab."
-            )
-    else:
-        button = None
-        for attempt in range(4):
-            if attempt == 0:
-                try:
-                    driver.refresh()
-                except Exception:
-                    pass
-            else:
-                try:
-                    reopen_order(driver, order_id, order_url=order_url)
-                except Exception:
-                    safe_get_with_partial_load(driver, f"https://crm2.legacy.printfly.com/order/{order_id}", f"CRM order {order_id} manual order retry")
-            wait_for_order_ready(driver, order_id, timeout=timeout)
-            if stock_tab_index is not None:
-                _activate_stock_tab(driver, int(stock_tab_index) - 1)
-            time.sleep(0.8)
-            try:
-                button = driver.execute_script(script, True) if add_box else driver.execute_script(script)
-            except Exception:
-                button = None
-            if button is not None:
-                break
-            time.sleep(1.0)
-        if button is None:
-            if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
-                return "already_recorded"
-            raise RuntimeError("CRM Manual Order order goods/add box button was not found after reopening the order.")
+    try:
+        button = wait.until(lambda page: page.execute_script(script, add_box))
+    except TimeoutException as exc:
+        label = "Add box" if add_box else "Order Goods"
+        raise _CrmManualOrderFormError(f"CRM Manual Order {label} button did not appear on the selected tab.") from exc
     _click_with_fallback(driver, button)
-    time.sleep(1.0)
-    script = r"""
+    script = CRM_MANUAL_ORDER_MODAL_SCRIPT + r"""
 const po = arguments[0];
 const vendorName = String(arguments[1] || 'Sanmar').replace(/\s+/g, ' ').trim();
-function isVisible(node) {
-  if (!node) return false;
-  const rect = node.getBoundingClientRect();
-  return (rect.width || 0) > 0 && (rect.height || 0) > 0;
-}
 function setNativeValue(node, value) {
   const proto = node.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -5772,109 +5808,79 @@ function vendorMatches(text, wanted) {
     return needle && haystack.includes(needle);
   });
 }
-const modal = Array.from(document.querySelectorAll('.modal.in .modal-content,.modal[style*="display: block"] .modal-content,.modal-content'))
-  .filter(isVisible)
-  .find((node) => /Manual Order/i.test(node.innerText || node.textContent || ''))
-  || document;
+if (!modal) return { success: false, message: 'CRM Manual Order dialog was unavailable or ambiguous.' };
 const inputs = Array.from(modal.querySelectorAll('input:not([type="hidden"])')).filter(isVisible);
 if (!inputs.length) return { success: false, message: 'PO input not found.' };
+const selects = Array.from(modal.querySelectorAll('select')).filter(node => isVisible(node) && !node.disabled);
+if (selects.length) {
+  const matches = selects.flatMap(select => Array.from(select.options)
+    .filter(option => !option.disabled && vendorMatches(`${option.textContent || ''} ${option.value || ''}`, vendorName))
+    .map(option => ({ select, option })));
+  if (matches.length !== 1) return { success: false, message: `${vendorName} vendor option ${matches.length ? 'was ambiguous' : 'not found'}.` };
+  const { select, option } = matches[0];
+  setNativeValue(select, option.value);
+  emit(select, 'input');
+  emit(select, 'change');
+  digest(select);
+} else {
+  const dropdown = Array.from(modal.querySelectorAll('[role="combobox"],[aria-haspopup="listbox"],.dropdown-toggle,.ui-select-toggle')).find(isVisible);
+  const listId = dropdown?.getAttribute('aria-controls') || dropdown?.getAttribute('aria-owns');
+  const list = (listId && document.getElementById(listId)) || modal;
+  const options = Array.from(list.querySelectorAll('[role="option"],.dropdown-menu li,.ui-select-choices-row'))
+    .filter(node => isVisible(node) && vendorMatches(node.innerText || node.textContent, vendorName));
+  if (options.length !== 1) {
+    if (!options.length && dropdown && dropdown.getAttribute('aria-expanded') !== 'true' && !dropdown.dataset.manualOrderOpened) {
+      dropdown.dataset.manualOrderOpened = 'true';
+      dropdown.click();
+    }
+    return { success: false, message: `${vendorName} dropdown option ${options.length ? 'was ambiguous' : 'not found'}.` };
+  }
+  (options[0].querySelector('a,button') || options[0]).click();
+}
 inputs[0].focus();
 setNativeValue(inputs[0], po);
 emit(inputs[0], 'input');
 emit(inputs[0], 'change');
 digest(inputs[0]);
-const selects = Array.from(modal.querySelectorAll('select')).filter(isVisible);
-if (selects.length) {
-  const option = Array.from(selects[0].options || []).find((item) => vendorMatches(`${item.textContent || ''} ${item.value || ''}`, vendorName));
-  if (!option) return { success: false, message: `${vendorName} vendor option not found.` };
-  setNativeValue(selects[0], option.value);
-  option.selected = true;
-  emit(selects[0], 'input');
-  emit(selects[0], 'change');
-  digest(selects[0]);
-} else {
-  const dropdown = Array.from(modal.querySelectorAll('[role="combobox"],[aria-haspopup="listbox"],button,div')).filter(isVisible).find((node) => {
-    const text = String(node.innerText || node.textContent || '').toLowerCase();
-    return text === '' || text.includes('vendor') || text.includes('select');
-  });
-  if (dropdown) dropdown.click();
-  const dropdownRect = dropdown ? dropdown.getBoundingClientRect() : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
-  const option = Array.from(document.querySelectorAll('[role="option"],[role="listbox"] *,li,a,button,span,div'))
-    .filter(isVisible)
-    .find((node) => {
-      const text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!vendorMatches(text, vendorName)) return false;
-      const rect = node.getBoundingClientRect();
-      const className = String(node.className || '').toLowerCase();
-      const optionish = node.getAttribute('role') === 'option' || node.closest('[role="listbox"]') || /option|select|dropdown|ui-select/.test(className);
-      const nearDropdown = rect.top >= dropdownRect.top - 20
-        && rect.top <= dropdownRect.bottom + 500
-        && rect.left >= dropdownRect.left - 80
-        && rect.left <= dropdownRect.right + 180;
-      return optionish || nearDropdown;
-    });
-  if (!option) return { success: false, message: `${vendorName} dropdown option not found.` };
-  option.click();
-}
 return { success: true };
 """
-    result = driver.execute_script(script, po, vendor_label)
-    if not isinstance(result, dict) or not result.get("success"):
-        raise RuntimeError((result or {}).get("message") or "CRM manual order popup could not be filled.")
-    time.sleep(1.0)
-    script = r"""
-function isVisible(node) {
-  if (!node) return false;
-  const rect = node.getBoundingClientRect();
-  return (rect.width || 0) > 0 && (rect.height || 0) > 0;
-}
-const modal = Array.from(document.querySelectorAll('.modal.in,.modal[style*="display: block"],.modal-content')).filter(isVisible)[0] || document;
-let save = Array.from(modal.querySelectorAll('button,input[type="button"],input[type="submit"],a,[role="button"]')).filter(isVisible).find((node) => {
+    result = None
+
+    def fill(page):
+        nonlocal result
+        result = page.execute_script(script, po, vendor_label)
+        return isinstance(result, dict) and result.get("success") is True
+
+    try:
+        wait.until(fill)
+    except TimeoutException as exc:
+        detail = result.get("message") if isinstance(result, dict) else None
+        raise _CrmManualOrderFormError(detail or "CRM Manual Order dialog could not be filled.") from exc
+    script = CRM_MANUAL_ORDER_MODAL_SCRIPT + r"""
+if (!modal) return null;
+const saves = Array.from(modal.querySelectorAll('button,input[type="button"],input[type="submit"],a,[role="button"]')).filter(node => {
   const text = String(node.innerText || node.textContent || node.value || '').replace(/\s+/g, ' ').trim();
-  return /^save$/i.test(text);
+  return /^save$/i.test(text) && isVisible(node) && !node.disabled && node.getAttribute('aria-disabled') !== 'true';
 });
-if (!save) {
-  save = Array.from(document.querySelectorAll('button,input[type="button"],input[type="submit"],a,[role="button"]')).filter(isVisible).find((node) => {
-    const text = String(node.innerText || node.textContent || node.value || '').replace(/\s+/g, ' ').trim();
-    return /^save$/i.test(text);
-  });
-}
-if (!save) return { success: false, message: 'Manual order save button not found.' };
-if (save.disabled || save.getAttribute('disabled') !== null || save.getAttribute('aria-disabled') === 'true') return { success: false, message: 'Manual order save button is disabled after filling PO/vendor.' };
-save.click();
-return { success: true };
+return saves.length === 1 ? saves[0] : null;
 """
-    result = driver.execute_script(script)
-    if not isinstance(result, dict) or not result.get("success"):
-        raise RuntimeError((result or {}).get("message") or "CRM manual order popup could not be saved.")
-    deadline = time.time() + max(18, min(30, CRM_ACTION_TIMEOUT * 2))
-    while time.time() < deadline:
-        if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
-            time.sleep(1.0)
-            try:
-                wait_for_order_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
-            except Exception:
-                pass
-            return "recorded"
-        time.sleep(0.8)
-    for _attempt in range(2):
-        reopen_order(driver, order_id, order_url=order_url)
-        wait_for_order_ready(driver, order_id, timeout=max(8, CRM_ACTION_TIMEOUT))
-        if stock_tab_index is not None:
-            _activate_stock_tab(driver, int(stock_tab_index) - 1)
-        if _crm_manual_order_row_exists(driver, po, vendor_name=vendor_label):
-            return "recorded"
-        time.sleep(1.0)
-    raise RuntimeError(f"CRM Manual Order save did not produce a visible {vendor_label} manual-order row.")
+    try:
+        save = wait.until(lambda page: page.execute_script(script))
+    except TimeoutException as exc:
+        raise _CrmManualOrderFormError("CRM Manual Order Save button was unavailable or disabled.") from exc
+    driver.execute_script("arguments[0].click();", save)
 
 
-def _crm_manual_order_row_exists(driver, po, vendor_name=None):
+def _crm_manual_order_row_exists(driver, po, vendor_name=None, *, strict=False):
     script = r"""
 const po = String(arguments[0] || '').toLowerCase();
 const vendorName = String(arguments[1] || '').replace(/\s+/g, ' ').trim();
+const exactPo = Boolean(arguments[2]);
 const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
 const escapedPo = po.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const poPattern = new RegExp('(?:^|[^a-z0-9_-])' + escapedPo + '(?:\\b|-[a-z0-9]+\\b)', 'i');
+const poPattern = exactPo
+  ? new RegExp('(?:^|[^a-z0-9._/-])' + escapedPo + '(?:-Sanmar|-S&S|-SSActivewear)?(?=$|[^a-z0-9._/-])', 'i')
+  : new RegExp('(?:^|[^a-z0-9_-])' + escapedPo + '(?:\\b|-[a-z0-9]+\\b)', 'i');
 function escapeRegex(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -5907,10 +5913,14 @@ function textMatches(node) {
 return Array.from(document.querySelectorAll('tr,[role="row"],li')).filter(isVisible).some(textMatches);
 """
     try:
+        if strict:
+            return driver.execute_script(script, po, _manual_order_vendor_label(vendor_name), True) is True
         if vendor_name:
             return driver.execute_script(script, po, _manual_order_vendor_label(vendor_name)) is True
         return driver.execute_script(script, po) is True
     except Exception:
+        if strict:
+            raise
         return False
 
 
@@ -5958,14 +5968,6 @@ def _recover_post_submit_crm_record_failures(crm_driver, report_items, dry_run=F
                 stage="recovering_crm_manual_order",
                 order_id=order_id,
             )
-            try:
-                _reopen_crm_manual_order_target(crm_driver, order_id, order_url=order.get("order_url"))
-            except Exception:
-                safe_get_with_partial_load(
-                    crm_driver,
-                    f"https://crm2.legacy.printfly.com/order/{order_id}",
-                    f"CRM order {order_id} manual order recovery",
-                )
             record_state = _record_crm_manual_order(
                 crm_driver,
                 order_id,
@@ -5974,6 +5976,7 @@ def _recover_post_submit_crm_record_failures(crm_driver, report_items, dry_run=F
                 stock_tab_index=item.get("stock_tab_index"),
                 vendor_name=item.get("vendor") or order.get("vendor") or "Sanmar",
                 order_url=order.get("order_url"),
+                record_attempts=1,
             )
             if not dry_run:
                 _mark_pending_shipping_bypass_submission_recorded(order_id, po, record_state)
@@ -6078,6 +6081,8 @@ def _shipping_bypasser_actionable_stock_tabs(driver, order_id, tabs):
             po = order.get("po")
             if _nj_stock_order_known(order_id, po):
                 actionable.append((tab_index, tab, "nj_stock_order_receipt"))
+            elif _pending_shipping_bypass_submission(order_id, po):
+                actionable.append((tab_index, tab, "pending_sanmar_confirmation"))
             elif po and _crm_stock_order_yellow_visual_exists(driver, po):
                 skipped.append({"tab_number": tab_number, "tab_label": effective_label, "po": po, "reason": "crm_yellow_manual_order"})
             elif po and _crm_manual_order_row_exists(driver, po):
@@ -6496,7 +6501,7 @@ def _process_nj_stock_order(crm_driver, sanmar_driver, order, warehouse_plan=Non
             else:
                 record_state = _record_crm_manual_order(
                     crm_driver, order["order_id"], group["po"], stock_tab_index=order.get("stock_tab_index"),
-                    vendor_name="Sanmar", add_box=group["kind"] == "add",
+                    vendor_name="Sanmar", add_box=group["kind"] == "add", record_attempts=2,
                 )
             group["crm_record_state"] = record_state
             group["state"] = "recorded"
@@ -6607,7 +6612,10 @@ def _process_open_order(
     pending_submission = _pending_shipping_bypass_submission(order_id, order.get("po"))
     saved_confirmation = _saved_shipping_bypass_confirmation(order_id, order.get("po"))
     already_ordered_source = ""
-    if order.get("po") and _crm_stock_order_yellow_visual_exists(crm_driver, order["po"]):
+    if pending_submission:
+        if _crm_manual_order_row_exists(crm_driver, order["po"], vendor_name=pending_submission.get("vendor") or "Sanmar", strict=True):
+            already_ordered_source = "crm_manual_order"
+    elif order.get("po") and _crm_stock_order_yellow_visual_exists(crm_driver, order["po"]):
         already_ordered_source = "crm_yellow_manual_order"
     elif order.get("po") and _crm_manual_order_row_exists(crm_driver, order["po"]):
         already_ordered_source = "crm_manual_order"
@@ -6646,6 +6654,7 @@ def _process_open_order(
                 dry_run=dry_run,
                 stock_tab_index=stock_tab_index,
                 vendor_name=pending_submission.get("vendor") or "Sanmar",
+                record_attempts=2,
             )
             if not dry_run:
                 _mark_pending_shipping_bypass_submission_recorded(order_id, order["po"], record_state)
@@ -7010,7 +7019,9 @@ def _process_open_order(
             ))
     try:
         _publish_status(f"Recording CRM Manual Order for Shipping Bypasser order {order_id}.", stage="recording_crm_manual_order", order_id=order_id)
-        record_state = _record_crm_manual_order(crm_driver, order_id, order["po"], dry_run=dry_run, stock_tab_index=stock_tab_index)
+        record_state = _record_crm_manual_order(
+            crm_driver, order_id, order["po"], dry_run=dry_run, stock_tab_index=stock_tab_index, record_attempts=2,
+        )
         if submit_state == "submitted" and not dry_run:
             _mark_pending_shipping_bypass_submission_recorded(order_id, order["po"], record_state)
     except Exception as exc:
@@ -7166,6 +7177,8 @@ def _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=False, 
                 skip_reason = ""
                 if _nj_stock_order_known(normalized_order_id, po):
                     pass  # A recorded NJ PO alone does not complete its separate ADD purchase.
+                elif _pending_shipping_bypass_submission(normalized_order_id, po):
+                    pass  # SanMar history guards purchasing; the CRM record still needs verification.
                 elif po and _crm_stock_order_yellow_visual_exists(crm_driver, po):
                     skip_reason = "crm_yellow_manual_order"
                 elif po and _crm_manual_order_row_exists(crm_driver, po):

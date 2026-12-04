@@ -78,7 +78,8 @@ if (page === 'checkout') {
       <table id="stock-rows"></table>
     </section>
     <div class="modal"><div class="modal-content"><h2>Manual Order</h2>
-      <input id="manual-po"><select id="vendor"><option>Select vendor</option><option>Sanmar</option></select>
+      <input id="manual-po"><select id="unrelated-select"><option>Unrelated dropdown</option></select>
+      <select id="vendor"><option>Select vendor</option></select>
       <button id="manual-save">Save</button>
     </div></div>
     <section><h2>Sales Notes</h2><textarea id="sales-note-input" style="display:none">Existing sales note</textarea></section>
@@ -115,11 +116,19 @@ if (page === 'checkout') {
       localStorage.setItem('fixture_clicks', JSON.stringify(clicks));
       document.querySelector('.modal').style.display = 'block';
       document.querySelector('#manual-po').value = '';
+      const vendor = document.querySelector('#vendor');
+      vendor.options.length = 1;
+      const loadFailures = Number(localStorage.getItem('fixture_vendor_load_failures') || '0');
+      if (loadFailures) localStorage.setItem('fixture_vendor_load_failures', String(loadFailures - 1));
+      else setTimeout(() => vendor.add(new Option('Sanmar', 'Sanmar')), 150);
     };
   }
   document.querySelector('#manual-save').onclick = () => {
+    if (document.querySelector('#vendor').value !== 'Sanmar') return;
     rows.push(document.querySelector('#manual-po').value);
-    localStorage.setItem('fixture_rows', JSON.stringify(rows));
+    const failures = Number(localStorage.getItem('fixture_manual_save_failures') || '0');
+    if (failures > 0) localStorage.setItem('fixture_manual_save_failures', String(failures - 1));
+    else localStorage.setItem('fixture_rows', JSON.stringify(rows));
     document.querySelector('.modal').style.display = 'none';
     renderRows();
   };

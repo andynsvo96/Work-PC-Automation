@@ -145,10 +145,7 @@ def classify_notes(cards, designs):
 
 
 def _inventory_states(driver, order_id):
-    snapshot = driver.execute_script(goods.native_stock._script(), "inspect", order_id,
-                                     {"submissionOnly": True, "allowIncomplete": True, "verifySavedStock": True})
-    if not isinstance(snapshot, dict) or not snapshot.get("ready"):
-        raise ValueError("CRM stock tabs could not be verified.")
+    snapshot = goods.native_stock.inspect_feedback_stock(driver, order_id)
     return {row["id"]: row for row in snapshot["designs"]}
 
 
@@ -226,28 +223,8 @@ def issue_messages(plan):
 
 
 def recovery_block(driver, order_id):
-    """Reconcile confirmed Order Goods receipts with the same saved CRM designs."""
-    native = goods.native_stock
-    blocked = native.recovery_block(order_id)
-    if not blocked or native.recovery_block(order_id, submission_only=True):
-        return blocked
-    try:
-        receipt = native._load(order_id)
-        states = _inventory_states(driver, order_id)
-    except (OSError, ValueError, WebDriverException):
-        return blocked
-    if not receipt or not receipt.get("submissionOnly"):
-        return blocked
-    for entry in receipt["entries"]:
-        if entry["state"] in {"prepared", "submitted"} or (
-            entry["state"] == "review" and entry.get("failureConfirmed") is not True
-        ):
-            return blocked
-        if entry["state"] == "confirmed" and entry.get("verified") is not True:
-            saved = states.get(entry["id"], {})
-            if saved.get("kind") != "ordered" or saved.get("fingerprint") != entry["fingerprint"]:
-                return blocked
-    return None
+    blocked, _ = goods.native_stock.feedback_recovery(driver, order_id)
+    return blocked
 
 
 def _matches_selected_stock(driver, order_id, target):

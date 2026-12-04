@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from selenium.common.exceptions import WebDriverException
+
 from runtime_paths import STATE_DIR
 
 
@@ -94,6 +96,42 @@ def recovery_block(order_id, *, check_lock=True, submission_only=False):
     except (OSError, ValueError, TypeError) as exc:
         return f"The native stock receipt could not be checked: {exc}"
     return None
+
+
+def inspect_feedback_stock(driver, order_id):
+    snapshot = driver.execute_script(_script(), "inspect", str(order_id),
+                                     {"submissionOnly": True, "allowIncomplete": True, "verifySavedStock": True})
+    if not isinstance(snapshot, dict) or not snapshot.get("ready"):
+        raise ValueError("CRM stock tabs could not be verified.")
+    return snapshot
+
+
+def feedback_recovery(driver, order_id):
+    """Allow feedback work only after reading saved stock for confirmed requests."""
+    blocked = recovery_block(order_id)
+    if not blocked or recovery_block(order_id, submission_only=True):
+        return blocked, set()
+    try:
+        receipt = _load(order_id)
+        if not receipt or receipt.get("submissionOnly") is not True:
+            return blocked, set()
+        snapshot = inspect_feedback_stock(driver, order_id)
+    except (OSError, ValueError, WebDriverException):
+        return blocked, set()
+    states = {row["id"]: row for row in snapshot["designs"]}
+    confirmed = set()
+    for entry in receipt["entries"]:
+        if entry["state"] in {"prepared", "submitted"} or (
+            entry["state"] == "review" and entry.get("failureConfirmed") is not True
+        ):
+            return blocked, set()
+        if entry["state"] != "confirmed":
+            continue
+        saved = states.get(entry["id"], {})
+        if saved.get("kind") != "ordered" or not saved.get("stockRecorded") or saved.get("fingerprint") != entry["fingerprint"]:
+            return blocked, set()
+        confirmed.add(entry["id"])
+    return (None, confirmed) if confirmed else (blocked, set())
 
 
 @contextmanager

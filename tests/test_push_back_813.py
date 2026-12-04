@@ -304,12 +304,12 @@ class Report813ReceiptTests(unittest.TestCase):
         native = notes.goods.native_stock
         with mock.patch.object(native, "recovery_block", side_effect=lambda _, **kwargs: None if kwargs else "Blocked"), \
              mock.patch.object(native, "_load", return_value=record), \
-             mock.patch.object(notes, "_inventory_states") as states:
-            states.return_value = {OTHER["id"]: inventory(OTHER, "ordered")}
+             mock.patch.object(native, "inspect_feedback_stock") as snapshot:
+            snapshot.return_value = {"designs": [inventory(OTHER, "ordered")]}
             self.assertIsNone(notes.recovery_block(driver, ORDER_ID))
-            states.return_value = {OTHER["id"]: {**inventory(OTHER, "ordered"), "fingerprint": "changed"}}
+            snapshot.return_value = {"designs": [{**inventory(OTHER, "ordered"), "fingerprint": "changed"}]}
             self.assertEqual(notes.recovery_block(driver, ORDER_ID), "Blocked")
-            states.return_value = {OTHER["id"]: inventory(OTHER, "ordered")}
+            snapshot.return_value = {"designs": [inventory(OTHER, "ordered")]}
             record["entries"][1]["failureConfirmed"] = False
             self.assertEqual(notes.recovery_block(driver, ORDER_ID), "Blocked")
 

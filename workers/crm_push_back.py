@@ -955,7 +955,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
     else:
         issues = _verified_stock_issues(driver, order_id)
         if issues:
-            blocked = crm_order_goods_worker.native_stock.recovery_block(order_id)
+            blocked, _ = crm_order_goods_worker._feedback_stock_recovery(driver, order_id)
             return _stock_notes_result(order_id, issues, [blocked] if blocked else [],
                                        production_date=production_date, due_date=due_date)
     if target_date >= deadline:
@@ -993,7 +993,7 @@ def _run_order_with_driver(driver, row, processing_filter, list_url, dry_run=Fal
         )
 
     if not plan:
-        blocked = crm_order_goods_worker.native_stock.recovery_block(order_id)
+        blocked, _ = crm_order_goods_worker._feedback_stock_recovery(driver, order_id)
         if blocked:
             return _result(
                 order_id, False, "native_stock_uncertain", blocked,
