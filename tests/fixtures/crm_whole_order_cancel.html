@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Whole-order cancellation fixture</title>
+<body>
+<input id="unrelated-search" aria-label="Search">
+<div id="order-info-panel"><h3></h3></div>
+<div id="status-menu-inputs">
+  <input ng-model="orderStatusName" aria-label="Order status">
+  <ul typeahead-popup hidden><li>Cancel Order</li></ul>
+  <button ng-click="updateOrderStatus();" disabled>Apply</button>
+</div>
+<script>
+const saved = sessionStorage.getItem('cancel-saved-status') || 'Unreviewed DesignStudio Order';
+const resource = {id: '5451301', designs: [{}], orderStatuses: [{statusName: saved}]};
+const scope = {
+  order: {getResource: () => resource},
+  orderStatusSaving: false,
+  copyOrder() {},
+};
+window.angular = {element: () => ({scope: () => scope})};
+
+const heading = document.querySelector('#order-info-panel h3');
+const field = document.querySelector('#status-menu-inputs input');
+const dropdown = document.querySelector('ul[typeahead-popup]');
+const apply = document.querySelector('#status-menu-inputs button');
+const unrelatedDialog = new URLSearchParams(location.search).has('unrelated-dialog');
+heading.textContent = saved;
+let dropdownTimer;
+
+function count(action) {
+  const key = 'cancel-' + action + '-clicks';
+  sessionStorage.setItem(key, Number(sessionStorage.getItem(key) || '0') + 1);
+}
+
+field.oninput = () => {
+  clearTimeout(dropdownTimer);
+  dropdownTimer = setTimeout(() => { dropdown.hidden = field.value !== 'cancel'; }, 450);
+};
+dropdown.querySelector('li').onclick = () => {
+  scope.orderStatusName = field.value = 'Cancel Order';
+  dropdown.hidden = true;
+  setTimeout(() => { apply.disabled = false; }, 400);
+};
+apply.onclick = () => {
+  count('apply');
+  apply.disabled = true;
+  setTimeout(() => {
+    const dialog = document.createElement('div');
+    dialog.className = 'modal';
+    dialog.setAttribute('role', 'dialog');
+    dialog.innerHTML = unrelatedDialog
+      ? '<p>Send this customer a refund?</p><button>Yes</button><button>No</button>'
+      : '<p>Are you sure you want to cancel this order?</p><button>Yes</button><button>No</button>';
+    dialog.querySelector('button').onclick = () => {
+      count('yes');
+      dialog.remove();
+      scope.orderStatusSaving = true;
+      heading.textContent = 'Cancel Order';
+      setTimeout(() => {
+        sessionStorage.setItem('cancel-saved-status', 'Cancel Order');
+        scope.orderStatusSaving = false;
+      }, 700);
+    };
+    document.body.append(dialog);
+  }, unrelatedDialog ? 0 : 1700);
+};
+</script>
+</body>
+</html>

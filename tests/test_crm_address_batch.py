@@ -159,6 +159,17 @@ class CrmCopyrightCancelTests(unittest.TestCase):
                     with self.assertRaisesRegex(crm_copyright_cancel.CopyrightCancelError, "Cancellation unconfirmed"):
                         crm_copyright_cancel._verify_persisted_cancellation(driver, "5195416")
 
+    def test_persisted_cancellation_waits_past_a_stale_active_heading(self):
+        driver = mock.Mock()
+        driver.execute_script.side_effect = ["Unreviewed DesignStudio Order", "", "Cancel Order"]
+        with mock.patch.object(crm_copyright_cancel, "_activate_crm_context"), \
+             mock.patch.object(crm_copyright_cancel, "_wait_for_order_scope"), \
+             mock.patch.object(crm_copyright_cancel.time, "sleep"):
+            result = crm_copyright_cancel._verify_persisted_cancellation(driver, "5195416")
+
+        self.assertEqual(result["status"], "Cancel Order")
+        driver.refresh.assert_called_once_with()
+
     def test_failed_cancellation_verification_blocks_refund_work(self):
         driver = mock.Mock()
         with ExitStack() as stack:

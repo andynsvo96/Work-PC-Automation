@@ -54,6 +54,36 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         self.driver.get((ROOT / "tests/fixtures/copyright_cancel_crm.html").as_uri())
         self.driver.execute_script("resetFixture(false);")
 
+    def test_whole_order_cancel_waits_for_late_dialog_and_pending_save(self):
+        fixture = (ROOT / "tests/fixtures/crm_whole_order_cancel.html").as_uri()
+        self.driver.get(fixture)
+        self.driver.execute_script("sessionStorage.clear();")
+        self.driver.refresh()
+
+        shared._cancel_original_order(self.driver)
+        result = shared._verify_persisted_cancellation(self.driver, "5451301")
+
+        self.assertEqual(result["status"], "Cancel Order")
+        self.assertEqual(self.driver.find_element(By.ID, "unrelated-search").get_attribute("value"), "")
+        self.assertEqual(self.driver.execute_script("""
+            return [sessionStorage.getItem('cancel-apply-clicks'), sessionStorage.getItem('cancel-yes-clicks')];
+        """), ["1", "1"])
+
+    def test_whole_order_cancel_leaves_unrelated_yes_dialog_for_review(self):
+        fixture = (ROOT / "tests/fixtures/crm_whole_order_cancel.html").as_uri()
+        self.driver.get(f"{fixture}?unrelated-dialog")
+        self.driver.execute_script("sessionStorage.clear();")
+        self.driver.refresh()
+
+        with mock.patch.object(shared, "PROCESSOR_ACTION_TIMEOUT", 1):
+            with self.assertRaisesRegex(shared.CopyrightCancelError, "waiting for the cancellation confirmation dialog"):
+                shared._cancel_original_order(self.driver)
+
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[role="dialog"]').is_displayed())
+        self.assertEqual(self.driver.execute_script("""
+            return [sessionStorage.getItem('cancel-apply-clicks'), sessionStorage.getItem('cancel-yes-clicks')];
+        """), ["1", None])
+
     def test_salesforce_case_lookup_survives_replaced_input_and_opens_advanced_search(self):
         self.driver.execute_script("""
           document.body.innerHTML = '<section role="dialog"><h1>New Case</h1>'

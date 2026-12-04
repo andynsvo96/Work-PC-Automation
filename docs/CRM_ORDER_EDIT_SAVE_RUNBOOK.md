@@ -690,6 +690,20 @@ also verified live: the payment text and separate invoice link each persisted
 once after reopening Salesforce, with carrier errors retained as information.
 Contact tab handling is covered by the offline fixture; macOS remains unverified.
 
+## Whole-order cancellation
+
+The worker selects **Cancel Order** from the CRM order's Status menu and waits
+for **Apply** to become available. It applies the status once and waits for
+CRM's cancellation confirmation. When CRM asks for confirmation, the worker
+clicks **Yes** once. It waits for the current status to show **Cancel Order**
+and for the status save to finish before reloading the same order.
+
+The worker checks the saved status before continuing to refund and notification
+steps. A timeout identifies the step that stopped. If the report shows an
+unconfirmed cancellation, inspect the saved CRM status and use **Retry** on the
+original queue entry to retain its selections and receipts. The next queued
+worker loads this change automatically.
+
 ## Salesforce Refund Pending Case recovery
 
 For non-Stripe payments that require a Salesforce case, the cancellation worker

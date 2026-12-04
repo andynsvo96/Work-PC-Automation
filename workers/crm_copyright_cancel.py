@@ -20,10 +20,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException, WebDriverException
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support.ui import WebDriverWait
 
 from _bootstrap import ensure_project_root_on_path
 
@@ -82,7 +83,6 @@ from workers.crm_auto_splitter import (
     ANGULAR_APPLY_JS,
     SplitterError,
     _activate_crm_context,
-    _cancel_original_order,
     _clean_text,
     _click_ng_button,
     _get_order_live_state,
@@ -7679,6 +7679,11 @@ def _zero_charge_cancel_refund_result(dry_run=False):
 
 def _crm_order_already_cancelled(driver):
     try:
+        if _is_cancel_order_status(_read_current_order_status(driver)):
+            return True
+    except WebDriverException:
+        pass
+    try:
         status_summary = _order_scope(
             driver,
             """
@@ -8345,39 +8350,125 @@ def _refund_via_transaction_modal(driver, amount, note, dry_run, click_refund_bu
     }
 
 
+def _read_current_order_status(driver):
+    return _clean_text(driver.execute_script("""
+        const headings = Array.from(document.querySelectorAll('#order-info-panel h3'))
+          .filter(el => el.getClientRects().length &&
+            window.getComputedStyle(el).visibility !== 'hidden');
+        return headings.length === 1 ? headings[0].innerText : '';
+    """))
+
+
+def _visible_crm_dialogs(driver):
+    return [
+        dialog for dialog in driver.find_elements(By.CSS_SELECTOR, '.modal, [role="dialog"]')
+        if dialog.is_displayed()
+    ]
+
+
+def _cancellation_status_when_idle(driver):
+    status = _read_current_order_status(driver)
+    if _is_cancel_order_status(status) and not _order_scope(
+        driver, "return !!(s.orderStatusSaving || (s.form || {}).orderStatusSaving);"
+    ):
+        return status
+    return None
+
+
+def _cancellation_confirmation(driver):
+    status = _cancellation_status_when_idle(driver)
+    if status:
+        return status
+    buttons = set()
+    for dialog in _visible_crm_dialogs(driver):
+        text = _clean_text(dialog.text)
+        if not re.search(
+            r"\bcancel(?:l?ing)?\s+(?:(?:this|the|current|an)\s+)*order\b"
+            r"|\border\s+(?:will be\s+)?cancel(?:l?ed|l?ing|lation)\b"
+            r"|\b(?:change|update|apply)\s+(?:the\s+)?(?:order\s+)?status\b",
+            text, flags=re.IGNORECASE,
+        ):
+            continue
+        buttons.update(
+            button for button in dialog.find_elements(By.CSS_SELECTOR, "button, a")
+            if button.is_displayed() and button.is_enabled() and _order_status_matches(button.text, "Yes")
+        )
+    return next(iter(buttons)) if len(buttons) == 1 else None
+
+
+def _cancel_original_order(driver):
+    """Submit the exact CRM status once, then wait for the current status to change."""
+    wait = WebDriverWait(
+        driver, PROCESSOR_ACTION_TIMEOUT, poll_frequency=0.25,
+        ignored_exceptions=(StaleElementReferenceException,),
+    )
+
+    def status_control(selector, label=None):
+        matches = [
+            el for el in driver.find_elements(By.CSS_SELECTOR, f"#status-menu-inputs {selector}")
+            if el.is_displayed() and el.is_enabled()
+            and (label is None or _order_status_matches(el.text, label))
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    field_selector = 'input[ng-model="orderStatusName"]'
+
+    def selected_apply(_):
+        field = status_control(field_selector)
+        if field and _order_status_matches(field.get_property("value"), "Cancel Order"):
+            return status_control('button[ng-click="updateOrderStatus();"]', "Apply")
+        return None
+
+    stage = "finding the order status field"
+    try:
+        field = wait.until(lambda _: status_control(field_selector))
+        field.clear()
+        field.send_keys("cancel")
+        stage = "finding the Cancel Order option"
+        option = wait.until(lambda _: status_control("ul[typeahead-popup] li", "Cancel Order"))
+        option.click()
+        stage = "waiting for Apply with Cancel Order selected"
+        apply = wait.until(selected_apply)
+        if _visible_crm_dialogs(driver):
+            raise CopyrightCancelError("Cancellation stopped before Apply because a CRM dialog was already open.")
+        stage = "clicking Apply"
+        apply.click()
+        stage = "waiting for the cancellation confirmation dialog or current status"
+        confirmation = wait.until(_cancellation_confirmation)
+        if isinstance(confirmation, str):
+            return
+        stage = "confirming the cancellation"
+        confirmation.click()
+        stage = "waiting for the Cancel Order status to finish saving"
+        wait.until(_cancellation_status_when_idle)
+    except TimeoutException as exc:
+        raise CopyrightCancelError(f"Cancellation unconfirmed. CRM timed out {stage}. Workflow stopped.") from exc
+    except WebDriverException as exc:
+        raise CopyrightCancelError(f"Cancellation unconfirmed. CRM browser error while {stage}. Workflow stopped.") from exc
+
+
 def _verify_persisted_cancellation(driver, order_id):
     """Confirm cancellation from the current status heading after a fresh load."""
     try:
-        # Allow the status request to settle before discarding the current page.
-        time.sleep(2)
         driver.refresh()
         _activate_crm_context(driver)
         _wait_for_order_scope(driver, order_id=order_id, timeout=30)
         deadline = time.monotonic() + 15
         status = ""
         while time.monotonic() < deadline:
-            status = _clean_text(driver.execute_script("""
-                const headings = Array.from(document.querySelectorAll('#order-info-panel h3'))
-                  .filter(el => el.getClientRects().length &&
-                    window.getComputedStyle(el).visibility !== 'hidden');
-                return headings.length === 1 ? headings[0].innerText : '';
-            """))
-            if status:
-                break
+            status = _read_current_order_status(driver) or status
+            if _is_cancel_order_status(status):
+                return {"verified": True, "status": status, "reloaded": True}
             time.sleep(0.5)
-        if not _is_cancel_order_status(status):
-            raise CopyrightCancelError(
-                f"Cancellation unconfirmed for order {order_id} after reload. "
-                f"Current status: {status or 'unreadable'}. Workflow stopped."
-            )
-    except CopyrightCancelError:
-        raise
     except Exception as exc:
         raise CopyrightCancelError(
             f"Cancellation unconfirmed for order {order_id}: could not verify the saved status. "
             "Workflow stopped."
         ) from exc
-    return {"verified": True, "status": status, "reloaded": True}
+    raise CopyrightCancelError(
+        f"Cancellation unconfirmed for order {order_id} after reload. "
+        f"Current status: {status or 'unreadable'}. Workflow stopped."
+    )
 
 
 def _cancel_and_refund_crm_order(driver, crm_handle, order_id, dry_run, click_refund_button=True, payment=None, reason="", process=COPYRIGHT_CANCEL_PROCESS,
