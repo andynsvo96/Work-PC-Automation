@@ -21,8 +21,7 @@ Click the magnifying glass beside **Show Images & Sizes** to switch between
 **Preview On** and **Preview Off**. The button changes **Design Previews** and
 **Customer Artwork** together and uses CRM's **Apply** action. If one of those
 options is already checked, the button shows **Preview Mixed** and enables both
-on the next click. **Proof Previews**, **Sizes**, and **Enlarge Previews** keep
-their current checkbox settings.
+on the next click.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists.
 The local Automation app can stay running.
