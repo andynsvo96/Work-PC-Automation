@@ -445,9 +445,10 @@ function crmCreateListPreviewToggle(form) {
   button.id = "crm-list-preview-button";
   button.type = "button";
   button.className = "btn btn-primary";
+  button.setAttribute("aria-label", "Design previews and customer artwork");
   button.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
     <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
-  </svg><span></span>`;
+  </svg>`;
   button.addEventListener("click", () => {
     if (!crmIsOrderListRoute()) return;
     const controls = crmListPreviewControls(form);
@@ -480,12 +481,9 @@ function crmRefreshListPreviewToggle(pane) {
     form.append(button);
   }
   const [design, artwork] = controls.inputs.map(input => input.checked);
-  const pressed = design === artwork ? String(design) : "mixed";
-  const label = pressed === "mixed" ? "Preview Mixed" : design ? "Preview On" : "Preview Off";
-  button.setAttribute("aria-pressed", pressed);
+  button.setAttribute("aria-pressed", design === artwork ? String(design) : "mixed");
   button.title = design && artwork ? "Turn off design previews and customer artwork" : "Turn on design previews and customer artwork";
   button.disabled = crmListPreviewIsDisabled(controls);
-  if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
 }
 
 function crmRefreshListControls() {

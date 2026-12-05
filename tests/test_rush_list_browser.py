@@ -349,8 +349,9 @@ class RushListBrowserTests(unittest.TestCase):
     def test_quick_previews_apply_only_the_two_preview_changes(self):
         self.show_list(31, "/report/select-applicable")
         button = self.driver.find_element(By.ID, "crm-list-preview-button")
-        self.assertEqual(button.text, "Preview Off")
+        self.assertEqual(button.text, "")
         self.assertEqual(button.get_attribute("aria-pressed"), "false")
+        self.assertEqual(button.accessible_name, "Design previews and customer artwork")
         self.assertTrue(button.find_element(By.CSS_SELECTOR, "svg").is_displayed())
         dropdown = self.driver.find_element(By.CSS_SELECTOR, "#advanceUserOptionsListForm [data-toggle=dropdown]")
         self.assertGreaterEqual(button.rect["x"], dropdown.rect["x"] + dropdown.rect["width"] - 1)
@@ -362,7 +363,10 @@ class RushListBrowserTests(unittest.TestCase):
         for pressed in ("true", "false"):
             button.click()
             WebDriverWait(self.driver, 5).until(lambda _: button.get_attribute("aria-pressed") == pressed)
-            self.assertEqual(button.text, "Preview On" if pressed == "true" else "Preview Off")
+            self.assertEqual(button.text, "")
+            self.assertEqual(button.value_of_css_property("background-color"),
+                             "rgba(28, 168, 221, 1)" if pressed == "true" else "rgba(0, 0, 0, 0)")
+            self.assertEqual(button.value_of_css_property("border-top-style"), "solid")
             preview = self.driver.find_element(By.CSS_SELECTOR, "#tan-one + .image-preview td")
             self.assertEqual(preview.text, "Design preview" if pressed == "true" else "")
         self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"), [
@@ -382,10 +386,11 @@ class RushListBrowserTests(unittest.TestCase):
         self.load_list_tools(31, 12, 0)
         wait = WebDriverWait(self.driver, 5)
         button = self.driver.find_element(By.ID, "crm-list-preview-button")
-        self.assertEqual(button.text, "Preview On")
+        self.assertEqual(button.get_attribute("aria-pressed"), "true")
         self.driver.find_element(By.CSS_SELECTOR, "#advanceUserOptionsListForm [data-toggle=dropdown]").click()
         self.driver.find_element(By.NAME, "customerArtwork").click()
         wait.until(lambda _: button.get_attribute("aria-pressed") == "mixed")
+        self.assertEqual(button.value_of_css_property("border-top-style"), "dashed")
         self.driver.execute_script("document.querySelector('#advanceUserOptionsListForm').classList.add('disabled');")
         wait.until(lambda _: not button.is_enabled())
         self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"), [])
@@ -401,7 +406,7 @@ class RushListBrowserTests(unittest.TestCase):
         wait.until(lambda d: not d.find_elements(By.ID, "crm-list-preview-button"))
         self.driver.execute_script("location.hash = '#/report/967';")
         button = wait.until(lambda d: d.find_element(By.ID, "crm-list-preview-button"))
-        self.assertEqual(button.text, "Preview On")
+        self.assertEqual(button.get_attribute("aria-pressed"), "true")
 
     def test_eye_shows_only_applicable_rows_and_restores_the_report_view(self):
         self.show_list(31, "/report/select-applicable")

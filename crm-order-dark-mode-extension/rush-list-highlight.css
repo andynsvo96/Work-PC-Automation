@@ -32,10 +32,21 @@
   #crm-list-preview-button {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
     margin-inline-start: 6px;
+    padding: 0;
     vertical-align: middle;
   }
+
+  #crm-list-preview-button:is([aria-pressed="false"], [aria-pressed="mixed"]) {
+    background: transparent;
+    border-color: currentColor;
+    color: #62c8ef;
+  }
+
+  #crm-list-preview-button[aria-pressed="mixed"] { border-style: dashed; }
 
   #crm-list-hide-issues-button {
     display: inline-flex;

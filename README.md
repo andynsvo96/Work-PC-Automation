@@ -53,10 +53,11 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
-- **Quick previews:** In **1.8.51**, use the magnifying-glass button beside
+- **Quick previews:** In **1.8.52**, use the magnifying-glass button beside
   **Show Images & Sizes** to switch **Design Previews** and **Customer Artwork**
-  on or off together. Reload the extension at `chrome://extensions` and refresh
-  the open CRM lists. See the [extension guide](crm-order-dark-mode-extension/README.md#quick-previews-on-crm-lists---1851).
+  on or off together. The filled button shows when both are on. Reload the extension
+  at `chrome://extensions` and refresh the open CRM lists. See the
+  [extension guide](crm-order-dark-mode-extension/README.md#quick-previews-on-crm-lists---1852).
 
 - **CRM list visibility:** In **1.8.50**, open the extension's **Order visibility**
   panel and use the eyedropper to hide elements on the CRM list. Restore them
