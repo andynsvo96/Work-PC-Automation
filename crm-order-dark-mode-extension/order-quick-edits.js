@@ -3,7 +3,7 @@
   "use strict";
   const editor = CRMAllOrdersPage;
   const rowSelector = '#order-design-details .tab-pane.active [ng-repeat="(areaIndex, area) in design.printAreas"]';
-  const options = [["left", "Left Chest"], ["zipper", "Zipper"], ["pants", "Pants"]];
+  const options = { left: "Left Chest", right: "Right Chest", zipper: "Zipper", pants: "Pants" };
   let controls = new Map();
   let openMenu;
   let status;
@@ -62,7 +62,8 @@
     menu.id = `crm-order-quick-options-${++sequence}`;
     menu.hidden = true;
     toggle.setAttribute("aria-controls", menu.id);
-    const buttons = options.map(([action, label]) => {
+    const buttons = {};
+    for (const [action, label] of Object.entries(options)) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
@@ -70,8 +71,8 @@
         if (event.isTrusted) void apply(row, action);
       });
       menu.append(button);
-      return button;
-    });
+      buttons[action] = button;
+    }
     const control = { heading, wrapper, toggle, menu, buttons };
     toggle.addEventListener("click", () => {
       const wasOpen = openMenu === control;
@@ -99,8 +100,9 @@
       let control = controls.get(row);
       if (control?.heading !== heading || !control.wrapper.isConnected) control = createControl(row, heading);
       control.toggle.disabled = applying;
-      control.buttons[0].disabled = location === "left";
-      control.buttons[2].disabled = location !== "front";
+      control.buttons.left.disabled = location === "left";
+      control.buttons.right.disabled = location === "right";
+      control.buttons.pants.disabled = location !== "front";
       next.set(row, control);
     }
     for (const [row, control] of controls) {

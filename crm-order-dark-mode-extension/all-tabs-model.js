@@ -147,26 +147,28 @@ var CRMAllTabsModel = (() => {
     const locations = record.areas.map(candidate => frontLocation(candidate.description));
     const edits = [];
     const creates = [];
-    const template = (location, label) => {
+    const labels = { front: "Front", left: "Left Chest", right: "Right Chest" };
+    const template = location => {
       const matches = choices(statics.printAreaTemplates, true).filter(choice => frontLocation(choice.description) === location);
-      if (matches.length !== 1) throw Error(`Choose an available, unambiguous print-area location: ${label}.`);
+      if (matches.length !== 1) throw Error(`Choose an available, unambiguous print-area location: ${labels[location]}.`);
       return matches[0];
     };
-    const add = (location, label) => {
-      creates.push({ record, template: template(location, label),
+    const add = location => {
+      creates.push({ record, template: template(location),
         method: resolve(choices(statics.printMethods), member.method, "print method") });
     };
     if (action === "pants") {
       if (source !== "front") throw Error("Choose a Front print area for Pants.");
-      if (locations.filter(location => location === "front").length < 2) add("front", "Front");
-    } else if (action === "left" || action === "zipper") {
-      if (source !== "left" && (action === "left" || source === "front")) {
-        const left = template("left", "Left Chest");
-        edits.push({ member, template: left, description: left.description, methodDescription: member.method });
+      if (locations.filter(location => location === "front").length < 2) add("front");
+    } else if (action === "left" || action === "right" || action === "zipper") {
+      const target = action === "zipper" ? "left" : action;
+      if (source !== target && (action !== "zipper" || source === "front")) {
+        const destination = template(target);
+        edits.push({ member, template: destination, description: destination.description, methodDescription: member.method });
       }
       if (action === "zipper") {
         const opposite = source === "right" ? "left" : "right";
-        if (!locations.includes(opposite)) add(opposite, opposite === "left" ? "Left Chest" : "Right Chest");
+        if (!locations.includes(opposite)) add(opposite);
       }
     } else {
       throw Error("Unknown Quick Edits option.");

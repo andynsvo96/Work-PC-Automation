@@ -62,6 +62,8 @@ Use the square **Quick Edits** arrow on a Front or chest print-area heading.
 Each preset applies to that design tab:
 
 - **Left Chest** changes the selected area to **Front-Left Chest**.
+- **Right Chest** changes the selected area to **Front-Right Chest**. Available
+  in version **1.8.53** and later.
 - **Zipper** changes a selected **Front** area to **Front-Left Chest** and
   adds **Front-Right Chest** if needed. Starting from either chest area keeps
   it in place and adds the opposite chest if it is missing.

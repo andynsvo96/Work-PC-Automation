@@ -275,8 +275,14 @@ class OrderQolBrowserTests(unittest.TestCase):
             By.CSS_SELECTOR, ".crm-order-quick-status").text)
 
     def test_quick_left_chest_saves_only_the_clicked_front_area(self):
-        route = "/order/1234567?quick-edits=left"
-        self.show(route)
+        self.check_quick_chest_saves_only_the_clicked_front_area("Left Chest")
+
+    def test_quick_right_chest_saves_only_the_clicked_front_area(self):
+        self.check_quick_chest_saves_only_the_clicked_front_area("Right Chest")
+
+    def check_quick_chest_saves_only_the_clicked_front_area(self, preset):
+        fixture_key = preset.lower().replace(" ", "-")
+        self.show(f"/order/1234567?quick-edits={fixture_key}")
         self.driver.execute_script("""
           const design = resource.designs[1];
           design.printAreas.push({id:'other-front', description:'Front', printMethodDescription:'Screen Printing',
@@ -290,14 +296,15 @@ class OrderQolBrowserTests(unittest.TestCase):
           const style = getComputedStyle(arguments[0]);
           return [style.color, style.backgroundColor];
         """, toggle), ["rgb(255, 255, 255)", "rgb(45, 45, 48)"])
-        self.quick_edit("Left Chest", index=1)
+        self.quick_edit(preset, index=1)
         self.quick_status("Quick Edit saved.")
         self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
         self.driver.refresh()
+        location = f"Front-{preset}"
         self.assertEqual(self.driver.execute_script("return resource.designs[1].printAreas.map(area => area.description);"),
-                         ["Front", "Back", "Front-Left Chest"])
+                         ["Front", "Back", location])
         self.assertEqual(self.driver.execute_script("return resource.designs[1].printAreas[2];"), {
-            "id": "other-front", "description": "Front-Left Chest", "printMethodDescription": "Screen Printing",
+            "id": "other-front", "description": location, "printMethodDescription": "Screen Printing",
             "note": "Keep this area note", "designFiles": [{"id": "file-to-keep"}], "width": "10",
         })
         self.assertEqual(self.driver.execute_script("return [resource.designs[0].printAreas[0].description, resource.artNotes];"),
