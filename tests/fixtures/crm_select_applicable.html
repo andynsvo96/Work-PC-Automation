@@ -5,6 +5,7 @@
 <style>
   body { font: 14px sans-serif; background: #252830; color: #cfd2da; margin: 20px; }
   .report-functions { display: flex; justify-content: flex-end; padding-bottom: 15px; border-bottom: 1px solid #434857; }
+  .report-functions .dropdown-menu { position: absolute; z-index: 1; background: #252830; padding: 8px 24px; }
   .dashhead { margin: 20px 0; }
   .dashhead::before, .dashhead::after { content: " "; display: table; }
   .dashhead::after { clear: both; }
@@ -18,7 +19,19 @@
   .image-preview td { height: 12px; padding: 0; }
 </style>
 <div class="content middle-pane">
-  <div class="report-functions"><form id="advanceUserOptionsListForm"><button type="button" class="btn">Show Images &amp; Sizes</button></form></div>
+  <div class="report-functions">
+    <form method="POST" id="advanceUserOptionsListForm">
+      <button type="button" class="btn" data-toggle="dropdown">Show Images &amp; Sizes</button>
+      <ul id="advanceUserOptionsList" class="dropdown-menu" hidden>
+        <li><a href="#"><input type="checkbox" name="proofPreviews"> Proof Previews</a></li>
+        <li><a href="#"><input type="checkbox" name="designPreviews"> Design Previews</a></li>
+        <li><a href="#"><input type="checkbox" name="customerArtwork"> Customer Artwork</a></li>
+        <li><a href="#"><input type="checkbox" name="sizes"> Sizes</a></li>
+        <li><a href="#"><input type="checkbox" name="enlargePreviews" checked> Enlarge Previews</a></li>
+        <li><a href="#" name="apply">Apply</a></li>
+      </ul>
+    </form>
+  </div>
   <div class="dashhead"><div class="dashhead-titles"><h2 class="dashhead-title">Non High Value Goods - Unreviewed DS Orders</h2></div></div>
   <div id="report-container">
     <table id="report-table">
@@ -59,6 +72,18 @@
   window.fixtureMessages = [];
   window.fixtureIgnoreClicks = false;
   window.fixtureReply = null;
+  const imageOptions = document.getElementById('advanceUserOptionsListForm');
+  window.fixturePreviewApplies = [];
+  imageOptions.querySelector('[data-toggle="dropdown"]').onclick = () => {
+    const menu = imageOptions.querySelector('.dropdown-menu');
+    menu.hidden = !menu.hidden;
+  };
+  imageOptions.querySelector('[name="apply"]').onclick = event => {
+    event.preventDefault();
+    const applied = [...new FormData(imageOptions).keys()];
+    fixturePreviewApplies.push(applied);
+    document.querySelector('#tan-one + .image-preview td').textContent = applied.includes('designPreviews') ? 'Design preview' : '';
+  };
   const preview = document.querySelector('#preview-pane');
   const updateCount = () => { document.querySelector('#selection-count').textContent = `${fixtureSelection.size} orders selected`; };
   for (const row of document.querySelectorAll('#report-table tr.selectable')) {

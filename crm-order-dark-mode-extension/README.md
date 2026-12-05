@@ -15,6 +15,18 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Quick previews on CRM lists - 1.8.51
+
+Click the magnifying glass beside **Show Images & Sizes** to switch between
+**Preview On** and **Preview Off**. The button changes **Design Previews** and
+**Customer Artwork** together and uses CRM's **Apply** action. If one of those
+options is already checked, the button shows **Preview Mixed** and enables both
+on the next click. **Proof Previews**, **Sizes**, and **Enlarge Previews** keep
+their current checkbox settings.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists.
+The local Automation app can stay running.
+
 ## CRM list visibility - 1.8.50
 
 On a CRM list, open the extension popup and select **Order visibility**, then

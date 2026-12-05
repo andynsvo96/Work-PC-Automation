@@ -6,6 +6,7 @@ const CRM_LIST_HIDE_ISSUES_ATTR = "data-crm-hide-issues";
 const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
 const CRM_LIST_EMPTY_GROUP_ATTR = "data-crm-list-empty-production-group";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
+const CRM_LIST_IMAGE_FORM = "form#advanceUserOptionsListForm";
 const CRM_LIST_PRODUCTION_CUTOFF_HOUR = 13;
 const CRM_LIST_APPLICABLE_COLORS = new Set([
   "rgb(243, 196, 156)", // Tan.
@@ -295,6 +296,7 @@ function crmSetListActionBusy(busy) {
   }
   const issueToggle = document.getElementById("crm-list-hide-issues-button");
   if (issueToggle) issueToggle.disabled = busy || crmListIssueSavePending;
+  crmQueueRushListRefresh();
 }
 
 async function crmRunListAction(controls, action) {
@@ -425,11 +427,74 @@ function crmRefreshListIssueFilter(table, heading) {
   filteredTable.toggleAttribute(CRM_LIST_HIDE_ISSUES_ATTR, true);
 }
 
+function crmListPreviewControls(form) {
+  const menu = form?.querySelector("#advanceUserOptionsList");
+  const design = menu?.querySelector('input[type="checkbox"][name="designPreviews"]');
+  const artwork = menu?.querySelector('input[type="checkbox"][name="customerArtwork"]');
+  const apply = menu?.querySelector('a[name="apply"]');
+  return design && artwork && apply ? { inputs: [design, artwork], apply } : null;
+}
+
+function crmListPreviewIsDisabled({ inputs, apply }) {
+  return crmListActionBusy || Boolean(apply.closest('.disabled, [aria-disabled="true"]'))
+    || inputs.some(input => input.matches(":disabled"));
+}
+
+function crmCreateListPreviewToggle(form) {
+  const button = document.createElement("button");
+  button.id = "crm-list-preview-button";
+  button.type = "button";
+  button.className = "btn btn-primary";
+  button.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+    <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+  </svg><span></span>`;
+  button.addEventListener("click", () => {
+    if (!crmIsOrderListRoute()) return;
+    const controls = crmListPreviewControls(form);
+    if (!controls || crmListPreviewIsDisabled(controls)) return;
+    const { inputs, apply } = controls;
+    const enabled = !inputs.every(input => input.checked);
+    for (const input of inputs) {
+      if (input.checked === enabled) continue;
+      input.checked = enabled;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    apply.click();
+    crmQueueRushListRefresh();
+  });
+  return button;
+}
+
+function crmRefreshListPreviewToggle(pane) {
+  const form = pane?.querySelector(CRM_LIST_IMAGE_FORM);
+  const controls = crmListPreviewControls(form);
+  let button = document.getElementById("crm-list-preview-button");
+  if (!controls) {
+    button?.remove();
+    return;
+  }
+  if (button?.parentElement !== form) {
+    button?.remove();
+    button = crmCreateListPreviewToggle(form);
+    form.append(button);
+  }
+  const [design, artwork] = controls.inputs.map(input => input.checked);
+  const pressed = design === artwork ? String(design) : "mixed";
+  const label = pressed === "mixed" ? "Preview Mixed" : design ? "Preview On" : "Preview Off";
+  button.setAttribute("aria-pressed", pressed);
+  button.title = design && artwork ? "Turn off design previews and customer artwork" : "Turn on design previews and customer artwork";
+  button.disabled = crmListPreviewIsDisabled(controls);
+  if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
+}
+
 function crmRefreshListControls() {
   const existing = document.getElementById("crm-select-applicable-controls");
   const table = crmIsOrderListRoute() ? document.getElementById("report-table") : null;
-  const heading = table?.closest(".middle-pane")?.querySelector(".dashhead");
+  const pane = table?.closest(".middle-pane");
+  const heading = pane?.querySelector(".dashhead");
   crmRefreshListIssueFilter(table, heading);
+  crmRefreshListPreviewToggle(pane);
   if (!heading) {
     existing?.remove();
     document.querySelector(".crm-list-tools-heading")?.classList.remove("crm-list-tools-heading");
@@ -501,6 +566,11 @@ function crmStartRushListTools() {
   });
   for (const event of ["hashchange", "popstate", "pageshow", "focus"]) {
     window.addEventListener(event, crmQueueRushListRefresh);
+  }
+  for (const event of ["click", "change"]) {
+    document.addEventListener(event, ({ target }) => {
+      if (target instanceof Element && target.closest(`${CRM_LIST_IMAGE_FORM} #advanceUserOptionsList`)) crmQueueRushListRefresh();
+    }, true);
   }
   document.addEventListener("visibilitychange", crmQueueRushListRefresh);
   function refreshAtBoundary() {

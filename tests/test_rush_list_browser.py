@@ -316,7 +316,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.show_list(31, "/app?fixture=selection#/report/967")
         positions = self.driver.execute_script("""
             const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return {left:r.left, right:r.right, top:r.top, bottom:r.bottom}; };
-            return {open:rect('#crm-open-applicable-button'), select:rect('#crm-select-applicable-button'), title:rect('.dashhead-title'), options:rect('#advanceUserOptionsListForm button')};
+            return {open:rect('#crm-open-applicable-button'), select:rect('#crm-select-applicable-button'), title:rect('.dashhead-title'), options:rect('#advanceUserOptionsListForm')};
         """)
         self.assertGreaterEqual(positions["open"]["top"], positions["options"]["bottom"])
         self.assertGreater(positions["open"]["left"], positions["title"]["right"])
@@ -345,6 +345,63 @@ class RushListBrowserTests(unittest.TestCase):
         WebDriverWait(self.driver, 5).until(lambda _: not self.driver.find_elements(By.ID, "crm-select-applicable-controls"))
         self.driver.execute_script("location.hash = '#/report/967';")
         WebDriverWait(self.driver, 5).until(lambda _: len(self.driver.find_elements(By.ID, "crm-select-applicable-controls")) == 1)
+
+    def test_quick_previews_apply_only_the_two_preview_changes(self):
+        self.show_list(31, "/report/select-applicable")
+        button = self.driver.find_element(By.ID, "crm-list-preview-button")
+        self.assertEqual(button.text, "Preview Off")
+        self.assertEqual(button.get_attribute("aria-pressed"), "false")
+        self.assertTrue(button.find_element(By.CSS_SELECTOR, "svg").is_displayed())
+        dropdown = self.driver.find_element(By.CSS_SELECTOR, "#advanceUserOptionsListForm [data-toggle=dropdown]")
+        self.assertGreaterEqual(button.rect["x"], dropdown.rect["x"] + dropdown.rect["width"] - 1)
+        self.driver.execute_script("""
+            document.querySelector('[name="proofPreviews"]').checked = true;
+            document.querySelector('[name="sizes"]').checked = true;
+        """)
+        original_selection = self.selected_order_ids()
+        for pressed in ("true", "false"):
+            button.click()
+            WebDriverWait(self.driver, 5).until(lambda _: button.get_attribute("aria-pressed") == pressed)
+            self.assertEqual(button.text, "Preview On" if pressed == "true" else "Preview Off")
+            preview = self.driver.find_element(By.CSS_SELECTOR, "#tan-one + .image-preview td")
+            self.assertEqual(preview.text, "Design preview" if pressed == "true" else "")
+        self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"), [
+            ["proofPreviews", "designPreviews", "customerArtwork", "sizes", "enlargePreviews"],
+            ["proofPreviews", "sizes", "enlargePreviews"],
+        ])
+        self.assertEqual(self.selected_order_ids(), original_selection)
+        self.assertEqual(self.driver.execute_script("return [fixtureClicks, fixtureMessages];"), [[], []])
+
+    def test_quick_previews_follow_native_options_and_the_current_report(self):
+        route = "/app?fixture=selection#/report/967"
+        self.driver.get(self.base_url + route)
+        self.driver.execute_script("""
+            document.querySelector('[name="designPreviews"]').defaultChecked = true;
+            document.querySelector('[name="customerArtwork"]').defaultChecked = true;
+        """)
+        self.load_list_tools(31, 12, 0)
+        wait = WebDriverWait(self.driver, 5)
+        button = self.driver.find_element(By.ID, "crm-list-preview-button")
+        self.assertEqual(button.text, "Preview On")
+        self.driver.find_element(By.CSS_SELECTOR, "#advanceUserOptionsListForm [data-toggle=dropdown]").click()
+        self.driver.find_element(By.NAME, "customerArtwork").click()
+        wait.until(lambda _: button.get_attribute("aria-pressed") == "mixed")
+        self.driver.execute_script("document.querySelector('#advanceUserOptionsListForm').classList.add('disabled');")
+        wait.until(lambda _: not button.is_enabled())
+        self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"), [])
+        self.driver.execute_script("document.querySelector('#advanceUserOptionsListForm').classList.remove('disabled');")
+        wait.until(lambda _: button.is_enabled())
+        button.click()
+        wait.until(lambda _: button.get_attribute("aria-pressed") == "true")
+        self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"), [
+            ["designPreviews", "customerArtwork", "enlargePreviews"],
+        ])
+
+        self.driver.execute_script("location.hash = '#/order/1234601';")
+        wait.until(lambda d: not d.find_elements(By.ID, "crm-list-preview-button"))
+        self.driver.execute_script("location.hash = '#/report/967';")
+        button = wait.until(lambda d: d.find_element(By.ID, "crm-list-preview-button"))
+        self.assertEqual(button.text, "Preview On")
 
     def test_eye_shows_only_applicable_rows_and_restores_the_report_view(self):
         self.show_list(31, "/report/select-applicable")
