@@ -4,6 +4,7 @@ const CRM_LIST_ISSUE_FILTER_TITLE = "Non High Value Goods - Unreviewed DS Orders
 const CRM_LIST_HIDE_ISSUES_KEY = "crmListHideIssues";
 const CRM_LIST_HIDE_ISSUES_ATTR = "data-crm-hide-issues";
 const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
+const CRM_LIST_EMPTY_GROUP_ATTR = "data-crm-list-empty-production-group";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
 const CRM_LIST_PRODUCTION_CUTOFF_HOUR = 13;
 const CRM_LIST_APPLICABLE_COLORS = new Set([
@@ -150,15 +151,18 @@ function crmListFulfillmentDate(row) {
   return crmListConsistentDate(crmListDateValues(row, "fulfillment"));
 }
 
+function crmListIsGroupRow(row) {
+  return row.cells?.length === 1 && row.cells[0].colSpan > 1 && !row.matches(".image-preview")
+    && !Array.from(row.querySelectorAll("a[href]")).some(crmListOrderId);
+}
+
 function crmListProductionDate(row) {
   const values = crmListDateValues(row, "production");
   // Legacy reports put Production Date in a group header, before several orders
   // and their companion image-preview rows. Never borrow a date across groups.
   if (!row.matches("tr")) return crmListConsistentDate(values);
   for (let previous = row.previousElementSibling; previous; previous = previous.previousElementSibling) {
-    if (previous.matches(".image-preview")) continue;
-    if (previous.cells?.length === 1 && previous.cells[0].colSpan > 1
-        && !Array.from(previous.querySelectorAll("a[href]")).some(crmListOrderId)) {
+    if (crmListIsGroupRow(previous)) {
       return crmListConsistentDate([...values, ...crmListDateValues(previous, "production")]);
     }
   }
@@ -361,6 +365,27 @@ function crmCreateListIssueToggle() {
   return button;
 }
 
+function crmListEmptyProductionGroups(table, issues) {
+  const emptyGroups = new Set();
+  const productionLabel = new RegExp(`\\b${CRM_LIST_DATE_FIELDS.production.label}\\b`, "i");
+  for (const body of table.tBodies) {
+    let header = null;
+    for (const row of body.rows) {
+      if (crmListIsGroupRow(row)) {
+        header = productionLabel.test(row.textContent) ? row : null;
+      } else if (header && row.matches(CRM_LIST_ORDER_ROW_SELECTOR)) {
+        if (issues.has(row)) emptyGroups.add(header);
+        else {
+          // Keep groups containing applicable orders available to expand in CRM.
+          emptyGroups.delete(header);
+          header = null;
+        }
+      }
+    }
+  }
+  return emptyGroups;
+}
+
 function crmRefreshListIssueFilter(table, heading) {
   const title = heading?.querySelector(".dashhead-title");
   let button = document.getElementById("crm-list-hide-issues-button");
@@ -388,10 +413,15 @@ function crmRefreshListIssueFilter(table, heading) {
 
   const issues = new Set(Array.from(filteredTable.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR))
     .filter(row => !crmListRowHasOrderLink(row) || !crmListRowIsApplicable(row)));
-  for (const row of filteredTable.querySelectorAll(`[${CRM_LIST_ISSUE_ROW_ATTR}]`)) {
-    if (!issues.has(row)) row.removeAttribute(CRM_LIST_ISSUE_ROW_ATTR);
+  for (const [attribute, rows] of [
+    [CRM_LIST_ISSUE_ROW_ATTR, issues],
+    [CRM_LIST_EMPTY_GROUP_ATTR, crmListEmptyProductionGroups(filteredTable, issues)]
+  ]) {
+    for (const row of filteredTable.querySelectorAll(`[${attribute}]`)) {
+      if (!rows.has(row)) row.removeAttribute(attribute);
+    }
+    for (const row of rows) row.toggleAttribute(attribute, true);
   }
-  for (const row of issues) row.toggleAttribute(CRM_LIST_ISSUE_ROW_ATTR, true);
   filteredTable.toggleAttribute(CRM_LIST_HIDE_ISSUES_ATTR, true);
 }
 

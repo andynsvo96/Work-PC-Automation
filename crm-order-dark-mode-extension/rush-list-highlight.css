@@ -46,7 +46,8 @@
   }
 
   #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row],
-  #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row] + tr.image-preview {
+  #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row] + tr.image-preview,
+  #report-table[data-crm-hide-issues] tr[data-crm-list-empty-production-group] {
     display: none !important;
   }
 

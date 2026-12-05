@@ -90,6 +90,7 @@
   #view-orders-index [data-crm-order-section-hidden] { display: none !important; }
   #view-orders-index:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))
     [data-crm-order-custom-hidden="edit"] { display: none !important; }
+  [data-crm-order-custom-hidden="list"] { display: none !important; }
   /* CRM keeps the date inputs mounted in view mode. Match their exact field
      wrappers and collapse the spacer after each hidden row when present. */
   #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(

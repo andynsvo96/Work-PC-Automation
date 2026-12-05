@@ -45,7 +45,8 @@
     return `${customPrefix}${mode === "edit" ? "edit:" : ""}${scope}:${label.toLowerCase()}`;
   }
   function customElementKey(selector, fingerprint, mode) {
-    return `${customPrefix}${mode === "edit" ? "edit:" : ""}element:${selector}:${fingerprint}`;
+    const modePrefix = mode === "edit" || mode === "list" ? `${mode}:` : "";
+    return `${customPrefix}${modePrefix}element:${selector}:${fingerprint}`;
   }
   function readCustomRule(key, value) {
     if (!key.startsWith(customPrefix) || !value || typeof value.label !== "string") return null;

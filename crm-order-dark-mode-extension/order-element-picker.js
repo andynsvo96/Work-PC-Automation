@@ -10,7 +10,7 @@
   const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
   const protectedSelector = '.edit-btn, .save-btn, .cancel-btn, [ng-click^="editModeOn("], [ng-click^="editModeOff("], [ng-click^="saveOrder("], .modal, [role="dialog"], [role="alertdialog"], .ngdialog-content';
   const ignoredSelector = 'script, style, iframe, [data-crm-order-menu-control], .crm-order-section-hide, .crm-order-all-control';
-  const transientClass = /^(?:ng-|crm-order-|active$|disabled$|selected$|open$|show$|hide$|hidden$|in$|out$|collapse$|collapsed$)/i;
+  const transientClass = /^(?:ng-|crm-order-|crm-list-|previewPane(?:Active|Selected)$|active$|disabled$|selected$|open$|show$|hide$|hidden$|in$|out$|collapse$|collapsed$)/i;
   const stableName = /^[a-z][a-z-]{1,55}$/i;
   const savedRules = new Map();
   const changedWhileLoading = new Set();
@@ -19,8 +19,14 @@
   let picker = null;
   let refreshFrame = 0;
 
-  function orderRoot() {
-    return isOrderDocument() && currentOrderId() ? document.querySelector(rootSelector) : null;
+  function pickerContext() {
+    if (isOrderDocument() && currentOrderId()) {
+      const root = document.querySelector(rootSelector);
+      return { root, mode: root?.querySelector(editButton) ? "edit" : "view" };
+    }
+    const table = typeof crmIsOrderListRoute === "function" && crmIsOrderListRoute()
+      ? document.getElementById("report-table") : null;
+    return { root: table?.closest(".middle-pane") || table?.parentElement, mode: "list" };
   }
 
   function canPick(root) {
@@ -29,12 +35,8 @@
     return !frame || Boolean(frame.getClientRects().length);
   }
 
-  function orderMode(root) {
-    return root?.querySelector(editButton) ? "edit" : "view";
-  }
-
-  function pickerIsCurrent(root) {
-    return root === picker.root && picker.url === location.href && picker.mode === orderMode(root) && canPick(root);
+  function pickerIsCurrent({ root, mode }) {
+    return root === picker.root && picker.url === location.href && picker.mode === mode && canPick(root);
   }
 
   function fieldNodes(region, heading) {
@@ -118,12 +120,14 @@
     return (name[0].toUpperCase() + name.slice(1) + context).slice(0, 120).trim();
   }
 
-  function elementFingerprint(node) {
+  function elementFingerprint(node, mode) {
     // A positional match must still describe the same element. Keep only a
     // digest of the visible label and row heading, never the order text.
     const label = node.getAttribute("aria-label") || node.getAttribute("title") || node.textContent;
-    const rowHeading = node.closest("tr")?.querySelector(":scope > th")?.textContent || "";
-    const text = `${label} ${rowHeading}`.replace(/\s+/g, " ").trim();
+    const row = node.closest("tr");
+    const rowHeading = row?.querySelector(":scope > th")?.textContent || "";
+    const listRowId = mode === "list" ? row?.getAttribute("data-id") || "" : "";
+    const text = `${label} ${rowHeading} ${listRowId}`.replace(/\s+/g, " ").trim();
     let hash = 2166136261;
     for (const char of text) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
     return (hash >>> 0).toString(16).padStart(8, "0");
@@ -153,18 +157,19 @@
       segments.unshift(segment);
     }
     const selector = ":scope" + anchor + (segments.length ? ` > ${segments.join(" > ")}` : "");
-    const fingerprint = positional ? elementFingerprint(node) : "";
+    const fingerprint = positional || (mode === "list" && node.closest("tbody tr")) ? elementFingerprint(node, mode) : "";
     const key = customElementKey(selector, fingerprint, mode);
     const value = { scope: "element", selector, fingerprint, label, mode };
     return readCustomRule(key, value) ? { key, value } : null;
   }
 
   function refresh() {
-    const root = orderRoot();
-    if (picker && !pickerIsCurrent(root)) stopPicking();
-    const mode = orderMode(root);
+    const context = pickerContext();
+    if (picker && !pickerIsCurrent(context)) stopPicking();
+    const { root, mode } = context;
     const rules = [...savedRules.values()].filter(rule => (rule.mode || "view") === mode);
-    const fields = root && (picker || rules.some(rule => rule.scope !== "element")) ? findFields(root, Boolean(picker), mode) : [];
+    const fields = root && mode !== "list" && (picker || rules.some(rule => rule.scope !== "element"))
+      ? findFields(root, Boolean(picker), mode) : [];
     if (picker) picker.fields = fields;
     const hidden = new Set();
     for (const field of fields) {
@@ -174,9 +179,9 @@
       if (rule.scope !== "element") continue;
       try {
         for (const node of root.querySelectorAll(rule.selector)) {
-          if (canHideElement(root, node) && (!rule.fingerprint || rule.fingerprint === elementFingerprint(node))) hidden.add(node);
+          if (canHideElement(root, node) && (!rule.fingerprint || rule.fingerprint === elementFingerprint(node, mode))) hidden.add(node);
         }
-      } catch (_error) { /* An unavailable selector leaves the order visible. */ }
+      } catch (_error) { /* An unavailable selector leaves the element visible. */ }
     }
     for (const node of marked) if (!hidden.has(node)) node.removeAttribute(hideAttribute);
     for (const node of hidden) if (node.getAttribute(hideAttribute) !== mode) node.setAttribute(hideAttribute, mode);
@@ -227,8 +232,7 @@
     });
   }
 
-  function startPicking(root) {
-    const mode = orderMode(root);
+  function startPicking({ root, mode }) {
     const listeners = new AbortController();
     const toolbar = document.createElement("div");
     toolbar.className = "crm-order-picker-toolbar";
@@ -242,9 +246,10 @@
     outline.hidden = true;
     toolbar.append(caption, done);
     toolbar.setAttribute("role", "region");
-    toolbar.setAttribute("aria-label", "Order element picker");
+    toolbar.setAttribute("aria-label", mode === "list" ? "CRM list element picker" : "Order element picker");
     document.body.append(toolbar, outline);
-    picker = { root, mode, url: location.href, listeners, toolbar, caption, outline, fields: findFields(root, true, mode), saving: false };
+    const fields = mode === "list" ? [] : findFields(root, true, mode);
+    picker = { root, mode, url: location.href, listeners, toolbar, caption, outline, fields, saving: false };
     done.focus();
     const options = { capture: true, signal: listeners.signal };
     const swallow = event => {
@@ -263,7 +268,7 @@
     }, options);
     window.addEventListener("click", async event => {
       swallow(event);
-      if (event.target === done || !pickerIsCurrent(orderRoot())) {
+      if (event.target === done || !pickerIsCurrent(pickerContext())) {
         stopPicking();
         return;
       }
@@ -294,15 +299,15 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (!["crm-order-picker:probe", "crm-order-picker:set-active"].includes(message?.type)) return false;
-    const root = orderRoot();
-    const orderId = currentOrderId();
-    if (picker && !pickerIsCurrent(root)) stopPicking();
-    const ready = canPick(root) && (message.type === "crm-order-picker:probe" || message.orderId === orderId);
+    const context = pickerContext();
+    const url = location.href;
+    if (picker && !pickerIsCurrent(context)) stopPicking();
+    const ready = canPick(context.root) && (message.type === "crm-order-picker:probe" || message.url === url);
     if (ready && message.type === "crm-order-picker:set-active") {
       if (message.active === false) stopPicking();
-      if (message.active === true && !picker) startPicking(root);
+      if (message.active === true && !picker) startPicking(context);
     }
-    reply({ ready, orderId, active: Boolean(picker) });
+    reply({ ready, url, active: Boolean(picker) });
     return false;
   });
 
@@ -330,7 +335,7 @@
   });
   new MutationObserver(queueRefresh).observe(document.documentElement, {
     subtree: true, childList: true, characterData: true, attributes: true,
-    attributeFilter: ["class", "id", "ng-click", "role", "aria-label", "title"]
+    attributeFilter: ["class", "id", "data-id", "ng-click", "role", "aria-label", "title"]
   });
   window.addEventListener("hashchange", queueRefresh);
   window.addEventListener("popstate", queueRefresh);

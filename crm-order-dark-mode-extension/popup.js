@@ -122,11 +122,13 @@ async function refreshHiddenSections() {
     const hidden = sectionPreferences.filter(section => isSectionHidden(values[section.key]));
     for (const [key, value] of Object.entries(values)) {
       const rule = readCustomRule(key, value);
-      if (rule) hidden.push({ key, label: rule.mode === "edit" ? `${rule.label} (Edit Order)` : rule.label, custom: true });
+      if (!rule) continue;
+      const context = rule.mode === "edit" ? " (Edit Order)" : rule.mode === "list" ? " (CRM list)" : "";
+      hidden.push({ key, label: rule.label + context, custom: true });
     }
     hidden.sort((a, b) => readHiddenAt(values[b.key]) - readHiddenAt(values[a.key]));
     hiddenSectionsStatus.classList.remove("error");
-    hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements on CRM orders in this Chrome profile." : "";
+    hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements in this Chrome profile." : "";
     const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
     hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
     renderHiddenSectionRows(new Map(hidden.map(section => [section.key, section])));
@@ -201,7 +203,7 @@ async function getPickerTargets() {
   const matches = (await Promise.all((frames || []).map(async frame => {
     const target = frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId };
     const state = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:probe" }, target).catch(() => null);
-    return state?.ready ? { target, orderId: state.orderId, active: state.active === true } : null;
+    return state?.ready ? { target, url: state.url, active: state.active === true } : null;
   }))).filter(Boolean);
   return { tab, matches };
 }
@@ -226,13 +228,13 @@ pickElement.addEventListener("click", async () => {
     const activeMatches = matches.filter(match => match.active);
     const targets = activeMatches.length ? activeMatches : matches;
     if (targets.length !== 1) {
-      throw Error(targets.length ? "More than one CRM order is visible in this tab." : "Open a CRM order to pick an element.");
+      throw Error(targets.length ? "More than one CRM view is visible in this tab." : "Open a CRM order or list to pick an element.");
     }
-    const [{ target, orderId, active }] = targets;
+    const [{ target, url, active }] = targets;
     if (!active && sourceWindow !== null) await chrome.windows.update(tab.windowId, { focused: true });
     const enabled = !active;
-    const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:set-active", orderId, active: enabled }, target);
-    if (!result?.ready || result.active !== enabled) throw Error("The CRM order changed. Try again.");
+    const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:set-active", url, active: enabled }, target);
+    if (!result?.ready || result.active !== enabled) throw Error("The CRM page changed. Try again.");
     renderPickerState(result.active);
     if (enabled && window.top === window && sourceWindow === null) window.close();
   } catch (error) {

@@ -922,6 +922,58 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, name).is_displayed())
 
+    def test_list_picker_persists_list_elements_and_restores_them_from_the_popup(self):
+        def mount_report():
+            self.driver.execute_script("""
+              document.body.insertAdjacentHTML('afterbegin', `
+                <div class="middle-pane">
+                  <button id="show-images" onclick="fixtureHeaderClicks++">Show Images &amp; Sizes</button>
+                  <table id="report-table"><tbody><tr class="selectable" data-id="1234567">
+                    <td><a href="/order/1234567">1234567</a></td><td>1</td>
+                  </tr></tbody></table>
+                </div>`);
+              const script = document.createElement('script');
+              script.textContent = arguments[0];
+              document.head.append(script);
+            """, (EXTENSION / "rush-list-highlight.js").read_text(encoding="utf-8"))
+
+        self.show("/app#/report/967")
+        mount_report()
+        wait = WebDriverWait(self.driver, 5)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        toolbar = wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar"))
+        self.assertEqual(toolbar.accessible_name, "CRM list element picker")
+        button = self.driver.find_element(By.ID, "show-images")
+        button.click()
+        wait.until(lambda _: not button.is_displayed())
+        self.assertEqual(self.driver.execute_script("return fixtureHeaderClicks;"), 0)
+
+        quantity = self.driver.find_element(By.CSS_SELECTOR, "#report-table td:last-child")
+        quantity.click()
+        wait.until(lambda _: not quantity.is_displayed())
+        self.driver.execute_script("document.querySelector('#report-table tr').dataset.id = '7654321';")
+        wait.until(lambda _: quantity.is_displayed())
+
+        self.driver.execute_script("location.hash = '#/order/1234567';")
+        wait.until(lambda d: not d.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar") and button.is_displayed())
+        self.driver.execute_script("location.hash = '#/report/967';")
+        wait.until(lambda _: not button.is_displayed())
+        self.driver.refresh()
+        self.inject()
+        mount_report()
+        wait.until(lambda d: not d.find_element(By.ID, "show-images").is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "print"})
+        self.assertTrue(self.driver.find_element(By.ID, "show-images").is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "screen"})
+
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Show images (CRM list)"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda d: d.find_element(By.ID, "show-images").is_displayed())
+
     def test_embedded_picker_can_stop_with_escape_or_the_popup_toggle(self):
         self.show("/app#/reports/orders")
         wait = WebDriverWait(self.driver, 5)

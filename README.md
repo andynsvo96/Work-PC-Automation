@@ -53,6 +53,13 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **CRM list visibility:** In **1.8.50**, open the extension's **Order visibility**
+  panel and use the eyedropper to hide elements on the CRM list. Restore them
+  with **Unhide**. The report's **Hide orders with issues** toggle also hides
+  Production Date headers for groups containing only excluded orders. Reload the
+  extension at `chrome://extensions` and refresh the open CRM lists. See the
+  [extension guide](crm-order-dark-mode-extension/README.md#crm-list-visibility---1850).
+
 - **Queue Stock Swap directly:** In CRM Order Assistant **1.8.48**, choose
   **Reachout > Stock Swap > Queue task**. Once the task runs, it compares the
   saved CRM order with the original quote and sends one email covering all

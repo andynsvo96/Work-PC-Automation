@@ -15,6 +15,21 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## CRM list visibility - 1.8.50
+
+On a CRM list, open the extension popup and select **Order visibility**, then
+click the eyedropper. Click each element you want to hide and press **Esc** or
+click **Done** to finish. Picks apply to matching elements on CRM lists in this
+Chrome profile. Use **Unhide** beside an item labeled **CRM list** to restore it.
+
+On **Non High Value Goods - Unreviewed DS Orders**, **Hide orders with issues**
+also hides Production Date headers for groups containing only excluded orders.
+Groups with applicable orders remain available to expand. Click the crossed-out
+eye to restore the hidden rows and headers.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists.
+The local Automation app can stay running.
+
 ## Exact reorder by design tab - 1.8.49
 
 Click a design's **PO** in customer history to save an exact-reorder Art Note
@@ -211,7 +226,9 @@ and refresh open CRM order pages. The local app can stay running.
 
 Click the eye beside **Non High Value Goods - Unreviewed DS Orders** to show
 only the orders eligible for **Open Applicable** and **Select Applicable**.
-Click the crossed-out eye to restore the issue rows and their image previews.
+Starting with **1.8.50**, this also hides Production Date headers for groups
+containing only excluded orders. Click the crossed-out eye to restore the issue
+rows, their image previews, and the date headers.
 Clicking the eye leaves your selections in place. The issue-opening buttons can
 still open hidden issue rows on the current report page. Starting with **1.8.27**,
 the eye remembers your choice in the current Chrome profile across refreshes and

@@ -369,12 +369,33 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(visible_orders(), ["1234601", "1234603", "1234605", "1234606", "1234611"])
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#tan-one + .image-preview").is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "monday-group").is_displayed())
+        self.assertFalse(self.driver.find_element(By.ID, "tuesday-group").is_displayed())
         self.assertEqual(self.selected_order_ids(), original_selection)
         self.assertEqual(self.driver.execute_script("return [fixtureClicks, fixtureMessages];"), [[], []])
         eye.click()
         WebDriverWait(self.driver, 5).until(lambda _: eye.get_attribute("aria-pressed") == "false")
         self.assertEqual(visible_orders(), original_view)
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "tuesday-group").is_displayed())
+
+    def test_issue_only_date_group_tracks_status_changes_and_keeps_collapsed_applicable_groups(self):
+        self.show_list(31, "/report/select-applicable")
+        group = self.driver.find_element(By.ID, "tuesday-group")
+        order = self.driver.find_element(By.ID, "wrong-group")
+        self.driver.find_element(By.ID, "crm-list-hide-issues-button").click()
+        wait = WebDriverWait(self.driver, 5)
+        wait.until(lambda _: not group.is_displayed() and not order.is_displayed())
+        self.assertEqual(self.run_list_action("crm-open-all-issues-button"), "9 tabs opened")
+        self.assertIn("1234609", self.driver.execute_script("return fixtureMessages.at(-1).orderIds;"))
+
+        self.driver.execute_script("arguments[0].style.cssText = 'background-color: #f3c49c; display: none';", order)
+        wait.until(lambda _: group.is_displayed())
+        self.assertFalse(order.is_displayed())
+        self.driver.execute_script("arguments[0].style.display = '';", order)
+        wait.until(lambda _: order.is_displayed())
+        self.driver.execute_script("arguments[0].style.opacity = '.5';", order)
+        wait.until(lambda _: not group.is_displayed() and not order.is_displayed())
 
     def test_eye_filter_tracks_status_changes_and_preserves_applicable_selection(self):
         self.show_list(31, "/app?fixture=selection#/report/967")
