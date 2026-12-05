@@ -77,7 +77,7 @@ from profile_setup_autofill import (
     open_and_prefill_setup_profile,
     open_native_setup_profile,
 )
-from runtime_paths import STATE_DIR, log_file as runtime_log_file
+from runtime_paths import DEBUG_DIR, STATE_DIR, log_file as runtime_log_file
 from runtime_paths import resolve_runtime_file, result_file, state_file
 from runtime_maintenance import run_startup_maintenance
 from routes.connectivity_routes import register_connectivity_routes
@@ -118,6 +118,7 @@ WORKERS_DIR = os.path.join(SCRIPT_DIR, "workers")
 
 log_file = runtime_log_file("server.log")
 logger = logging.getLogger(__name__)
+openrgb_startup_status = None
 
 
 def configure_server_logging():
@@ -1597,6 +1598,7 @@ def get_server_runtime_payload():
         "localIpAddresses": local_ips,
         "uiUrls": ui_urls,
         "metricsUrls": metrics_urls,
+        "openrgbStartupStatus": openrgb_startup_status,
         "metricsRuntimeReady": metrics_ready,
         "metricsRuntimeError": str(metrics_error) if metrics_error else None,
         "lhmPath": lhm_path,
@@ -13935,6 +13937,77 @@ def _launch_subprocess_async(cmd, automation_name):
     threading.Thread(target=worker, daemon=True).start()
 
 
+def _apply_openrgb_startup_profile(profile_setting):
+    profile_file = Path(os.path.expandvars(profile_setting))
+    if not profile_file.is_absolute() or profile_file.suffix.lower() != ".orp" or not profile_file.is_file():
+        raise OSError("The configured OpenRGB .orp profile file could not be found.")
+
+    program_files = Path(os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles", r"C:\Program Files"))
+    executable = program_files / "OpenRGB" / "OpenRGB.exe"
+    if not executable.is_file():
+        raise OSError("OpenRGB.exe could not be found in Program Files.")
+
+    # OpenRGB SDK requests and replies begin with a 16-byte header. Request
+    # the controller count to wait until the service has detected devices.
+    count_request = struct.pack("<4sIII", b"ORGB", 0, 0, 0)
+    count_response_header = struct.pack("<4sIII", b"ORGB", 0, 0, 4)
+    for attempt in range(15):
+        try:
+            with socket.create_connection(("127.0.0.1", 6742), timeout=1) as connection:
+                connection.sendall(count_request)
+                with connection.makefile("rb") as stream:
+                    response = stream.read(20)
+                if (
+                    len(response) == 20
+                    and response[:16] == count_response_header
+                    and int.from_bytes(response[16:], "little") > 0
+                ):
+                    break
+        except OSError:
+            pass
+        if attempt < 14:
+            time.sleep(2)
+    else:
+        raise OSError("The local OpenRGB service did not report any devices on port 6742.")
+
+    # Load only the selected profile so saved connections to other PCs are excluded.
+    with TemporaryDirectory(prefix="openrgb-", dir=DEBUG_DIR) as settings_folder:
+        shutil.copyfile(profile_file, Path(settings_folder) / "startup.orp")
+        subprocess.run(
+            [str(executable), "--config", settings_folder, "--nodetect", "--profile", "startup"],
+            cwd=executable.parent,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=15,
+            check=True,
+        )
+
+
+def _start_openrgb_lighting():
+    global openrgb_startup_status
+    if normalize_os_name() != "windows":
+        return
+    profile = str(getattr(config_module, "AUTOMATION_OPENRGB_STARTUP_PROFILE", "") or "").strip()
+    if not profile:
+        return
+
+    def apply_profile():
+        global openrgb_startup_status
+        try:
+            _apply_openrgb_startup_profile(profile)
+        except (OSError, subprocess.SubprocessError) as exc:
+            openrgb_startup_status = "OpenRGB startup command failed. See Console for details."
+            logger.warning("OpenRGB startup command failed: %s", exc)
+        else:
+            openrgb_startup_status = "OpenRGB startup profile command completed."
+            logger.info("OpenRGB startup profile command completed.")
+
+    openrgb_startup_status = "Loading the OpenRGB startup profile."
+    threading.Thread(target=apply_profile, name="openrgb-startup", daemon=True).start()
+
+
 def trigger_pc_shutdown():
     automation_name = "pc.shutdown"
     log_automation_event(automation_name, "STARTED", "Dispatching system command.", source="server.py")
@@ -16106,6 +16179,7 @@ if __name__ == "__main__":
             maintenance["removed_bytes"] / (1024 * 1024),
         )
     initialize_app_security()
+    _start_openrgb_lighting()
     clipboard_runtime.start()
     ensure_crm_state_file()
     ensure_crm_processing_state_file()

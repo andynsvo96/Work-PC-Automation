@@ -29,6 +29,9 @@ AUTOMATION_APP_TRUSTED_DEVICE_DAYS = 365
 AUTOMATION_AUTO_UPDATE_ENABLED = True
 AUTOMATION_VERSION_CHECK_INTERVAL_SECONDS = 30
 
+# Optional Windows OpenRGB .orp file to apply when the dashboard starts.
+AUTOMATION_OPENRGB_STARTUP_PROFILE = ""
+
 # Home Assistant/Alexa HTTP actions keep using the existing /clock, /slack,
 # /work, /crm, /pc, and /automation URLs on the computer receiving the request.
 # Browser PIN/CSRF protection remains enabled for control-panel traffic.

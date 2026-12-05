@@ -493,6 +493,26 @@ recording or retrying a punch. Restart the local app to load this diagnostic for
 in-process browser setup; queued workers load it on their next run. No extension
 reload is needed.
 
+### Turn off case lights when the Windows dashboard starts
+
+Save the desired lighting in an OpenRGB `.orp` profile and make sure the OpenRGB
+Windows service is running. This integration uses the standard Program Files
+installation and the local OpenRGB service on port `6742`.
+
+Set the profile's full path in the PC's local `config.py` using the following format.
+
+```python
+AUTOMATION_OPENRGB_STARTUP_PROFILE = r"%APPDATA%\OpenRGB\Stealth.orp"
+```
+
+Restart the dashboard and refresh the page. **System > Power controls** shows
+the startup command status. The hidden Windows launcher runs at sign-in when
+its shortcut is in the Startup folder. The lighting profile runs in the
+background when the app starts, including after a reboot and sign-in. If the
+case controller lights up while Windows is booting or the PC is off, it can
+stay lit until software can reach it. Clear the setting to disable the startup
+command.
+
 ## Shipping Bypasser Product/Color Mappings
 
 Shipping Bypasser's **Queue > View Report** shows the affected CRM product style, name, and color when the worker identifies a specific product failure. The report keeps the SanMar error, including the style searched, on both the first run and retries. Older empty reports can recover the recorded error when the matching run is still in Stock Tools history. Restart the app and refresh the dashboard to load the change.

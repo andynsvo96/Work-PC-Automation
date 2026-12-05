@@ -1570,6 +1570,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
           <button class='rough-power-action' onclick="callPowerEndpoint('/pc/restart-explorer', this, 'Restarting Explorer...')">▣<b>Explorer</b></button>
         </div>
         <div class='rough-note'>Power controls run on the selected computer. Confirmation prevents accidental immediate actions.</div>
+        <p id='systemOpenRgbStartupStatus' class='rough-small muted' role='status' hidden></p>
       </section>
       <section class='card rough-card' data-windows-control>
         <div class='rough-card-head'><div><h2>Schedule a power action</h2><p class='rough-card-sub'>Choose a specific time; active countdown status appears below.</p></div></div>
@@ -5131,6 +5132,11 @@ function processingStepTimingsText(stepResults, limit = 4) {
 function renderDesktopServerRuntime(payload) {
   const box = document.getElementById('metricsRuntimeOutput');
   const p = payload || {};
+  const lightingStatus = document.getElementById('systemOpenRgbStartupStatus');
+  if (lightingStatus) {
+    lightingStatus.textContent = p.openrgbStartupStatus || '';
+    lightingStatus.hidden = !p.openrgbStartupStatus;
+  }
   const overviewValue = document.getElementById('systemOverviewRuntimeValue');
   const overviewDetail = document.getElementById('systemOverviewRuntimeDetail');
   if (!p.success) {

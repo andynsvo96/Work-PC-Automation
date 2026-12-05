@@ -14,6 +14,7 @@ from config_defaults import *  # noqa: F403,F401
 # AUTOMATION_APP_PIN_REQUIRED = True
 # AUTOMATION_USE_LEGACY_PROFILES = True
 # AUTOMATION_AUTO_UPDATE_ENABLED = False  # opt out of safe background updates
+# AUTOMATION_OPENRGB_STARTUP_PROFILE = r"%APPDATA%\OpenRGB\Stealth.orp"
 # SLACK_CHANNEL_URL = "https://app.slack.com/client/<workspace>/<channel>"
 # CRM_REPORT_URL = "https://crm.example/report/..."
 # CRM_SHIPPING_BYPASS_FREE_URL = "https://crm.example/report/..."

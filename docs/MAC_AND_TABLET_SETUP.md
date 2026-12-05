@@ -77,6 +77,7 @@ Clipboard contents are not written to logs, state files, or Git.
 - Opening the other computer's dashboard shows that computer's independent
   queue and state.
 - Windows-only metrics and power controls are available only from the Windows
-  dashboard.
+  dashboard. The optional [OpenRGB startup profile](../README.md#turn-off-case-lights-when-the-windows-dashboard-starts)
+  also runs only on Windows.
 - Home Assistant and other authenticated HTTP triggers execute on the computer
   whose Tailscale or LAN URL receives the request.
