@@ -1498,7 +1498,7 @@ class CrmCopyrightCancelTests(unittest.TestCase):
     def test_cancel_and_refund_skips_duplicate_work_when_stripe_refund_exists(self):
         driver = mock.Mock()
         state = {
-            "grand_total": "0.00", "amount_paid": "0.00", "amount_due": "0.00",
+            "grand_total": -3.552713678800501e-15, "amount_paid": "0.00", "amount_due": -3.552713678800501e-15,
             "transactions": [
                 {"amount": "205.60", "tag": "Stripe.com", "type": "Stripe.com"},
                 {"amount": "-205.60", "tag": "Refund", "type": "Refund"},

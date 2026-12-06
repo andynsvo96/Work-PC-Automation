@@ -7750,10 +7750,15 @@ def _completed_stripe_refund_state(driver):
         if amount < 0 and "refund" in label:
             refund_total += amount.copy_abs()
     refunded = bool(stripe_total > 0 and refund_total >= stripe_total)
-    if refunded and (refund_total != stripe_total or any(
-            state.get(key) in (None, "") or _parse_money(state[key]) != 0
-            for key in ("grand_total", "amount_paid", "amount_due"))):
-        raise CopyrightCancelError("CRM shows a prior Stripe refund with unexpected amounts or totals. Review the saved payments before continuing.")
+    if refunded:
+        from workers.copyright_cancel_designs import CopyrightSelectionError, money
+
+        try:
+            totals_cleared = all(money(state.get(key), key) == 0 for key in ("grand_total", "amount_paid", "amount_due"))
+        except CopyrightSelectionError:
+            totals_cleared = False
+        if refund_total != stripe_total or not totals_cleared:
+            raise CopyrightCancelError("CRM shows a prior Stripe refund with unexpected amounts or totals. Review the saved payments before continuing.")
     return {
         "refunded": refunded,
         "verified": refunded,

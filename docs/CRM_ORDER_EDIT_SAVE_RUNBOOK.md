@@ -728,8 +728,10 @@ queue entry to retain its selections and receipts.
 After verifying cancellation, the worker saves the negative pre-tax **Refund**
 fee and reloads the order. It retries the fee save once if the original fees
 still match. CRM's saved Paid and negative Balance Due must match the Stripe
-payment before the worker opens **Refund** on that payment's row. **View**
-opens Payment Info and cannot submit a refund.
+payment before the worker opens **Refund** on that payment's row. Totals may
+display as $0.00 or -$0.00 when CRM's calculation leaves a tiny rounding residue.
+The worker accepts that residue and checks all totals to the cent. **View** opens
+Payment Info and cannot submit a refund.
 
 The worker writes a receipt under `runtime/state/crm_stripe_refunds/` before
 clicking **Save** in the Stripe dialog. It reloads CRM and verifies the new

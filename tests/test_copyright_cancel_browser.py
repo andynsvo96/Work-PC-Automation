@@ -452,6 +452,29 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-refund-clicks');"), '1')
         self.assertIsNone(self.driver.execute_script("return localStorage.getItem('copyright-payment-view-clicks');"))
 
+    def test_full_cancel_reuses_saved_fee_when_crm_calculates_negative_zero(self):
+        reason = 'Protected character'
+        self.driver.execute_script("""
+            configureFullRefund(0);
+            resource.designs[0].subtotal = '61.60';
+            resource.shippingCharges = '23.99';
+            resource.transactions[0].amount = '90.99';
+            resource.orderFees.push({feeId: 12, name: 'Refund', code: 'refund', amount: '-85.59'});
+            resource.salesNotes = arguments[0];
+            persist(); render();
+        """, shared._cancel_sales_note(reason, shared.COPYRIGHT_CANCEL_PROCESS))
+        raw_total = self.driver.execute_script('return scope.order.getGrandTotal();')
+        self.assertLess(raw_total, 0)
+        self.assertAlmostEqual(raw_total, 0)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shared, 'STATE_DIR', folder):
+            result = shared._cancel_and_refund_crm_order(
+                self.driver, self.driver.current_window_handle, '5451301', False, reason=reason)
+            self.assertEqual(result['refund_fee']['reason'], 'already_present')
+            self.assertEqual(result['refund']['amount'], '90.99')
+            self.assertTrue(result['refund']['verified'])
+        self.assertIsNone(self.driver.execute_script("return localStorage.getItem('copyright-fee-save-attempts');"))
+        self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-refund-clicks');"), '1')
+
     def test_full_cancel_stops_before_opening_payment_if_fee_never_persists(self):
         self.driver.execute_script("configureFullRefund(2);")
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(shared, 'STATE_DIR', folder), \

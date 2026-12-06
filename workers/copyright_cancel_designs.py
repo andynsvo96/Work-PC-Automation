@@ -29,14 +29,21 @@ class CopyrightSelectionError(ValueError):
 def money(value, label):
     if value is None or isinstance(value, bool):
         raise CopyrightSelectionError(f"Could not read {label}; stopped before refund.")
-    text = str(value).strip().replace("$", "").replace(",", "")
-    if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
-        raise CopyrightSelectionError(f"Could not read {label}; stopped before refund.")
+    text = str(value)
+    # Chrome returns computed totals as numbers. Python can represent their
+    # floating-point residue near zero using an exponent.
+    if not isinstance(value, (float, Decimal)):
+        text = text.strip().replace("$", "").replace(",", "")
+        if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+            raise CopyrightSelectionError(f"Could not read {label}; stopped before refund.")
     try:
         amount = Decimal(text)
-        if not amount.is_finite() or abs(amount - amount.quantize(Decimal("0.01"))) > Decimal("0.000001"):
+        if not amount.is_finite():
             raise InvalidOperation
-        return amount.quantize(Decimal("0.01"))
+        cents = amount.quantize(Decimal("0.01"))
+        if abs(amount - cents) > Decimal("0.000001"):
+            raise InvalidOperation
+        return cents
     except InvalidOperation as exc:
         raise CopyrightSelectionError(f"Invalid {label}; stopped before refund.") from exc
 
@@ -380,11 +387,12 @@ def _refund_total(financials):
 
 
 def verify_refunded(before, after, amount):
-    amount = money(amount, "partial refund amount")
+    amount = money(amount, "refund amount")
     previous = Counter(json.dumps(row, sort_keys=True) for row in before["transactions"])
     current = Counter(json.dumps(row, sort_keys=True) for row in after["transactions"])
     added = [json.loads(row) for row in (current - previous).elements()]
-    return (after["grand_total"] == before["grand_total"] and after["order_fees"] == before["order_fees"]
+    return (money(after["grand_total"], "grand total") == money(before["grand_total"], "grand total")
+            and after["order_fees"] == before["order_fees"]
             and money(after["paid"], "paid") == money(before["paid"], "paid") - amount
             and money(after["balance_due"], "balance due") == 0
             and _refund_total(after) - _refund_total(before) == amount and not (previous - current)

@@ -191,6 +191,33 @@ class CopyrightRefundTests(unittest.TestCase):
         with mock.patch.object(shared, "_get_order_live_state", return_value=state), self.assertRaises(ValueError):
             copyright.read_financials(shared, mock.Mock())
 
+    def test_financials_accept_crm_zero_totals_with_float_rounding_residue(self):
+        for subtotal, shipping, fee, paid in ((59.28, 25.99, 85.27, 92.29), (61.60, 23.99, 85.59, 90.99)):
+            grand_total = subtotal - fee + shipping
+            state = {"grand_total": grand_total, "amount_paid": paid, "amount_due": grand_total - paid}
+            with self.subTest(state=state), mock.patch.object(shared, "_get_order_live_state", return_value=state):
+                totals = copyright.read_financials(shared, mock.Mock())
+                self.assertEqual(Decimal(totals["grand_total"]), Decimal("0.00"))
+                self.assertEqual(totals["paid"], f"{paid:.2f}")
+                self.assertEqual(totals["balance_due"], f"{-paid:.2f}")
+
+    def test_financials_reject_non_finite_values_and_real_subcent_amounts(self):
+        for total in (float("inf"), float("nan"), 1e-5, -0.001, 0.005, True, "not a total"):
+            state = {"grand_total": total, "amount_paid": "92.29", "amount_due": "-92.29"}
+            with self.subTest(total=total), mock.patch.object(shared, "_get_order_live_state", return_value=state), \
+                    self.assertRaisesRegex(ValueError, "grand_total"):
+                copyright.read_financials(shared, mock.Mock())
+
+    def test_refund_reconciliation_accepts_a_zero_total_with_either_sign(self):
+        payment = {"tag": "Stripe.com", "amount": "90.99"}
+        refund = {"tag": "Refund", "amount": "-90.99"}
+        before = {"grand_total": "-0.00", "paid": "90.99", "balance_due": "-90.99",
+                  "transactions": [payment], "order_fees": []}
+        after = {**before, "grand_total": "0.00", "paid": "0.00", "balance_due": "-0.00",
+                 "transactions": [payment, refund]}
+        self.assertTrue(copyright.verify_refunded(before, after, "90.99"))
+        self.assertFalse(copyright.verify_refunded(before, {**after, "grand_total": "0.01"}, "90.99"))
+
     def test_active_status_requires_readable_current_heading_and_rejects_cancellation(self):
         for status in ('', 'Cancel Order', 'Cancelled'):
             with self.subTest(status=status), self.assertRaises(ValueError):

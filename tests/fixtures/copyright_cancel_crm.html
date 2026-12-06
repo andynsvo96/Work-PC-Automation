@@ -37,7 +37,7 @@ const scope = {
     getSubTotal: () => resource.designs.reduce((sum, design) => sum + Number(design.subtotal), 0)
       + resource.orderFees.reduce((sum, fee) => sum + Number(fee.amount), 0),
     getGrandTotal() {
-      const subtotal = Math.round((this.getSubTotal() + Number(resource.shippingCharges)) * 100) / 100;
+      const subtotal = this.getSubTotal() + Number(resource.shippingCharges);
       return fullRefund && subtotal > 0.01 ? subtotal + 7.02 : subtotal;
     },
     getAmountPaid: () => resource.transactions.reduce((sum, transaction) => sum + Number(transaction.amount), 0),
