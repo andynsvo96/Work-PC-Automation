@@ -1,10 +1,15 @@
 """Real Chrome verification using an offline order, including red-X and refunds."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -37,11 +42,8 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         artifacts.mkdir(parents=True, exist_ok=True)
         cls.profile = tempfile.TemporaryDirectory(prefix="chrome-", dir=artifacts)
         cls.addClassCleanup(cls.profile.cleanup)
-        options = webdriver.ChromeOptions()
-        for argument in ("--headless=new", "--disable-background-networking", "--disable-gpu", "--no-sandbox", "--window-size=1100,1000"):
-            options.add_argument(argument)
-        options.add_argument(f"--user-data-dir={cls.profile.name}")
-        cls.driver = webdriver.Chrome(service=Service(driver_path), options=options)
+        cls.driver_path = driver_path
+        cls.driver = cls._start_chrome(cls.profile.name)
         cls.addClassCleanup(cls.driver.quit)
         source = (ROOT / "crm-order-dark-mode-extension/content.js").read_text(encoding="utf-8")
         cls.ui = (
@@ -50,9 +52,62 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
             + source[source.index("function readCopyrightDesignMetadata"):source.index("function readComplicatedEmbMethods")]
         )
 
+    @classmethod
+    def _start_chrome(cls, profile_path):
+        options = webdriver.ChromeOptions()
+        for argument in ("--headless=new", "--disable-background-networking", "--disable-gpu", "--no-sandbox", "--window-size=1100,1000"):
+            options.add_argument(argument)
+        options.add_argument(f"--user-data-dir={profile_path}")
+        return webdriver.Chrome(service=Service(cls.driver_path), options=options)
+
     def setUp(self):
         self.driver.get((ROOT / "tests/fixtures/copyright_cancel_crm.html").as_uri())
         self.driver.execute_script("resetFixture(false);")
+
+    def _serve_login_fixture(self):
+        handler = partial(SimpleHTTPRequestHandler, directory=str(ROOT / "tests/fixtures"))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/crm_order_login_redirect.html"
+
+    def test_workers_sign_in_after_delayed_redirect_in_separate_sessions(self):
+        fixture = self._serve_login_fixture()
+        profile = tempfile.TemporaryDirectory(prefix="chrome-", dir=Path(self.profile.name).parent)
+        self.addCleanup(profile.cleanup)
+        second_driver = self._start_chrome(profile.name)
+        self.addCleanup(second_driver.quit)
+        orders = ((self.driver, "5451301"), (second_driver, "5451302"))
+        credential = SimpleNamespace(username="fixture-user", secret="fixture-password")
+        with mock.patch.object(shared, "read_windows_credential", return_value=credential), \
+             ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(shared._open_initial_crm_order, driver, f"{fixture}?order={order_id}", order_id)
+                for driver, order_id in orders
+            ]
+            for (driver, order_id), future in zip(orders, futures):
+                self.assertEqual(future.result()["id"], order_id)
+                self.assertEqual(driver.execute_script(
+                    "return sessionStorage.getItem(arguments[0]);", f"login-count-{order_id}",
+                ), "1")
+
+    def test_initial_order_stops_if_crm_returns_to_sign_in(self):
+        fixture = self._serve_login_fixture()
+        credential = SimpleNamespace(username="fixture-user", secret="fixture-password")
+        with ExitStack() as stack:
+            read = stack.enter_context(mock.patch.object(shared, "read_windows_credential", return_value=credential))
+            stack.enter_context(mock.patch.object(shared, "PROCESSOR_ORDER_URL_TEMPLATE", f"{fixture}?order={{order_id}}&repeat"))
+            stack.enter_context(mock.patch.object(shared, "_open_driver", return_value=self.driver))
+            stack.enter_context(mock.patch.object(shared, "safe_take_screenshot"))
+            contact = stack.enter_context(mock.patch.object(shared, "_wait_for_crm_contact_info"))
+            with self.assertRaisesRegex(shared.CopyrightCancelError, "CRM returned to sign-in.*5451301"):
+                shared.process_single_order("5451301", "Fixture copyright reason", attach_browser=True)
+        read.assert_called_once()
+        contact.assert_not_called()
+        self.assertEqual(self.driver.execute_script(
+            "return sessionStorage.getItem('login-count-5451301');",
+        ), "1")
 
     def test_whole_order_cancel_waits_for_late_dialog_and_pending_save(self):
         fixture = (ROOT / "tests/fixtures/crm_whole_order_cancel.html").as_uri()

@@ -1067,9 +1067,11 @@ function runInAngular(scope, fn) {
 """
 
 
-def _wait_for_order_scope(driver, order_id=None, timeout=45):
+def _wait_for_order_scope(driver, order_id=None, timeout=45, *, recover_login=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if recover_login is not None and recover_login():
+            deadline = time.monotonic() + timeout
         try:
             _wait_for_crm_context(driver, timeout=3)
             summary = _order_scope(

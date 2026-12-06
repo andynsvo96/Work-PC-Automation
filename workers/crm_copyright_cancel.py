@@ -1179,6 +1179,37 @@ def _login_to_crm_if_needed(driver, target_url, login_wait_seconds=0):
     return _handle_login_if_needed(driver, target_url, login_wait_seconds=login_wait_seconds)
 
 
+def _open_initial_crm_order(driver, order_url, order_id, login_wait_seconds=0):
+    safe_get_with_partial_load(driver, order_url, f"CRM order {order_id}")
+    signed_in = False
+
+    def recover_login():
+        nonlocal signed_in
+        try:
+            driver.switch_to.default_content()
+            form_ready = driver.execute_script(
+                """
+                if (location.origin !== new URL(arguments[0]).origin) return false;
+                return Array.from(document.querySelectorAll('input[type="password"]')).some(input => {
+                  const rect = input.getBoundingClientRect();
+                  return rect.width > 20 && rect.height > 10 && getComputedStyle(input).visibility === 'visible';
+                });
+                """,
+                order_url,
+            )
+            if not form_ready or not _is_crm_login_page(driver):
+                return False
+        except WebDriverException:
+            return False  # The browser can still be changing documents during the redirect.
+
+        if signed_in:
+            raise CopyrightCancelError(f"CRM returned to sign-in after reopening order {order_id}.")
+        signed_in = _login_to_crm_if_needed(driver, order_url, login_wait_seconds=login_wait_seconds)
+        return signed_in
+
+    return _wait_for_order_scope(driver, order_id=order_id, recover_login=recover_login)
+
+
 def _is_salesforce_login_page(driver):
     text = _visible_text(driver).lower()
     url = str(driver.current_url or "").lower()
@@ -9020,10 +9051,7 @@ def process_single_order(
     had_error = False
     try:
         driver = _open_driver(visible=visible, attach_browser=attach_browser, debugger_address=debugger_address)
-        safe_get_with_partial_load(driver, order_url, f"CRM order {order_id}")
-        _login_to_crm_if_needed(driver, order_url, login_wait_seconds=login_wait_seconds)
-        _switch_to_crm_app_frame(driver)
-        _wait_for_order_scope(driver, order_id=order_id)
+        _open_initial_crm_order(driver, order_url, order_id, login_wait_seconds)
         crm_handle = driver.current_window_handle
         contact = _wait_for_crm_contact_info(driver, order_id=order_id)
         copyright_selection = None

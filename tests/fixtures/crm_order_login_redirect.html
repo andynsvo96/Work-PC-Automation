@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>CRM order</title>
+<body>
+<p>Loading order</p>
+<script>
+const url = new URL(location.href);
+const orderId = url.searchParams.get('order');
+const loginCountKey = `login-count-${orderId}`;
+
+if (url.searchParams.has('login')) {
+  document.title = 'CRM Login';
+  document.body.innerHTML = `
+    <form>
+      <input name="username" aria-label="Username">
+      <input type="password" name="password" aria-label="Password">
+      <button type="submit">Login</button>
+    </form>`;
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    if (form.get('username') !== 'fixture-user' || form.get('password') !== 'fixture-password') return;
+    const count = Number(sessionStorage.getItem(loginCountKey) || '0') + 1;
+    sessionStorage.setItem(loginCountKey, String(count));
+    document.title = 'Signed in';
+    document.body.textContent = 'Signed in';
+  };
+} else if (sessionStorage.getItem(loginCountKey) && !url.searchParams.has('repeat')) {
+  const scope = {
+    order: {getResource: () => ({id: orderId, designs: [{}]})},
+    copyOrder() {},
+  };
+  window.angular = {element: () => ({scope: () => scope})};
+  document.body.textContent = `Order ${orderId}`;
+} else {
+  setTimeout(() => {
+    url.searchParams.set('login', '');
+    location.replace(url);
+  }, 1000);
+}
+</script>
+</body>
+</html>
