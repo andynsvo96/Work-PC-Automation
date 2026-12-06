@@ -68,7 +68,7 @@ from config import (
     SALESFORCE_UNRESPONSIVE_CANCEL_TEMPLATE,
 )
 import config as _config
-from runtime_paths import STATE_DIR, resolve_runtime_file
+from runtime_paths import STATE_DIR, resolve_runtime_file, write_json_atomically
 from workers.salesforce_verification import (
     consume_submitted_code,
     create_request as create_salesforce_verification_request,
@@ -84,6 +84,7 @@ from workers.crm_auto_splitter import (
     SplitterError,
     _activate_crm_context,
     _clean_text,
+    _click_add_fee,
     _click_ng_button,
     _get_order_live_state,
     _is_cancel_order_status,
@@ -7614,31 +7615,11 @@ def _prepare_no_cancel_crm_action(driver, reason, dry_run=False, process=COMPLIC
 
 
 def _refund_fee_rows(driver):
-    try:
-        return _order_scope(
-            driver,
-            """
-            const rows = r.orderFees || r.fees || [];
-            return rows.map((fee, index) => ({
-              index,
-              feeId: fee.feeId || fee.id || '',
-              name: fee.name || fee.feeName || '',
-              code: fee.code || '',
-              amount: fee.amount || fee.price || fee.total || ''
-            }));
-            """,
-        )
-    except Exception:
-        return []
+    return [fee for fee in _get_order_live_state(driver)["order_fees"] if _is_refund_fee(fee)]
 
 
-def _existing_refund_fee_amount(driver):
-    amounts = []
-    for fee in _refund_fee_rows(driver):
-        label = _clean_text(f"{fee.get('name', '')} {fee.get('code', '')}").lower()
-        if "refund" in label:
-            amounts.append(_parse_money(fee.get("amount")).copy_abs())
-    return sum(amounts, Decimal("0.00")).quantize(Decimal("0.01"))
+def _is_refund_fee(fee):
+    return any(_clean_text(fee.get(key)).lower() == "refund" for key in ("name", "code"))
 
 
 def _read_order_refund_fee_amount(driver):
@@ -7667,15 +7648,15 @@ def _refund_fee_amount_from_order_state(state):
     )
     existing_refund_fee = sum(
         (
-            _parse_money(fee.get("amount")).copy_abs()
+            _parse_money(fee.get("amount"))
             for fee in (state.get("order_fees") or [])
-            if "refund" in _clean_text(f"{fee.get('name', '')} {fee.get('code', '')}").lower()
+            if _is_refund_fee(fee)
         ),
         Decimal("0.00"),
     )
     # getSubTotal includes an already-saved Refund fee on recovery attempts.
-    # Add that fee back before recomputing the desired promo-adjusted amount.
-    base_subtotal = subtotal + existing_refund_fee
+    # Reverse its signed effect before recomputing the promo-adjusted amount.
+    base_subtotal = subtotal - existing_refund_fee
     amount = (base_subtotal + shipping - promo).quantize(Decimal("0.01"))
     if amount <= 0:
         raise CopyrightCancelError(
@@ -7769,116 +7750,94 @@ def _completed_stripe_refund_state(driver):
         if amount < 0 and "refund" in label:
             refund_total += amount.copy_abs()
     refunded = bool(stripe_total > 0 and refund_total >= stripe_total)
+    if refunded and (refund_total != stripe_total or any(
+            state.get(key) in (None, "") or _parse_money(state[key]) != 0
+            for key in ("grand_total", "amount_paid", "amount_due"))):
+        raise CopyrightCancelError("CRM shows a prior Stripe refund with unexpected amounts or totals. Review the saved payments before continuing.")
     return {
         "refunded": refunded,
+        "verified": refunded,
         "stripe_total": _money_text(stripe_total),
         "refund_total": _money_text(refund_total),
         "order_state": state,
     }
 
 
-def _add_refund_fee_to_original(driver, refund_amount=None):
-    refund_amount = _parse_money(refund_amount).copy_abs() if refund_amount not in (None, "") else _read_order_refund_fee_amount(driver)
-    refund_amount = refund_amount.quantize(Decimal("0.01"))
+def _add_refund_fee_to_original(driver, refund_amount, *, order_id):
+    refund_amount = _parse_money(refund_amount).copy_abs().quantize(Decimal("0.01"))
     if refund_amount <= 0:
         raise CopyrightCancelError(f"Refund fee amount must be greater than zero. Found: {refund_amount}")
-
+    expected = -refund_amount
     rows = _refund_fee_rows(driver)
-    exact_row = None
-    editable_row = None
-    for fee in rows:
-        label = _clean_text(f"{fee.get('name', '')} {fee.get('code', '')}").lower()
-        if "refund" not in label:
-            continue
-        amount = _parse_money(fee.get("amount")).copy_abs()
-        if amount == refund_amount:
-            exact_row = fee
-            break
-        if editable_row is None:
-            editable_row = fee
-    if exact_row:
-        return {
-            "skipped": True,
-            "reason": "already_present",
-            "amount": _money_text(refund_amount),
-            "fee": exact_row,
-            "totals": _read_order_totals(driver),
-        }
+    if len(rows) > 1:
+        raise CopyrightCancelError("CRM has multiple Refund fee rows. Review the saved fees before continuing.")
+    if rows and _parse_money(rows[0]["amount"]) == expected:
+        return {"skipped": True, "reason": "already_present", "verified": True, "amount": _money_text(refund_amount),
+                "fee": rows[0], "totals": _read_order_totals(driver)}
 
-    _order_scope(driver, "runInAngular(s, () => s.editModeOn()); return true;")
-    time.sleep(0.5)
+    for _attempt in range(2):
+        _product_separator._enter_edit_mode(driver)
+        before = _get_order_live_state(driver)["order_fees"]
+        if [fee for fee in before if _is_refund_fee(fee)] != rows:
+            raise CopyrightCancelError("The Refund fee changed when CRM opened the editor. Review the saved fees.")
+        if not rows:
+            if not _click_add_fee(driver, "Refund", expected):
+                raise CopyrightCancelError("Could not click Add Fee on the original order.")
+            time.sleep(0.5)
 
-    if editable_row is None:
-        clicked = _click_ng_button(driver, "OrderFeesController.order.addFee(null, OrderFeesController.availableFees[0])", "add fee")
-        if not clicked:
-            clicked = bool(
-                driver.execute_script(
-                    """
-                    const forbidden = /\\b(refund|issue\\s+refund|refund\\s+payment)\\b/i;
-                    const button = Array.from(document.querySelectorAll('button,a')).find((el) => {
-                      const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-                      if (forbidden.test(text)) throw new Error('Refusing to click refund control: ' + text);
-                      return text.toLowerCase() === 'add fee';
-                    });
-                    if (!button) return false;
-                    button.click();
-                    return true;
-                    """
-                )
-            )
-        if not clicked:
-            raise CopyrightCancelError("Could not click Add Fee on the original order.")
-        time.sleep(0.5)
+        fee = _order_scope(
+            driver,
+            """
+            const [amount, before, updating] = arguments;
+            const fees = r.orderFees || r.fees || [];
+            const isRefund = fee => [fee.name || fee.feeName, fee.code].some(
+              value => String(value || '').trim().toLowerCase() === 'refund');
+            const matches = fees.filter(isRefund);
+            if (updating ? (fees.length !== before.length || matches.length !== 1)
+                         : (fees.length !== before.length + 1 || matches.length > 1)) return null;
+            const fee = matches[0] || fees[before.length];
+            const feeValues = row => [row.amount || row.price || row.total || '', row.name || row.feeName || '', row.code || ''];
+            const otherFees = fees.filter(row => row !== fee).map(feeValues);
+            if (JSON.stringify(otherFees) !== JSON.stringify(before.filter(row => !isRefund(row)).map(feeValues))) return null;
+            runInAngular(s, () => {
+              fee.feeId = isRefund(fee) && fee.feeId ? fee.feeId : 12;
+              fee.name = 'Refund';
+              fee.code = 'refund';
+              fee.amount = amount;
+              fee.crudAction = updating ? 'u' : 'c';
+            });
+            return {feeId: fee.feeId, name: fee.name, code: fee.code, amount: fee.amount, updatedExisting: updating};
+            """,
+            _money_text(expected), before, bool(rows),
+        )
+        if not fee:
+            raise CopyrightCancelError("CRM did not expose one editable Refund fee row. Stopped before saving fees.")
+        totals_before_save = _read_order_totals(driver)
+        save_result = _save_order_and_wait(driver)
+        _reload_refund_order(driver, order_id)
+        saved = _get_order_live_state(driver)["order_fees"]
+        saved_rows = [row for row in saved if _is_refund_fee(row)]
+        if [row for row in saved if not _is_refund_fee(row)] != [row for row in before if not _is_refund_fee(row)]:
+            raise CopyrightCancelError("Other CRM fees changed during the Refund fee save. Review the order before refunding.")
+        if len(saved_rows) == 1 and _parse_money(saved_rows[0]["amount"]) == expected:
+            return {"skipped": False, "verified": True, "amount": _money_text(refund_amount), "fee": fee,
+                    "totals_before_save": totals_before_save, "save": save_result,
+                    "totals_after_save": _read_order_totals(driver)}
+        if saved_rows != rows:
+            raise CopyrightCancelError(f"CRM saved an unexpected Refund fee. Expected -${_money_text(refund_amount)}. Review the order before refunding.")
+    raise CopyrightCancelError(f"The -${_money_text(refund_amount)} Refund fee did not persist after reload and one save retry.")
 
-    result = _order_scope(
-        driver,
-        """
-        const amount = arguments[0];
-        const fees = r.orderFees || r.fees || [];
-        if (!fees.length) throw new Error('No fee row was available');
-        function feeLabel(fee) {
-          return `${fee.name || fee.feeName || ''} ${fee.code || ''}`.replace(/\\s+/g, ' ').trim().toLowerCase();
-        }
-        let fee = fees.find((row) => feeLabel(row).includes('refund'));
-        let updatedExisting = true;
-        if (!fee) {
-          fee = fees[fees.length - 1];
-          updatedExisting = false;
-        }
-        fee.feeId = 12;
-        fee.name = 'Refund';
-        fee.code = 'refund';
-        fee.amount = amount;
-        fee.crudAction = fee.crudAction || (updatedExisting ? 'u' : 'c');
-        r.orderFees = fees;
-        runInAngular(s, () => {});
-        return {
-          updatedExisting,
-          feeId: fee.feeId,
-          name: fee.name || '',
-          code: fee.code || '',
-          amount: fee.amount || ''
-        };
-        """,
-        f"-{_money_text(refund_amount)}",
-    )
-    totals_before_save = _read_order_totals(driver)
-    save_result = _save_order_and_wait(driver)
-    totals_after_save = _read_order_totals(driver)
-    return {
-        "skipped": False,
-        "amount": _money_text(refund_amount),
-        "fee": result,
-        "totals_before_save": totals_before_save,
-        "save": save_result,
-        "totals_after_save": totals_after_save,
-    }
+
+def _reload_refund_order(driver, order_id):
+    driver.refresh()
+    _activate_crm_context(driver)
+    _wait_for_order_scope(driver, order_id=order_id, timeout=30)
 
 
 def _refund_modal_snapshot(driver):
     """Return rendered refund-dialog state without requiring legacy wording."""
     return driver.execute_script(
-        """
+        r"""
         function visible(el) {
           if (!el) return false;
           const rect = el.getBoundingClientRect();
@@ -7914,16 +7873,19 @@ def _refund_modal_snapshot(driver):
                 const bAmount = /refund|amount|money|currency/.test(b.hint) ? 0 : 1;
                 return aAmount - bAmount;
               });
-            const actions = Array.from(dialog.querySelectorAll('button,a,input,[role=button]'))
-              .filter(visible)
-              .map((el) => clean(el.innerText || el.value || el.getAttribute('aria-label') || '').toLowerCase());
+            const actions = Array.from(dialog.querySelectorAll('button,a,input[type=button],input[type=submit],[role=button]'))
+              .filter(visible);
+            const label = el => clean(el.innerText || el.value || el.getAttribute('aria-label')).toLowerCase();
+            const enabled = el => !el.matches(':disabled,[aria-disabled=true]')
+              && window.getComputedStyle(el).pointerEvents !== 'none';
+            const saves = actions.filter(el => label(el) === 'save');
+            const cancels = actions.filter(el => ['cancel', 'close'].includes(label(el)) && enabled(el));
             const looksLikeRefund = /refund/i.test(text)
               || inputs.some((input) => /refund/.test(input.hint));
-            const hasDialogActions = actions.some((action) => ['save', 'cancel', 'refund'].includes(action));
             const rect = dialog.getBoundingClientRect();
-            return {dialog, text, inputs, actions, looksLikeRefund, hasDialogActions, area: rect.width * rect.height};
+            return {dialog, text, inputs, looksLikeRefund, saves, cancels, enabled, area: rect.width * rect.height};
           })
-          .filter((item) => item.looksLikeRefund && item.inputs.length && item.hasDialogActions)
+          .filter((item) => item.looksLikeRefund && item.inputs.length && item.saves.length)
           .sort((a, b) => a.area - b.area || a.text.length - b.text.length);
         if (!dialogs.length) return null;
         const selected = dialogs[0];
@@ -7933,7 +7895,10 @@ def _refund_modal_snapshot(driver):
         return {
           text: selected.text,
           input_values: selected.inputs.map((input) => input.value),
-          alerts: alerts.slice(0, 3)
+          alerts: alerts.slice(0, 3),
+          dialog: selected.dialog,
+          save: selected.saves.length === 1 && selected.enabled(selected.saves[0]) ? selected.saves[0] : null,
+          cancel: selected.cancels.length === 1 ? selected.cancels[0] : null
         };
         """
     )
@@ -7967,127 +7932,52 @@ def _refund_amounts_from_snapshot(snapshot):
     return max_amount, input_amount
 
 
-def _open_stripe_refund_modal(driver):
+def _open_stripe_refund_modal(driver, *, stripe_payment_amount=None):
     _activate_crm_context(driver)
-    def refund_modal_visible():
-        try:
-            return bool(_refund_modal_snapshot(driver))
-        except Exception:
-            return False
-
-    def click_refund_button():
-        return bool(
-            driver.execute_script(
-                """
-                function visible(el) {
-                  const rect = el.getBoundingClientRect();
-                  const style = window.getComputedStyle(el);
-                  return rect.width > 0 && rect.height > 0
-                    && style.display !== 'none' && style.visibility !== 'hidden';
-                }
-                function clean(el) {
-                  return (el.innerText || el.value || el.getAttribute('aria-label') || '')
-                    .replace(/\\s+/g, ' ').trim().toLowerCase();
-                }
-                function enabled(el) {
-                  const style = window.getComputedStyle(el);
-                  return !el.disabled && el.getAttribute('aria-disabled') !== 'true'
-                    && style.pointerEvents !== 'none';
-                }
-                const panels = Array.from(document.querySelectorAll('div,section,table'))
-                  .filter((el) => {
-                    const text = (el.innerText || '').toLowerCase();
-                    return text.includes('payments and credits') && text.includes('stripe.com') && visible(el);
-                  })
-                  .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-                const root = panels[0];
-                if (!root) return false;
-                const rows = Array.from(root.querySelectorAll('tr,tbody,div,section'))
-                  .filter((el) => (el.innerText || '').toLowerCase().includes('stripe.com') && visible(el))
-                  .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-                const scopes = rows.concat([root]);
-                for (const scope of scopes) {
-                  const candidates = Array.from(scope.querySelectorAll('button,a,input,[role=button]'))
-                    .filter((el) => clean(el) === 'refund' && visible(el) && enabled(el))
-                    .sort((a, b) => {
-                      const ar = a.getBoundingClientRect();
-                      const br = b.getBoundingClientRect();
-                      return (br.width * br.height) - (ar.width * ar.height);
-                    });
-                  if (candidates.length) {
-                    candidates[0].scrollIntoView({block: 'center', inline: 'center'});
-                    candidates[0].click();
-                    return true;
+    amount = _money_text(_parse_money(stripe_payment_amount)) if stripe_payment_amount else ""
+    deadline = time.monotonic() + 15
+    clicked = False
+    while time.monotonic() < deadline:
+        if clicked:
+            if _refund_modal_snapshot(driver):
+                return
+        else:
+            clicked = bool(driver.execute_script(
+                r"""
+                const amount = arguments[0];
+                const clean = value => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                const headings = Array.from(document.querySelectorAll('.panel > .panel-heading'))
+                  .filter(heading => clean(heading.innerText) === 'payments and credits');
+                const paymentPanel = document.querySelector('#order-payments-credits')
+                  || (headings.length === 1 ? headings[0].parentElement : null);
+                if (!paymentPanel) return false;
+                const rows = Array.from(paymentPanel.querySelectorAll('tr,[role=row]'));
+                const buttons = new Set();
+                for (const row of rows) {
+                  const cells = Array.from(row.querySelectorAll(':scope > td, :scope > [role=cell]'));
+                  if (!cells.some(cell => clean(cell.innerText) === 'stripe.com')) continue;
+                  if (amount && clean(cells[0].innerText).replace(/[$,\s]/g, '') !== amount) continue;
+                  for (const control of row.querySelectorAll('button,a,input[type=button],input[type=submit],[role=button]')) {
+                    const label = clean(control.innerText || control.value || control.getAttribute('aria-label'));
+                    const style = window.getComputedStyle(control);
+                    if (label === 'refund' && control.getClientRects().length && style.visibility === 'visible'
+                        && style.pointerEvents !== 'none' && !control.matches(':disabled,[aria-disabled=true]')) {
+                      buttons.add(control);
+                    }
                   }
                 }
-                return false;
-                """
-            )
-        )
-
-    # JavaScript .click() can return normally even when Angular ignores it
-    # because the control is momentarily disabled or covered. Confirm that the
-    # dialog rendered, and retry this non-submitting click under load.
-    clicked_refund = False
-    direct_deadline = time.monotonic() + 15
-    next_click_at = 0
-    while time.monotonic() < direct_deadline:
-        if refund_modal_visible():
-            return
-        now = time.monotonic()
-        if now >= next_click_at:
-            clicked_refund = click_refund_button() or clicked_refund
-            next_click_at = now + 2
+                if (buttons.size !== 1) return false;
+                const [refund] = buttons;
+                refund.scrollIntoView({block: 'center'});
+                refund.click();
+                return true;
+                """,
+                amount,
+            ))
         time.sleep(0.5)
-
-    clicked_view = bool(
-        driver.execute_script(
-            """
-            const panels = Array.from(document.querySelectorAll('div,section,table'))
-              .filter((el) => (el.innerText || '').toLowerCase().includes('payments and credits'));
-            const stripePanels = panels.filter((el) => (el.innerText || '').toLowerCase().includes('stripe.com'));
-            const root = (stripePanels.length ? stripePanels : panels)
-              .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0] || document;
-            const stripeText = (root.innerText || '').toLowerCase();
-            if (!stripeText.includes('stripe.com')) return false;
-            const rows = Array.from(root.querySelectorAll('tr,tbody,div,section')).filter((el) => {
-              const text = (el.innerText || '').toLowerCase();
-              const rect = el.getBoundingClientRect();
-              return text.includes('stripe.com') && rect.width > 0 && rect.height > 0;
-            });
-            const scope = rows.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0] || root;
-            const scopedButtons = Array.from(scope.querySelectorAll('button,a,input,[role=button]'));
-            const rootButtons = Array.from(root.querySelectorAll('button,a,input,[role=button]'));
-            const buttons = scopedButtons.concat(rootButtons.filter((el) => !scopedButtons.includes(el)));
-            const control = buttons.find((el) => {
-              const text = (el.innerText || el.value || el.getAttribute('aria-label') || '')
-                .replace(/\\s+/g, ' ').trim().toLowerCase();
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle(el);
-              return (text === 'view' || text === 'details' || text === 'refund') && rect.width > 0 && rect.height > 0
-                && style.display !== 'none' && style.visibility !== 'hidden' && style.pointerEvents !== 'none'
-                && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-            });
-            if (!control) return false;
-            control.scrollIntoView({block: 'center', inline: 'center'});
-            control.click();
-            return true;
-            """
-        )
-    )
-    if clicked_view:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if refund_modal_visible():
-                return
-            if click_refund_button():
-                time.sleep(1)
-                if refund_modal_visible():
-                    return
-            time.sleep(0.5)
-    if not clicked_view and not clicked_refund:
-        raise CopyrightCancelError("Stripe.com payment was not found with a clickable refund button.")
-    raise CopyrightCancelError("Stripe.com Refund was clicked, but the refund dialog did not open.")
+    if clicked:
+        raise CopyrightCancelError("Stripe.com Refund was clicked, but the refund dialog did not open.")
+    raise CopyrightCancelError("CRM did not show one enabled Refund control on a Stripe.com payment row. No refund was submitted.")
 
 
 def _read_refund_modal_state(driver):
@@ -8109,7 +7999,9 @@ def _read_refund_modal_state(driver):
 
 
 def _close_refund_modal(driver):
-    _click_exact_visible_text(driver, "cancel") or _click_exact_visible_text(driver, "Cancel")
+    cancel = (_refund_modal_snapshot(driver) or {}).get("cancel")
+    if cancel:
+        cancel.click()
 
 
 def _validate_live_refund_amounts(driver, payment_amount):
@@ -8141,57 +8033,31 @@ def _save_refund_modal(driver, dry_run, payment_amount=None, *, partial_context=
             "Refund blocked: modal amount does not match Payment Amount. "
             f"Modal has ${state['input_amount']} but Payment Amount is ${_money_text(_parse_money(payment_amount).copy_abs())}."
         )
+    snapshot = _refund_modal_snapshot(driver)
+    save = (snapshot or {}).get("save")
+    if not save:
+        raise CopyrightCancelError("CRM did not show one enabled Save button in the Stripe refund dialog. No refund was submitted.")
+    if _refund_amounts_from_snapshot(snapshot) != (state["max_refund"], state["input_amount"]):
+        raise CopyrightCancelError("The Stripe refund dialog amounts changed before Save. No refund was submitted.")
     if before_submit is not None:
         before_submit()
-    clicked = bool(
-        driver.execute_script(
-            """
-            function visible(el) {
-              if (!el) return false;
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle(el);
-              return rect.width > 0 && rect.height > 0
-                && style.display !== 'none' && style.visibility !== 'hidden' && style.pointerEvents !== 'none'
-                && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
-            }
-            const modal = Array.from(document.querySelectorAll(
-              '.modal, .modal-dialog, .modal-content, [role=dialog], [aria-modal=true], .ngdialog-content, md-dialog'
-            )).filter(visible).filter((el) => {
-              const text = (el.innerText || el.textContent || '').toLowerCase();
-              const hasInput = Array.from(el.querySelectorAll('input')).some(visible);
-              return text.includes('refund') && hasInput;
-            }).sort((a, b) => {
-              const ar = a.getBoundingClientRect();
-              const br = b.getBoundingClientRect();
-              return (ar.width * ar.height) - (br.width * br.height);
-            })[0];
-            if (!modal) return false;
-            const buttons = Array.from(modal.querySelectorAll('button,a,input,[role=button]'));
-            const save = buttons.find((el) => {
-              const text = (el.innerText || el.value || el.getAttribute('aria-label') || '')
-                .replace(/\\s+/g, ' ').trim().toLowerCase();
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle(el);
-              return text === 'save' && rect.width > 0 && rect.height > 0
-                && style.display !== 'none' && style.visibility !== 'hidden';
-            });
-            if (!save) return false;
-            save.scrollIntoView({block: 'center', inline: 'center'});
-            save.click();
-            return true;
-            """
+    try:
+        save.click()
+        # Leave CRM on the dialog while it processes the refund request.
+        WebDriverWait(driver, 20, poll_frequency=0.5, ignored_exceptions=(StaleElementReferenceException,)).until_not(
+            lambda _: snapshot["dialog"].is_displayed()
         )
-    )
-    if not clicked:
-        raise CopyrightCancelError("Refund modal save button was not found.")
+    except WebDriverException as exc:
+        raise CopyrightCancelError("The Stripe refund Save is unconfirmed. Review CRM payments before submitting another refund.") from exc
     time.sleep(3)
-    return {"refunded": True, "dry_run": False, "amount_check": amount_check, **state}
+    return {"submitted": True, "dry_run": False, "amount_check": amount_check, **state}
 
 
 def _refund_via_stripe_payment_modal(driver, dry_run, click_refund_button=True, payment_amount=None,
                                    *, partial_context=None, before_submit=None):
+    stripe_amount = payment_amount if partial_context is None else partial_context["stripe_payment_amount"]
     try:
-        _open_stripe_refund_modal(driver)
+        _open_stripe_refund_modal(driver, stripe_payment_amount=stripe_amount)
     except CopyrightCancelError as exc:
         if "refund dialog did not open" not in str(exc).lower():
             raise
@@ -8203,7 +8069,7 @@ def _refund_via_stripe_payment_modal(driver, dry_run, click_refund_button=True, 
         time.sleep(2)
         _activate_crm_context(driver)
         _wait_for_order_scope(driver, timeout=30)
-        _open_stripe_refund_modal(driver)
+        _open_stripe_refund_modal(driver, stripe_payment_amount=stripe_amount)
     if partial_context is not None:
         from workers.copyright_cancel_designs import set_partial_refund_amount
         set_partial_refund_amount(driver, partial_context["refund_amount"])
@@ -8214,8 +8080,77 @@ def _refund_via_stripe_payment_modal(driver, dry_run, click_refund_button=True, 
     if not click_refund_button:
         return {"refunded": False, "dry_run": False, "prepared": True, "refund_button_clicked": False, **state}
     return _save_refund_modal(driver, dry_run=False, payment_amount=payment_amount,
-                              **({"partial_context": partial_context, "before_submit": before_submit}
-                                 if partial_context is not None else {}))
+                              partial_context=partial_context, before_submit=before_submit)
+
+
+def _full_stripe_refund_receipt(order_id):
+    return Path(STATE_DIR) / "crm_stripe_refunds" / f"{order_id}.json"
+
+
+def _verify_full_stripe_refund(driver, order_id, receipt, *, wait=False):
+    from workers.copyright_cancel_designs import read_financials, verify_refunded
+
+    deadline = time.monotonic() + (30 if wait else 0)
+    unconfirmed = (f"Stripe refund for order {order_id} is unconfirmed. CRM must show the matching saved refund "
+                   "and updated payment totals. Review CRM payments before submitting another refund.")
+    try:
+        while True:
+            _reload_refund_order(driver, order_id)
+            after = read_financials(sys.modules[__name__], driver)
+            if verify_refunded(receipt["before"], after, receipt["amount"]):
+                if receipt["status"] != "confirmed":
+                    write_json_atomically(_full_stripe_refund_receipt(order_id), {**receipt, "status": "confirmed"})
+                return {"refunded": True, "verified": True, "amount": receipt["amount"], "dry_run": False,
+                        "paid": after["paid"], "balance_due": after["balance_due"]}
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(2)
+    except (OSError, ValueError, KeyError, TypeError, SplitterError, WebDriverException) as exc:
+        raise CopyrightCancelError(unconfirmed) from exc
+    raise CopyrightCancelError(unconfirmed)
+
+
+def _resume_full_stripe_refund(driver, order_id):
+    try:
+        receipt = json.loads(_full_stripe_refund_receipt(order_id).read_text(encoding="utf-8"))
+        if (not isinstance(receipt, dict) or receipt.get("status") not in {"pending", "confirmed"}
+                or _parse_money(receipt.get("amount")) <= 0 or not isinstance(receipt.get("before"), dict)):
+            raise ValueError("Invalid Stripe refund receipt")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise CopyrightCancelError(f"The Stripe refund receipt for order {order_id} could not be read. Review CRM payments.") from exc
+    return {**_verify_full_stripe_refund(driver, order_id, receipt), "reconciled": True}
+
+
+def _submit_full_stripe_refund(driver, order_id, payment_amount):
+    from workers.copyright_cancel_designs import read_financials
+
+    _validate_live_refund_amounts(driver, payment_amount)
+    path = _full_stripe_refund_receipt(order_id)
+    amount = _parse_money(payment_amount).copy_abs()
+    before = read_financials(sys.modules[__name__], driver)
+    stripe_payments = [row for row in before["transactions"]
+                       if "stripe" in f"{row.get('tag', '')} {row.get('type', '')}".lower()
+                       and _parse_money(row.get("amount")) == amount]
+    if len(stripe_payments) != 1:
+        raise CopyrightCancelError("CRM did not show one Stripe.com payment matching the full refund amount.")
+    receipt = {"status": "pending", "amount": _money_text(amount), "before": before}
+
+    def reserve_refund():
+        if read_financials(sys.modules[__name__], driver) != before:
+            raise CopyrightCancelError("CRM fees or payments changed before the Stripe refund Save.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8") as stream:
+                json.dump(receipt, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError as exc:
+            raise CopyrightCancelError(f"Order {order_id} already has a Stripe refund receipt. Retry the original task to verify the saved outcome.") from exc
+
+    submission = _refund_via_stripe_payment_modal(driver, False, payment_amount=payment_amount, before_submit=reserve_refund)
+    return {**submission, **_verify_full_stripe_refund(driver, order_id, receipt, wait=True), "refund_button_clicked": True}
 
 
 def _close_crm_modal(driver):
@@ -8512,6 +8447,7 @@ def _cancel_and_refund_crm_order(driver, crm_handle, order_id, dry_run, click_re
     driver.switch_to.window(crm_handle)
     _activate_crm_context(driver)
     _wait_for_order_scope(driver, order_id=order_id)
+    recorded_refund = None if dry_run else _resume_full_stripe_refund(driver, order_id)
     sales_note_result = _append_copyright_cancel_sales_note(driver, reason, dry_run=dry_run, process=process)
     if full_selection is not None:
         driver.refresh()
@@ -8519,7 +8455,7 @@ def _cancel_and_refund_crm_order(driver, crm_handle, order_id, dry_run, click_re
         _wait_for_order_scope(driver, order_id=order_id)
         copyright_designs.verify_original(full_selection, copyright_designs.scan_designs(driver, order_id))
     payment = payment or _read_payment_summary(driver)
-    completed_refund = _completed_stripe_refund_state(driver)
+    completed_refund = recorded_refund or _completed_stripe_refund_state(driver)
     if not dry_run and completed_refund.get("refunded"):
         return {
             "payment": payment,
@@ -8616,7 +8552,7 @@ def _cancel_and_refund_crm_order(driver, crm_handle, order_id, dry_run, click_re
             _cancel_original_order(driver)
             cancel_result = {"cancelled": True, "dry_run": False}
         cancel_result["verification"] = _verify_persisted_cancellation(driver, order_id)
-        refund_fee_result = _add_refund_fee_to_original(driver, refund_fee_amount)
+        refund_fee_result = _add_refund_fee_to_original(driver, refund_fee_amount, order_id=order_id)
     if _requires_salesforce_refund_case(payment):
         refund_result = {
             "refunded": False,
@@ -8656,12 +8592,7 @@ def _cancel_and_refund_crm_order(driver, crm_handle, order_id, dry_run, click_re
                 "message": "Skipped payment refund modal by request.",
             }
         else:
-            refund_result = _refund_via_stripe_payment_modal(
-                driver,
-                dry_run=dry_run,
-                click_refund_button=click_refund_button,
-                payment_amount=validated_payment["amount"],
-            )
+            refund_result = _submit_full_stripe_refund(driver, order_id, validated_payment["amount"])
     return {
         "payment": payment,
         "sales_note": sales_note_result,
@@ -8775,7 +8706,11 @@ def refund_single_order(
         payment = _read_payment_summary(driver)
         if click_refund_button and _has_positive_payment_amount(payment) and _is_stripe_payment(payment):
             _validate_refundable_stripe_payment(payment)
-        refund_fee_amount = _parse_money(refund_fee_amount).copy_abs() if refund_fee_amount not in (None, "") else _read_order_refund_fee_amount(driver)
+        recorded_refund = None if dry_run else _resume_full_stripe_refund(driver, order_id)
+        completed_refund = recorded_refund or ({} if dry_run else _completed_stripe_refund_state(driver))
+        if not completed_refund.get("refunded"):
+            refund_fee_amount = (_parse_money(refund_fee_amount).copy_abs() if refund_fee_amount not in (None, "")
+                                 else _read_order_refund_fee_amount(driver))
         refund_case = None
         if dry_run:
             refund_fee = {
@@ -8821,8 +8756,11 @@ def refund_single_order(
                             click_refund_button=click_refund_button,
                             payment_amount=validated_payment["amount"],
                         )
+        elif completed_refund.get("refunded"):
+            refund_fee = {"skipped": True, "reason": "already_refunded"}
+            refund = {**completed_refund, "already_refunded": True, "refund_button_clicked": False}
         else:
-            refund_fee = _add_refund_fee_to_original(driver, refund_fee_amount)
+            refund_fee = _add_refund_fee_to_original(driver, refund_fee_amount, order_id=order_id)
             if _requires_salesforce_refund_case(payment):
                 refund = {
                     "refunded": False,
@@ -8883,12 +8821,7 @@ def refund_single_order(
                             "message": "Skipped payment refund modal by request.",
                         }
                     else:
-                        refund = _refund_via_stripe_payment_modal(
-                            driver,
-                            dry_run=False,
-                            click_refund_button=click_refund_button,
-                            payment_amount=validated_payment["amount"],
-                        )
+                        refund = _submit_full_stripe_refund(driver, order_id, validated_payment["amount"])
         return {
             "order_id": order_id,
             "order_url": order_url,

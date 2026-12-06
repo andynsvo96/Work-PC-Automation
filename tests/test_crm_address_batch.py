@@ -1498,6 +1498,7 @@ class CrmCopyrightCancelTests(unittest.TestCase):
     def test_cancel_and_refund_skips_duplicate_work_when_stripe_refund_exists(self):
         driver = mock.Mock()
         state = {
+            "grand_total": "0.00", "amount_paid": "0.00", "amount_due": "0.00",
             "transactions": [
                 {"amount": "205.60", "tag": "Stripe.com", "type": "Stripe.com"},
                 {"amount": "-205.60", "tag": "Refund", "type": "Refund"},
@@ -1672,15 +1673,15 @@ class CrmCopyrightCancelTests(unittest.TestCase):
         with mock.patch.object(crm_copyright_cancel, "_activate_crm_context"), mock.patch.object(
             crm_copyright_cancel,
             "_refund_modal_snapshot",
-            side_effect=[None, None, rendered],
+            side_effect=[None, rendered],
         ) as snapshot, mock.patch.object(
             crm_copyright_cancel.time,
             "monotonic",
-            side_effect=[0, 0, 0, 1, 1, 2],
+            side_effect=[0, 0, 1, 2],
         ), mock.patch.object(crm_copyright_cancel.time, "sleep"):
             crm_copyright_cancel._open_stripe_refund_modal(driver)
 
-        self.assertEqual(snapshot.call_count, 3)
+        self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(driver.execute_script.call_count, 1)
 
     def test_refund_modal_reloads_once_after_orphaned_backdrop(self):

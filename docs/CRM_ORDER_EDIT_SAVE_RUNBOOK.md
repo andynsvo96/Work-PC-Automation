@@ -723,6 +723,22 @@ Salesforce review before another submission.
 The next queued worker loads these changes automatically. Use the original
 queue entry to retain its selections and receipts.
 
+## Whole-order Stripe refund
+
+After verifying cancellation, the worker saves the negative pre-tax **Refund**
+fee and reloads the order. It retries the fee save once if the original fees
+still match. CRM's saved Paid and negative Balance Due must match the Stripe
+payment before the worker opens **Refund** on that payment's row. **View**
+opens Payment Info and cannot submit a refund.
+
+The worker writes a receipt under `runtime/state/crm_stripe_refunds/` before
+clicking **Save** in the Stripe dialog. It reloads CRM and verifies the new
+refund transaction, retained payment history and fees, and zero Paid and
+Balance Due. Only then can the queued workflow continue to the Salesforce
+email. If the refund remains unconfirmed, use **Retry** on the original task
+to reconcile the receipt. A pending receipt blocks another submission.
+The next worker run loads these changes automatically.
+
 ## Partial copyright cancellation
 
 The extension's Copyright - Cancel action carries a complete order design scan

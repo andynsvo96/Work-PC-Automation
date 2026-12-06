@@ -432,6 +432,65 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
             self.assertEqual(shared._get_order_live_state(self.driver)['sales_notes'].count('Partial copyright cancellation -'), 1)
             self.assertEqual([call.args[4] for call in email.call_args_list], [True, False])
 
+    def test_full_cancel_verifies_fee_after_reload_and_refunds_only_once(self):
+        self.driver.execute_script("configureFullRefund(1);")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shared, 'STATE_DIR', folder):
+            result = shared._cancel_and_refund_crm_order(
+                self.driver, self.driver.current_window_handle, '5451301', False, reason='Protected character')
+            self.assertEqual(result['cancel']['reason'], 'already_cancelled')
+            self.assertTrue(result['refund_fee']['verified'])
+            self.assertEqual(result['refund_fee']['fee']['amount'], '-85.27')
+            self.assertEqual(result['refund']['amount'], '92.29')
+            self.assertTrue(result['refund']['verified'])
+            self.assertEqual(result['refund']['paid'], '0.00')
+            self.assertEqual(result['refund']['balance_due'], '0.00')
+            retry = shared._cancel_and_refund_crm_order(
+                self.driver, self.driver.current_window_handle, '5451301', False, reason='Protected character')
+            self.assertTrue(retry['refund']['reconciled'])
+            self.assertEqual(json.loads(shared._full_stripe_refund_receipt('5451301').read_text())['status'], 'confirmed')
+        self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-fee-save-attempts');"), '2')
+        self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-refund-clicks');"), '1')
+        self.assertIsNone(self.driver.execute_script("return localStorage.getItem('copyright-payment-view-clicks');"))
+
+    def test_full_cancel_stops_before_opening_payment_if_fee_never_persists(self):
+        self.driver.execute_script("configureFullRefund(2);")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shared, 'STATE_DIR', folder), \
+             mock.patch.object(shared, '_open_stripe_refund_modal') as open_refund:
+            with self.assertRaisesRegex(shared.CopyrightCancelError, r'-\$85\.27 Refund fee did not persist'):
+                shared._cancel_and_refund_crm_order(
+                    self.driver, self.driver.current_window_handle, '5451301', False, reason='Protected character')
+            open_refund.assert_not_called()
+            self.assertFalse(shared._full_stripe_refund_receipt('5451301').exists())
+        self.assertEqual(shared._read_order_totals(self.driver)['paid'], '92.29')
+
+    def test_unconfirmed_full_refund_stops_duplicate_save_and_can_be_reconciled(self):
+        self.driver.execute_script("configureFullRefund(0, true);")
+        order = ('5451301', False)
+        verify = shared._verify_full_stripe_refund
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shared, 'STATE_DIR', folder), \
+             mock.patch.object(shared, '_verify_full_stripe_refund', side_effect=lambda *args, **_: verify(*args)):
+            for _ in range(2):
+                with self.assertRaisesRegex(shared.CopyrightCancelError, 'Stripe refund for order 5451301 is unconfirmed'):
+                    shared._cancel_and_refund_crm_order(
+                        self.driver, self.driver.current_window_handle, *order, reason='Protected character')
+                self.assertEqual(json.loads(shared._full_stripe_refund_receipt('5451301').read_text())['status'], 'pending')
+                self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-refund-clicks');"), '1')
+            self.driver.execute_script("""
+                resource.transactions.push({amount: '-92.29', tag: 'Refund', type: 'Refund'});
+                persist();
+            """)
+            retry = shared._cancel_and_refund_crm_order(
+                self.driver, self.driver.current_window_handle, *order, reason='Protected character')
+            self.assertTrue(retry['refund']['reconciled'])
+            self.assertEqual(json.loads(shared._full_stripe_refund_receipt('5451301').read_text())['status'], 'confirmed')
+        self.assertEqual(self.driver.execute_script("return localStorage.getItem('copyright-refund-clicks');"), '1')
+
+    def test_stripe_payment_info_view_is_never_used_as_a_refund(self):
+        self.driver.execute_script("configureFullRefund(0);")
+        with self.assertRaisesRegex(shared.CopyrightCancelError, 'CRM did not show one enabled Refund control'):
+            shared._open_stripe_refund_modal(self.driver)
+        self.assertIsNone(self.driver.execute_script("return localStorage.getItem('copyright-payment-view-clicks');"))
+
     def test_design_replacement_preserves_template_formatting_links_and_literal_names(self):
         self.driver.get('about:blank')
         self.driver.execute_script("""

@@ -521,7 +521,8 @@ def process_partial(shared, driver, crm_handle, selection, reason, contact, *, d
             save_receipt(path, receipt)
         else:
             shared._validate_refundable_stripe_payment(receipt["payment"])
-            context = {**receipt["after_removal"], "refund_amount": receipt["refund_amount"]}
+            context = {**receipt["after_removal"], "refund_amount": receipt["refund_amount"],
+                       "stripe_payment_amount": receipt["payment"]["amount"]}
 
             def before_submit():
                 receipt["stage"] = "refund_pending"

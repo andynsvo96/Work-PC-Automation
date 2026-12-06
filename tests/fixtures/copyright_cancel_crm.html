@@ -28,13 +28,18 @@ let resource = JSON.parse(localStorage.getItem('copyright-fixture') || JSON.stri
 const tabIdentity = design => design.id ?? design.designId;
 let active = tabIdentity(resource.designs[0]);
 let ordered = localStorage.getItem('copyright-fixture-ordered') === 'true';
+let fullRefund = localStorage.getItem('copyright-full-refund') === 'true';
 window.fixtureCounters = {removals: [], refunds: [], saves: 0};
 const scope = {
   copyOrder() {}, editMode: false, saving: false,
   order: {
     getResource: () => resource,
-    getSubTotal: () => resource.designs.reduce((sum, design) => sum + Number(design.subtotal), 0),
-    getGrandTotal() {return this.getSubTotal();},
+    getSubTotal: () => resource.designs.reduce((sum, design) => sum + Number(design.subtotal), 0)
+      + resource.orderFees.reduce((sum, fee) => sum + Number(fee.amount), 0),
+    getGrandTotal() {
+      const subtotal = Math.round((this.getSubTotal() + Number(resource.shippingCharges)) * 100) / 100;
+      return fullRefund && subtotal > 0.01 ? subtotal + 7.02 : subtotal;
+    },
     getAmountPaid: () => resource.transactions.reduce((sum, transaction) => sum + Number(transaction.amount), 0),
     getAmountDue() {return this.getGrandTotal() - this.getAmountPaid();},
     setAddSalesNotes(note) {resource.addSalesNotes = note;}
@@ -62,7 +67,11 @@ const scope = {
     }
     resource.addSalesNotes = '';
     this.editMode = false;
-    persist();
+    if (fullRefund && resource.orderFees.some(fee => fee.code === 'refund')) {
+      const attempts = Number(localStorage.getItem('copyright-fee-save-attempts') || 0) + 1;
+      localStorage.setItem('copyright-fee-save-attempts', String(attempts));
+      if (attempts > Number(localStorage.getItem('copyright-fee-save-failures'))) persist();
+    } else persist();
     render();
   },
   removeDesign(design) {
@@ -86,35 +95,62 @@ window.angular = {element: () => ({scope: () => scope})};
 function persist() {localStorage.setItem('copyright-fixture', JSON.stringify(resource));}
 function resetFixture(stockOrdered = false) {
   resource = JSON.parse(JSON.stringify(initial)); active = 101; ordered = stockOrdered;
-  scope.editMode = false;
-  for (const key of ['copyright-reset-note-on-edit', 'copyright-note-save-attempts', 'copyright-note-save-failures']) {
+  scope.editMode = false; fullRefund = false;
+  for (const key of ['copyright-reset-note-on-edit', 'copyright-note-save-attempts', 'copyright-note-save-failures',
+    'copyright-full-refund', 'copyright-fee-save-attempts', 'copyright-fee-save-failures',
+    'copyright-refund-clicks', 'copyright-payment-view-clicks', 'copyright-drop-refund']) {
     localStorage.removeItem(key);
   }
   localStorage.setItem('copyright-fixture-ordered', String(ordered));
+  persist(); render();
+}
+function configureFullRefund(feeSaveFailures, dropRefund = false) {
+  fullRefund = true;
+  localStorage.setItem('copyright-full-refund', 'true');
+  localStorage.setItem('copyright-fee-save-failures', String(feeSaveFailures));
+  localStorage.setItem('copyright-drop-refund', String(dropRefund));
+  resource.designs = [{designId: 101, name: 'Copyright design', quantity: 2, subtotal: '59.28'}];
+  resource.shippingCharges = '25.99';
+  resource.transactions[0].amount = '92.29';
+  resource.orderStatuses = [{statusName: 'Cancelled'}];
   persist(); render();
 }
 function refundDialog() {
   const modal = document.createElement('div');
   modal.className = 'modal';
   modal.id = 'refund-fixture';
-  modal.innerHTML = '<p>Max Refund Available: $200.00</p><input name="refund-amount" ng-model="refund.amount" value="200.00"><button>Save</button><button>Cancel</button>';
+  const maximum = resource.transactions[0].amount;
+  modal.innerHTML = `<p>Max Refund Available: $${maximum}</p><input name="refund-amount" ng-model="refund.amount" value="${maximum}"><button>Save</button><button>Cancel</button>`;
   modal.querySelector('button').onclick = () => {
     const amount = modal.querySelector('input').value;
     fixtureCounters.refunds.push(amount);
-    resource.transactions.push({amount: '-' + amount, tag: 'Refund', type: 'Refund'});
-    persist(); modal.remove(); render();
+    localStorage.setItem('copyright-refund-clicks', String(Number(localStorage.getItem('copyright-refund-clicks') || 0) + 1));
+    if (localStorage.getItem('copyright-drop-refund') !== 'true') {
+      resource.transactions.push({amount: '-' + amount, tag: 'Refund', type: 'Refund'});
+      persist();
+    }
+    modal.remove(); render();
   };
   modal.lastElementChild.onclick = () => modal.remove();
   document.body.append(modal);
 }
 function render() {
   const container = document.getElementById('fixture');
-  container.innerHTML = '<div id="order-info-panel"><h3>Approved</h3></div><h2>Order 5451301</h2>';
+  container.innerHTML = `<div id="order-info-panel"><h3>${resource.orderStatuses[0].statusName}</h3></div><h2>Order 5451301</h2>`;
   const edit = document.createElement('button');
   edit.textContent = scope.editMode ? 'Save Order' : 'Edit Order';
   edit.setAttribute('ng-click', scope.editMode ? 'saveOrder();' : 'editModeOn();');
   edit.onclick = () => scope.editMode ? scope.saveOrder() : scope.editModeOn();
   container.append(edit);
+  if (scope.editMode && fullRefund) {
+    const fees = document.createElement('div');
+    fees.innerHTML = '<select aria-label="Fee"><option>Discount</option><option>Refund</option></select><input aria-label="Fee amount"><button>Add Fee</button>';
+    fees.querySelector('button').onclick = () => {
+      const name = fees.querySelector('select').value;
+      resource.orderFees.push({feeId: name === 'Refund' ? 12 : 1, name, code: name.toLowerCase(), amount: fees.querySelector('input').value});
+    };
+    container.append(fees);
+  }
   const tabs = document.createElement('div');
   tabs.id = 'main-header-design-tabs';
   resource.designs.forEach((design, index) => {
@@ -138,9 +174,30 @@ function render() {
   container.append(totals);
   const payments = document.createElement('section');
   payments.id = 'order-payments-credits';
-  payments.innerText = 'Payments and Credits\n$200.00 Stripe.com 10/18/26';
-  const refund = document.createElement('button');
-  refund.textContent = 'Refund'; refund.onclick = refundDialog; payments.append(refund);
+  payments.innerHTML = '<h3>Payments and Credits</h3><table><tbody></tbody></table>';
+  for (const transaction of resource.transactions) {
+    const row = payments.querySelector('tbody').insertRow();
+    row.insertCell().textContent = `$${transaction.amount}`;
+    row.insertCell().textContent = transaction.tag;
+    row.insertCell().textContent = '10/18/26';
+    const actions = row.insertCell();
+    if (transaction.tag !== 'Stripe.com') continue;
+    const view = document.createElement('button');
+    view.textContent = 'View';
+    view.onclick = () => {
+      localStorage.setItem('copyright-payment-view-clicks', String(Number(localStorage.getItem('copyright-payment-view-clicks') || 0) + 1));
+      const modal = document.createElement('div');
+      modal.className = 'modal';
+      modal.innerHTML = '<h3>Payment Info</h3><button>Close</button>';
+      modal.querySelector('button').onclick = () => modal.remove();
+      document.body.append(modal);
+    };
+    actions.append(view);
+    if (scope.order.getAmountDue() < -0.01) {
+      const refund = document.createElement('button');
+      refund.textContent = 'Refund'; refund.onclick = refundDialog; actions.append(refund);
+    }
+  }
   container.append(payments);
   const notes = document.createElement('pre');
   notes.innerText = resource.salesNotes;

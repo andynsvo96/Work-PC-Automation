@@ -162,16 +162,21 @@ class CopyrightRefundTests(unittest.TestCase):
                 copyright.validate_partial_refund(totals, context, modal)
 
     def test_shared_save_allows_partial_only_after_checks_and_records_before_click(self):
-        driver, before = mock.Mock(), mock.Mock()
-        driver.execute_script.side_effect = lambda *_: bool(before.called)
+        driver, before, save = mock.Mock(), mock.Mock(), mock.Mock()
+        save.click.side_effect = before.assert_called_once
+        driver.execute_script.return_value = {
+            "text": "Max Refund Available: $200.00", "input_values": ["80.00"], "save": save,
+            "dialog": mock.Mock(is_displayed=mock.Mock(return_value=False)),
+        }
         with mock.patch.object(shared, "_read_refund_modal_state", return_value=self.modal), \
              mock.patch.object(copyright, "read_financials", return_value=self.totals), \
              mock.patch.object(shared.time, "sleep"), \
              mock.patch.object(shared, "_validate_live_refund_amounts", side_effect=AssertionError("full guard used")):
             result = shared._save_refund_modal(driver, False, "80.00", partial_context=self.context, before_submit=before)
-        self.assertTrue(result["refunded"])
+        self.assertTrue(result["submitted"])
+        self.assertNotIn("refunded", result)
         before.assert_called_once()
-        driver.execute_script.assert_called_once()
+        save.click.assert_called_once()
 
     def test_invalid_partial_modal_never_records_a_submission_or_clicks_save(self):
         driver, before = mock.Mock(), mock.Mock()
