@@ -2,9 +2,9 @@
 (() => {
   "use strict";
   const editor = CRMAllOrdersPage;
-  const rowSelector = '#order-design-details .tab-pane.active [ng-repeat="(areaIndex, area) in design.printAreas"]';
   const options = { left: "Left Chest", right: "Right Chest", zipper: "Zipper", pants: "Pants" };
   let controls = new Map();
+  const artworkControls = new Map();
   let openMenu;
   let status;
   let applying = false;
@@ -25,7 +25,7 @@
     node.dataset.tone = tone;
   }
 
-  async function apply(row, action) {
+  async function apply(row, action, checked) {
     if (applying) return;
     applying = true;
     closeMenu(true);
@@ -37,7 +37,7 @@
     document.querySelector("#view-orders-index")?.append(node);
     setStatus(node, "Applying Quick Edit…", "working");
     try {
-      setStatus(node, await editor.quickEdit(row, action), "success");
+      setStatus(node, await editor.quickEdit(row, action, checked), "success");
     } catch (error) {
       setStatus(node, error.message, "review");
     } finally {
@@ -87,10 +87,55 @@
     return control;
   }
 
+  function createArtworkControl(row, panel) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "crm-order-artwork-quick-edits";
+    wrapper.setAttribute("role", "group");
+    wrapper.setAttribute("aria-label", "Artwork instructions");
+    const control = { panel, wrapper, values: {}, inputs: {} };
+    for (const [name, title] of Object.entries(editor.artworkFields)) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.addEventListener("change", event => {
+        const checked = input.checked;
+        input.checked = control.values[name];
+        if (event.isTrusted) void apply(row, name, checked);
+      });
+      label.append(input, title);
+      wrapper.append(label);
+      control.inputs[name] = input;
+    }
+    panel.prepend(wrapper);
+    return control;
+  }
+
+  function syncArtwork(row) {
+    const state = editor.artworkQuickEditState(row);
+    if (!state) return false;
+    let control = artworkControls.get(row);
+    if (control?.panel !== state.panel || !control.wrapper.isConnected) {
+      control?.wrapper.remove();
+      control = createArtworkControl(row, state.panel);
+      artworkControls.set(row, control);
+    }
+    control.values = state.values;
+    for (const [name, input] of Object.entries(control.inputs)) {
+      const available = Object.hasOwn(state.values, name);
+      const disabled = !available || applying || state.disabled;
+      if (input.parentElement.hidden === available) input.parentElement.hidden = !available;
+      if (input.disabled !== disabled) input.disabled = disabled;
+      input.checked = available && state.values[name];
+    }
+    return true;
+  }
+
   function sync() {
     queued = false;
     const next = new Map();
-    for (const row of document.querySelectorAll(rowSelector)) {
+    const artworkRows = new Set();
+    for (const row of document.querySelectorAll(editor.quickEditRowSelector)) {
+      if (syncArtwork(row)) artworkRows.add(row);
       const location = editor.quickEditLocation(row);
       if (!location) continue;
       // CRM renders a transfer-only card and a regular card for the same area.
@@ -99,10 +144,11 @@
       if (!heading) continue;
       let control = controls.get(row);
       if (control?.heading !== heading || !control.wrapper.isConnected) control = createControl(row, heading);
-      control.toggle.disabled = applying;
-      control.buttons.left.disabled = location === "left";
-      control.buttons.right.disabled = location === "right";
-      control.buttons.pants.disabled = location !== "front";
+      const disabled = { left: location === "left", right: location === "right", pants: location !== "front" };
+      if (control.toggle.disabled !== applying) control.toggle.disabled = applying;
+      for (const [action, button] of Object.entries(control.buttons)) {
+        if (button.disabled !== Boolean(disabled[action])) button.disabled = Boolean(disabled[action]);
+      }
       next.set(row, control);
     }
     for (const [row, control] of controls) {
@@ -111,6 +157,11 @@
       control.wrapper.remove();
     }
     controls = next;
+    for (const [row, control] of artworkControls) {
+      if (artworkRows.has(row)) continue;
+      control.wrapper.remove();
+      artworkControls.delete(row);
+    }
   }
 
   function schedule() {
@@ -136,6 +187,6 @@
   window.addEventListener("hashchange", routeChanged);
   window.addEventListener("popstate", routeChanged);
   new MutationObserver(schedule).observe(document, { subtree: true, childList: true, characterData: true,
-    attributes: true, attributeFilter: ["class", "hidden"] });
+    attributes: true, attributeFilter: ["class", "hidden", "disabled", "aria-disabled"] });
   schedule();
 })();

@@ -15,6 +15,18 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Artwork Quick Edits - 1.8.56
+
+In the order view, check or uncheck **Flatten**, **Recreate**, or **Image Repair**
+at the top of the print-area card. Each checkbox shows the current setting and
+appears wherever CRM offers that option in Edit Order. The extension opens
+**Edit Order**, changes the setting for that print area, clicks **Save Order**,
+and checks the saved value. If a save needs review, check the order in CRM
+before trying again.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
+pages. The local Automation app can stay running.
+
 ## Salesforce Account sidebar visibility - 1.8.55
 
 Use the red **×** to hide the **Activity / Chatter / Settings** panel or the

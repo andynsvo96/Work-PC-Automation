@@ -11,6 +11,10 @@ var CRMAllOrdersPage = (() => {
     due: 'input[type="date"][ng-model="order.getResource().fulfillmentDate"]',
     production: 'input[ng-model="scheduledPrintDate"]:is([custom-class-datepicker-popup], [datepicker-popup], [uib-datepicker-popup])'
   };
+  const quickEditRowSelector = '#order-design-details .tab-pane.active [ng-repeat="(areaIndex, area) in design.printAreas"]';
+  const artworkFields = { flatten: "Flatten", recreates: "Recreate", imagerepair: "Image Repair" };
+  const artworkPanelSelector = ":scope > .panel > .printarea";
+  const artworkEditRow = '[ng-show="editMode && !transfersOnly"]';
   const dialogSelector = '.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .modal-content, .ngdialog-content';
   const errorSelector = '.alert-danger, .alert-error, .toast-error, .validation-summary-errors, .field-validation-error, .has-error .help-block';
   const errorText = /^(?:error\b|validation (?:error|failed)\b|(?:unable|failed) to save\b|(?:cannot|could not) save\b|save failed\b)/i;
@@ -391,14 +395,67 @@ var CRMAllOrdersPage = (() => {
     return { success: true, orderId: ctx.orderId };
   }
 
-  function quickEditTarget(row) {
-    if (!row.isConnected || !visible(row)) return null;
+  function quickEditArea(row) {
+    if (!row.isConnected || !row.matches(quickEditRowSelector) || !visible(row)) return null;
     const ctx = context();
     if (!ctx) return null;
     const { design, area } = window.angular.element(row).scope() || {};
     if (!active(ctx.resource.designs).includes(design) || !active(design.printAreas).includes(area)) return null;
-    const location = model.frontLocation(describe(ctx, area));
-    return location ? { ctx, design, area, location } : null;
+    return { ctx, design, area };
+  }
+
+  function quickEditTarget(row) {
+    const selection = quickEditArea(row);
+    if (!selection) return null;
+    const location = model.frontLocation(describe(selection.ctx, selection.area));
+    return location ? { ...selection, location } : null;
+  }
+
+  function artworkValue(value) {
+    if (value === 1 || value === "1" || value === true) return true;
+    if (value == null || value === "" || value === 0 || value === "0" || value === false) return false;
+    return null;
+  }
+
+  function artworkInput(panel, area, name, eligible) {
+    // Image Repair can appear once per vinyl row, with each input bound to the same area.
+    return [...panel.querySelectorAll(`input[type="checkbox"][ng-model="area.${name}"]`)]
+      .find(input => eligible(input) && window.angular.element(input).scope()?.area === area);
+  }
+
+  function artworkQuickEditTarget(row) {
+    const selection = quickEditArea(row);
+    if (!selection || selection.ctx.scope.editMode) return null;
+    const { area } = selection;
+    const panel = [...row.querySelectorAll(artworkPanelSelector)].find(visible);
+    if (!panel) return null;
+    const values = Object.fromEntries(Object.keys(artworkFields).flatMap(name => {
+      const value = artworkValue(area[name]);
+      const input = artworkInput(panel, area, name, input =>
+        input.closest(artworkEditRow) && !input.closest(`.ng-hide:not(${artworkEditRow}), [hidden]`));
+      return input && value !== null ? [[name, value]] : [];
+    }));
+    return Object.keys(values).length ? { ...selection, panel, values } : null;
+  }
+
+  function applyArtwork(area, name, checked) {
+    const rows = [...document.querySelectorAll(quickEditRowSelector)].filter(row =>
+      visible(row) && window.angular.element(row).scope()?.area === area);
+    const panel = rows.length === 1 && [...rows[0].querySelectorAll(artworkPanelSelector)].find(visible);
+    const input = panel && artworkInput(panel, area, name, input => visible(input) &&
+      !input.matches(':disabled, [aria-disabled="true"]'));
+    if (!input || input.checked !== artworkValue(area[name])) {
+      throw Error(`CRM's native ${artworkFields[name]} checkbox is unavailable or changed in Edit Order.`);
+    }
+    if (input.checked !== checked) input.click();
+  }
+
+  function verifyArtwork(area, values) {
+    for (const [name, checked] of Object.entries(values)) {
+      if (artworkValue(area[name]) !== checked) {
+        throw Error(`CRM did not confirm ${artworkFields[name]} as ${checked ? "checked" : "unchecked"}.`);
+      }
+    }
   }
 
   function checkQuickEdit(ctx) {
@@ -415,14 +472,17 @@ var CRMAllOrdersPage = (() => {
   function sameEditorItem(items, original) {
     const matches = active(items).filter(item => item === original ||
       (original.id != null && original.id !== "" && String(item.id) === String(original.id)));
-    if (matches.length !== 1) throw Error("The selected print area could not be identified in Edit Order.");
+    if (matches.length !== 1) throw Error("The selected design or print area could not be identified in CRM.");
     return matches[0];
   }
 
-  async function quickEdit(row, action) {
+  async function quickEdit(row, action, checked) {
     if (writing) throw Error("A native order action is already in progress.");
-    const selection = quickEditTarget(row);
-    if (!selection) throw Error("The selected front print area changed.");
+    const artwork = Object.hasOwn(artworkFields, action);
+    const selection = artwork ? artworkQuickEditTarget(row) : quickEditTarget(row);
+    if (!selection || (artwork && (typeof checked !== "boolean" || !Object.hasOwn(selection.values, action)))) {
+      throw Error("The selected print area or Quick Edit option changed.");
+    }
     let { ctx, design, area } = selection;
     const { orderId } = ctx;
     if (quickEditsToReview.has(orderId)) throw Error("Review the previous Save Order in CRM and refresh this tab before trying again.");
@@ -432,14 +492,18 @@ var CRMAllOrdersPage = (() => {
     let restore;
     try {
       const planFor = () => model.planQuickEdit(createModel(ctx), design, area, action, ctx.statics);
-      let plan = planFor();
-      if (!plan.affectedTabs.length) return "This preset is already applied to the design.";
+      let plan = artwork ? null : planFor();
+      if (artwork ? selection.values[action] === checked : !plan.affectedTabs.length) {
+        return artwork ? `${artworkFields[action]} is already ${checked ? "checked" : "unchecked"}.` :
+          "This preset is already applied to the design.";
+      }
       const autoSave = !ctx.scope.editMode;
       const notes = { sales: "", production: "", art: "" };
       const before = histories(ctx.resource);
+      const original = autoSave && serialize(expected(ctx, notes, before));
+      const artworkTarget = artwork && { ...selection.values, [action]: checked };
       if (autoSave) {
         assertNoDrafts(ctx);
-        const original = serialize(expected(ctx, notes, before));
         nativeButton("editModeOn").click();
         ctx = await stable(orderId, value => value.scope.editMode && !busy(value));
         checkQuickEdit(ctx);
@@ -449,18 +513,24 @@ var CRMAllOrdersPage = (() => {
         }
         design = sameEditorItem(ctx.resource.designs, design);
         area = sameEditorItem(design.printAreas, area);
-        plan = planFor();
+        if (artwork) verifyArtwork(area, selection.values);
+        else plan = planFor();
       }
       const originalNotes = serialize(savedNoteFields(ctx.resource));
       restore = checkpoint(ctx.resource);
-      applyPrintAreas(ctx, plan);
+      if (artwork) applyArtwork(area, action, checked);
+      else applyPrintAreas(ctx, plan);
       const latest = context(orderId);
       if (latest?.resource !== ctx.resource || !latest.scope.editMode) throw Error("The CRM editor changed. Review this order.");
-      if (serialize(savedNoteFields(ctx.resource)) !== originalNotes) throw Error("CRM changed existing notes while applying the preset.");
+      if (serialize(savedNoteFields(ctx.resource)) !== originalNotes) throw Error("CRM changed existing notes while applying the Quick Edit.");
       if (!autoSave) return "Quick Edit applied. Use Save Order to keep it.";
       checkQuickEdit(latest);
       assertNoDrafts(latest);
       const target = expected(latest, notes, before);
+      if (artwork) {
+        verifyArtwork(area, artworkTarget);
+        if (serialize(target) !== original) throw Error("Order details changed while applying the artwork option. Review this order.");
+      }
       const save = nativeButton("saveOrder");
       const earlierErrors = saveErrors();
       submitted = true;
@@ -472,6 +542,10 @@ var CRMAllOrdersPage = (() => {
         return !value.scope.editMode && !value.scope.UIBlocked && !busy(value);
       });
       verify(saved, target);
+      if (artwork) {
+        const savedDesign = sameEditorItem(saved.resource.designs, design);
+        verifyArtwork(sameEditorItem(savedDesign.printAreas, area), artworkTarget);
+      }
       return "Quick Edit saved.";
     } catch (error) {
       if (submitted) {
@@ -608,7 +682,17 @@ var CRMAllOrdersPage = (() => {
   }
   return {
     quickEdit,
+    quickEditRowSelector,
     quickEditLocation: row => quickEditTarget(row)?.location,
+    artworkQuickEditState(row) {
+      const target = artworkQuickEditTarget(row);
+      if (!target) return null;
+      const { ctx, panel, values } = target;
+      const editable = [...document.querySelectorAll('[ng-click="editModeOn();"]')]
+        .some(button => visible(button) && !button.matches(':disabled, [aria-disabled="true"]'));
+      return editable ? { panel, values, disabled: busy(ctx) || ctx.scope.UIBlocked } : null;
+    },
+    artworkFields,
     ownsEditor(orderId) {
       const ctx = context(orderId);
       return Boolean(ctx && (writing ||

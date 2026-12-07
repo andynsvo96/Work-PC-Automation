@@ -351,6 +351,74 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.quick_status("Review the previous Save Order")
         self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
 
+    def artwork_checkbox(self, name, area="Back"):
+        xpath = (
+            f'//div[contains(@class,"tab-pane active")]//div[contains(@class,"print-area-column")]'
+            f'[.//strong[starts-with(text(),"{area} /")]]'
+            f'//div[@class="crm-order-artwork-quick-edits"]/label[not(@hidden) and text()="{name}"]/input'
+        )
+        return WebDriverWait(self.driver, 5).until(lambda d: d.find_element(By.XPATH, xpath))
+
+    def test_artwork_quick_edits_use_the_native_checkbox_and_persist_on_the_selected_area(self):
+        self.show("/order/1234567?quick-edits=artwork")
+        self.driver.execute_script("""
+          const area = resource.designs[1].printAreas[1];
+          Object.assign(area, {flatten: '1', recreates: 0, studioColorSwap: 1,
+                                vinyl: [{names: 1}, {numbers: 1}]});
+          resource.artNotes = 'Keep the order note.';
+          renderFixture();
+        """)
+        flatten = self.artwork_checkbox("Flatten")
+        self.assertTrue(flatten.is_selected())
+        self.driver.execute_script("arguments[0].click();", flatten)
+        self.assertTrue(flatten.is_selected())
+        self.assertIsNone(self.driver.execute_script("return window.fixtureEditOpens;"))
+        for name, checked in (("Flatten", False), ("Recreate", True), ("Image Repair", True)):
+            self.artwork_checkbox(name).click()
+            self.quick_status("Quick Edit saved.")
+            self.assertEqual(self.artwork_checkbox(name).is_selected(), checked)
+        self.assertEqual(self.driver.execute_script("return [fixtureEditOpens, fixtureQuickSaves, fixtureArtworkClicks];"),
+                         [3, 3, [["1011", "flatten", 0], ["1011", "recreates", 1], ["1011", "imagerepair", 1]]])
+        self.driver.refresh()
+        self.inject()
+        self.assertEqual(self.driver.execute_script("""
+          return [resource.designs[1].printAreas[1], resource.designs[1].printAreas[0].recreates,
+                  resource.designs[0].printAreas[1].imagerepair, resource.artNotes];
+        """), [
+            {"id": "1011", "description": "Back", "printMethodDescription": "HD Digital", "width": "12",
+             "flatten": 0, "recreates": 1, "imagerepair": 1, "studioColorSwap": 1,
+             "vinyl": [{"names": 1}, {"numbers": 1}]},
+            None, None, "Keep the order note.",
+        ])
+        self.assertTrue(self.artwork_checkbox("Image Repair").is_selected())
+
+    def test_artwork_quick_edits_follow_native_availability_and_leave_manual_editing_to_crm(self):
+        self.show("/order/1234567?quick-edits=artwork-availability")
+        self.driver.execute_script("""
+          resource.designs[1].printAreas[1].printMethodDescription = 'Heat Press';
+          renderFixture();
+        """)
+        self.artwork_checkbox("Flatten", "Front")
+        visible_labels = ".tab-pane.active .crm-order-artwork-quick-edits label:not([hidden])"
+        self.assertEqual([label.text for label in self.driver.find_elements(By.CSS_SELECTOR, visible_labels)],
+                         ["Flatten", "Recreate"])
+        self.edit()
+        self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, visible_labels), [])
+        self.assertIsNone(self.driver.execute_script("return window.fixtureQuickSaves;"))
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '.tab-pane.active input[ng-model="area.flatten"]').is_displayed())
+
+    def test_artwork_quick_edits_stop_when_the_saved_order_omits_the_change(self):
+        self.show("/order/1234567?quick-edits=artwork-rejected")
+        self.driver.execute_script("""
+          orderScope.fixtureTransformSave = saved => { delete saved.designs[1].printAreas[1].recreates; };
+        """)
+        self.artwork_checkbox("Recreate").click()
+        self.quick_status("CRM did not confirm Recreate as checked.")
+        self.assertFalse(self.artwork_checkbox("Recreate").is_selected())
+        self.artwork_checkbox("Recreate").click()
+        self.quick_status("Review the previous Save Order")
+        self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
+
     def open_hidden_sections_popup(self):
         self.driver.switch_to.default_content()
         self.driver.execute_script("""

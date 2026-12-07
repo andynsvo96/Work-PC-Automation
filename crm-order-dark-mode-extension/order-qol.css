@@ -73,6 +73,21 @@
     text-align: left;
     white-space: nowrap;
   }
+  #view-orders-index .crm-order-artwork-quick-edits {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-bottom: 10px;
+  }
+  #view-orders-index .crm-order-artwork-quick-edits label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+    font-weight: normal;
+  }
+  #view-orders-index .crm-order-artwork-quick-edits label[hidden] { display: none !important; }
+  #view-orders-index .crm-order-artwork-quick-edits input { margin: 0; }
   .crm-edit-previews { clear: both; margin: 22px 0; padding: 16px; box-sizing: border-box; background: #f4f5f7; color: #263244; }
   .crm-edit-previews h4 { text-align: center; margin: 0 0 7px; font-size: 19px; }
   .crm-edit-previews-caption { text-align: center; color: #536276; }
@@ -174,6 +189,7 @@
   }
 }
 @media print {
+  .crm-order-artwork-quick-edits { display: none !important; }
   .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
   #crm-stock-issue-dialog { display: none !important; }
 }

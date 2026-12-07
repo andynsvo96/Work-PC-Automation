@@ -150,13 +150,19 @@ window.orderScope = {
         document.querySelector('#view-orders-index').insertAdjacentHTML('beforeend', '<div role="alertdialog">Save failed</div>');
         return;
       }
-      sessionStorage.setItem(quickEditStorage, JSON.stringify(resource));
+      const saved = structuredClone(resource);
+      this.fixtureTransformSave?.(saved);
+      sessionStorage.setItem(quickEditStorage, JSON.stringify(saved));
       window.resource = JSON.parse(sessionStorage.getItem(quickEditStorage));
     }
     this.editMode = false;
     renderFixture();
   },
-  editModeOn() { this.editMode = true; renderFixture(); }
+  editModeOn() {
+    window.fixtureEditOpens = (window.fixtureEditOpens || 0) + 1;
+    this.editMode = true;
+    renderFixture();
+  }
 };
 window.inventoryService = {
   orderGoodsSupplynet(designId) {
@@ -184,7 +190,8 @@ window.inventoryScopes = resource.designs.map((design, index) => ({
 }));
 window.angular = { element: node => ({
   scope() {
-    if (node.fixturePrintAreaScope) return node.fixturePrintAreaScope;
+    const area = node?.closest?.('.print-area-column')?.fixturePrintAreaScope;
+    if (area) return area;
     const inventory = node?.closest?.('[order-inventory]');
     if (!inventory) return orderScope;
     const owner = inventoryScopes[Number(inventory.dataset.designIndex)];
@@ -262,6 +269,41 @@ window.addEventListener('storage', event => {
 });
 window.fixtureHeaderClicks = 0;
 document.querySelectorAll('.panel-heading').forEach(node => node.addEventListener('click', () => fixtureHeaderClicks++));
+window.fixtureArtworkClicks = [];
+function renderArtworkFields(panel, area) {
+  function artworkRow(fields) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.setAttribute('ng-show', 'editMode && !transfersOnly');
+    row.classList.toggle('ng-hide', !orderScope.editMode || orderScope.transfersOnly);
+    for (const [name, title] of fields) {
+      const label = document.createElement('label');
+      label.classList.toggle('ng-hide', name !== 'studioColorSwap' && area.printMethodDescription === 'Heat Press');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('ng-model', 'area.' + name);
+      input.setAttribute('ng-true-value', '1');
+      input.setAttribute('ng-false-value', '0');
+      input.checked = area[name] == 1;
+      input.disabled = !orderScope.editMode;
+      input.onchange = () => {
+        area[name] = input.checked ? 1 : 0;
+        fixtureArtworkClicks.push([area.id, name, area[name]]);
+        renderFixture();
+      };
+      label.append(input, title);
+      row.append(label);
+    }
+    return row;
+  }
+  panel.append(artworkRow([['flatten', 'Flatten'], ['recreates', 'Recreate'], ['studioColorSwap', 'Studio Color Swap']]));
+  for (const vinyl of area.vinyl || []) {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('ng-repeat', 'vinyl in area.vinyl');
+    wrapper.append(artworkRow([['imagerepair', 'Image Repair']]));
+    panel.append(wrapper);
+  }
+}
 function renderFixture() {
   document.querySelector('.edit-btn').classList.toggle('ng-hide', orderScope.editMode);
   document.querySelector('#main-header .edit-mode-on').classList.toggle('ng-hide', !orderScope.editMode);
@@ -380,6 +422,7 @@ function renderFixture() {
       if (area.crudAction === 'd') column.classList.add('ng-hide');
       column.innerHTML = `<div class="panel"><div class="panel-heading"><strong>${area.description} / ${area.printMethodDescription}</strong></div>
         <div class="panel-body printarea"><label>Width <input value="${area.width || ''}"></label><p>Keep print area notes and artwork</p></div></div>`;
+      if (quickEditKey?.startsWith('artwork')) renderArtworkFields(column.querySelector('.printarea'), area);
       areas.append(column);
     }
     form.append(areas);

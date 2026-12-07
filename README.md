@@ -53,6 +53,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Artwork Quick Edits:** In **1.8.56**, check or uncheck **Flatten**,
+  **Recreate**, or **Image Repair** directly on the print-area card in the CRM
+  order view. The extension saves the change through **Edit Order**. Reload
+  the extension at `chrome://extensions` and refresh open CRM orders. See the
+  [extension guide](crm-order-dark-mode-extension/README.md#artwork-quick-edits---1856).
+
 - **Quick previews:** In **1.8.52**, use the magnifying-glass button beside
   **Show Images & Sizes** to switch **Design Previews** and **Customer Artwork**
   on or off together. The filled button shows when both are on. Reload the extension
