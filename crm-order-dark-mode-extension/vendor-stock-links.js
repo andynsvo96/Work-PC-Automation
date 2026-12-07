@@ -4,6 +4,7 @@
   const editHeadingSelector = ".info.edit-mode-on .style";
   const editStockSelector = `${editHeadingSelector} > span > a:is([href*="alphabroder.com/cgi-bin/online/webshr/prod-detail.w" i], [data-crm-native-stock-link])`;
   const editLabelSelector = `${editHeadingSelector} > div[ng-if^="formItem.selectedCatalogItem.label"]`;
+  const productLabelSelector = `.info.edit-mode-off .style > a, ${editLabelSelector}`;
   const stockSelector = `${viewStockSelector}, ${editStockSelector}`;
   const orderRoute = /^\/order\/\d{7}\/?$/;
   const appRoute = /^\/app\/?$/;
@@ -60,9 +61,11 @@
 
   function supplierSearch(productId, productName) {
     const style = supplierStyle(productId, productName);
+    const isBella = styles.bella.includes(style) || /\bbella\s*(?:[+&-]\s*)?canvas\b/i.test(productName);
+    const ssStyle = isBella ? style.replace(/^BC?(?=\d)/i, "").replace(/^(\d+)C$/i, "$1") : style;
     return {
       style,
-      ss: "https://www.ssactivewear.com/ps/?q=" + encodeURIComponent(style),
+      ss: "https://www.ssactivewear.com/ps/?q=" + encodeURIComponent(ssStyle),
       sanmar: "https://www.sanmar.com/search?text=" + encodeURIComponent(style),
     };
   }
@@ -95,11 +98,11 @@
   }
 
   function updateLink(original) {
-    const existing = linkGroups.get(original);
+    const existingGroup = linkGroups.get(original);
     const product = readProduct(original);
     if (!product) {
-      existing?.group.remove();
-      if (existing) {
+      if (existingGroup) {
+        existingGroup.remove();
         original.hidden = false;
         original.removeAttribute("data-crm-native-stock-link");
         linkGroups.delete(original);
@@ -107,16 +110,15 @@
       return;
     }
 
-    const {style, ss, sanmar} = supplierSearch(...product);
-    if (existing?.group.previousElementSibling === original) {
-      if (existing.style !== style) {
-        existing.group.firstElementChild.href = ss;
-        existing.group.lastElementChild.href = sanmar;
-        existing.style = style;
-      }
+    const {ss, sanmar} = supplierSearch(...product);
+    if (existingGroup?.previousElementSibling === original) {
+      const ssLink = existingGroup.firstElementChild;
+      const sanmarLink = existingGroup.lastElementChild;
+      if (ssLink.getAttribute("href") !== ss) ssLink.href = ss;
+      if (sanmarLink.getAttribute("href") !== sanmar) sanmarLink.href = sanmar;
       return;
     }
-    existing?.group.remove();
+    existingGroup?.remove();
     const group = document.createElement("span");
     group.setAttribute("data-crm-vendor-stock-links", "");
     group.append(
@@ -126,7 +128,7 @@
     original.setAttribute("data-crm-native-stock-link", "");
     original.hidden = true;
     original.after(group);
-    linkGroups.set(original, { group, style });
+    linkGroups.set(original, group);
   }
 
   function queueUpdate() {
@@ -144,7 +146,7 @@
     if (!onOrderPage()) return;
     for (const record of records) {
       const target = record.type === "characterData" ? record.target.parentElement : record.target;
-      if (target?.closest(detailsSelector) && (target.matches(stockSelector) || target.closest(editLabelSelector) ||
+      if (target?.closest(detailsSelector) && (target.matches(stockSelector) || target.closest(productLabelSelector) ||
           (record.type === "childList" && target.matches(editHeadingSelector)))) {
         queueUpdate();
         return;

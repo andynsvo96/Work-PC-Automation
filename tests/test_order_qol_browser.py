@@ -625,19 +625,32 @@ class OrderQolBrowserTests(unittest.TestCase):
         """), ['G500', 'BLACK', 2])
 
         cases = [
-            ('3001C', 'Bella+Canvas Tee', '3001'), ('3413C', 'Bella+Canvas Tee', 'BC3413'),
-            ('1467CC', 'Comfort Colors Hoodie', '1467'), ('NW3201', 'Performance Tee', 'a4NW3201'),
-            ('562', 'Jerzees Fleece', '562M'), ('3600', 'Next Level Tee', 'NL3600'),
-            ('4400', 'Rabbit Skins Bodysuit', 'RS4400'), ('Unknown+9', 'Unmapped Tee', 'Unknown+9'),
+            ('3010C', 'Bella+Canvas Tee', '3010', 'BC3010'),
+            ('3413C', 'Triblend Tee', '3413', 'BC3413'),
+            ('3001C', 'Bella+Canvas Tee', '3001', '3001'),
+            ('3001CVC', 'Bella+Canvas CVC Tee', '3001CVC', 'BC3001CVC'),
+            ('3001Y', 'Bella+Canvas Youth Tee', '3001Y', 'BC3001Y'),
+            ('3200', 'Bella+Canvas Baseball Tee', '3200', 'BC3200'),
+            ('1467CC', 'Comfort Colors Hoodie', '1467', '1467'),
+            ('NW3201', 'Performance Tee', 'a4NW3201', 'a4NW3201'),
+            ('562', 'Jerzees Fleece', '562M', '562M'),
+            ('3600', 'Next Level Tee', 'NL3600', 'NL3600'),
+            ('4400', 'Rabbit Skins Bodysuit', 'RS4400', 'RS4400'),
+            ('BC9999C', 'Unmapped Tee', 'BC9999C', 'BC9999C'),
+            ('Unknown+9', 'Unmapped Tee', 'Unknown+9', 'Unknown+9'),
         ]
-        for style, description, _ in cases:
+        for style, description, _, _ in cases:
             self.driver.execute_script('addFixtureProduct(arguments[0], arguments[1]);', style, description)
         wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, selector)) == 2 * (len(cases) + 1))
         results = self.driver.execute_script("""
           return [...document.querySelectorAll('[data-crm-vendor-stock-links]')].slice(1)
             .map(group => [...group.querySelectorAll('a')].map(link => [...new URL(link.href).searchParams.values()][0]));
         """)
-        self.assertEqual(results, [[mapped, mapped] for _, _, mapped in cases])
+        self.assertEqual(results, [[ss, sanmar] for _, _, ss, sanmar in cases])
+        self.driver.execute_script("""
+          document.querySelector('.style:has([href$="q=BC9999C"]) > a').textContent = 'BC9999C Bella + Canvas Tee';
+        """)
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=9999"]'))
         self.driver.execute_script("""
           vendorFixture.querySelector('.style > a').textContent = 'G640 Gildan Softstyle Tee';
           vendorFixture.querySelector('[data-crm-native-stock-link]').href = 'https://www.alphabroder.com/product/G640/';
@@ -694,6 +707,16 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("editProductLabel.firstChild.nodeValue = 'Next Level Tee';")
         wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=NL3600"]'))
         self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, selector)), 4)
+
+        self.driver.execute_script("editAlpha.href = editStockUrl('3010C'); editProductLabel.textContent = 'Bella + Canvas Tee';")
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=3010"]'))
+        self.assertTrue(links[1].get_attribute('href').endswith('text=BC3010'))
+
+        self.driver.execute_script("editAlpha.href = editStockUrl('BC9999C'); editProductLabel.textContent = 'Unmapped Tee';")
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=BC9999C"]'))
+        self.driver.execute_script("editProductLabel.textContent = 'Bella + Canvas Tee';")
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, f'{selector}[href$="q=9999"]'))
+        self.assertTrue(links[1].get_attribute('href').endswith('text=BC9999C'))
 
         self.driver.execute_script("editAlpha.href = editStockUrl(''); editAlpha.classList.add('ng-hide');")
         wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, selector)) == 2)

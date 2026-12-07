@@ -15,6 +15,16 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Bella+Canvas supplier searches - 1.8.63
+
+On CRM orders and in **Edit Order**, the **S&S** link uses the Bella+Canvas
+style without the SanMar `BC` prefix or the CRM-only `C` suffix. For example,
+CRM style `3010C` searches for `3010` on S&S and `BC3010` on SanMar. S&S style
+variants keep their suffixes, such as `3001CVC`.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
+order tabs. The local Automation app can stay running.
+
 ## Reorder notes for the selected design tab - 1.8.62
 
 In **Edit Order**, select a design tab on the current order, then click a previous

@@ -386,7 +386,8 @@ solution or suggestion that differs in the recorded history. Click a row to open
 its **Reachout Report** for the CRM order links, affected sizes, timestamps, and
 specific suggestions. The report groups emails by solution. **S&S** and **SanMar**
 beside the report title open supplier searches using the Chrome extension's style
-mappings.
+mappings. For Bella+Canvas, CRM style `3010C` searches for `3010` on S&S and
+`BC3010` on SanMar. Refresh the dashboard to load the supplier link update.
 
 Click the filter icon beside **Refresh** to filter by solution or by the
 **Last reached out** date in your browser's time zone. Both dates are inclusive,
