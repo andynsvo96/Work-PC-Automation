@@ -1,0 +1,17 @@
+#inventory-grid-form .crm-sanmar-delivery {
+  margin-block: 0.3rem;
+  color: #343a40;
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#inventory-grid-form .crm-sanmar-delivery > span {
+  display: block;
+}
+
+#inventory-grid-form .crm-sanmar-order-by > span:last-child {
+  color: #12624e;
+  font-weight: 600;
+}

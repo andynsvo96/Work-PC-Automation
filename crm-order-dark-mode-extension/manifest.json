@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CRM Order Assistant",
-  "version": "1.8.58",
+  "version": "1.8.59",
   "minimum_chrome_version": "111",
   "description": "CRM order tools, native All Orders and All Tabs editors, Salesforce tab reuse, and Orders email sender selection.",
   "permissions": ["storage", "tabs", "webNavigation", "scripting"],
@@ -76,6 +76,12 @@
       "js": ["vendor-stock-styles.js", "vendor-stock-links.js"],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": ["https://www.sanmar.com/*"],
+      "js": ["sanmar-delivery.js"],
+      "css": ["sanmar-delivery.css"],
+      "run_at": "document_idle"
     },
     {
       "matches": ["https://*.salesforce.com/*", "https://*.force.com/*"],

@@ -15,6 +15,32 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## SanMar delivery estimates and cutoffs - 1.8.59
+
+On SanMar, open **Check inventory and pricing** to see **Est. Delivery** and
+**Order By** under each warehouse. At the warehouse's cutoff, the order moves
+to the next business day and the row shows **Ships next business day**.
+Open drawers update at cutoffs and at midnight in each warehouse's time zone.
+
+Robbinsville, NJ shows **Est. Pickup: Today** before **1 p.m. ET** on business
+days. At or after the cutoff, and on closed days, it shows the next pickup
+date. The warehouse schedule skips weekends, Memorial Day, Independence Day,
+Labor Day, Thanksgiving, Christmas Eve, Christmas Day, New Year's Eve, New
+Year's Day, and the Friday or Monday observance of Independence Day, Christmas
+Day, and New Year's Day when they fall on a weekend. The transit calendar uses
+UPS Ground holiday rules, so packages already in transit can arrive on
+Christmas Eve. [UPS holiday schedule](https://www.ups.com/us/en/support/shipping-support/shipping-services/holiday-shipping-schedule)
+
+The UPS Ground estimates use the route in the December 7, 2026 checkout
+example, treating that date as the same-day shipping baseline. Confirm the
+delivery date for your address at checkout. Jacksonville uses SanMar's
+published 4 p.m. ET cutoff. Phoenix uses 4 p.m. Arizona time year-round, which
+was 3 p.m. Pacific in the December example. [SanMar cutoff times](https://www.sanmar.com/resources/shipping-cutoff-times)
+
+Reload CRM Order Assistant at `chrome://extensions`, allow access to
+`www.sanmar.com` if Chrome asks, and refresh open SanMar tabs. The local
+Automation app can stay running.
+
 ## Similar reorders by print method - 1.8.58
 
 In customer history, click a previous order's orange **Screen Printing** or
