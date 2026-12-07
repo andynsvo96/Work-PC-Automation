@@ -87,13 +87,13 @@
     return control;
   }
 
-  function createArtworkControl(row, panel) {
+  function createArtworkControl(row, anchor) {
     const wrapper = document.createElement("div");
     wrapper.className = "crm-order-artwork-quick-edits";
     wrapper.setAttribute("data-crm-order-menu-control", "");
     wrapper.setAttribute("role", "group");
     wrapper.setAttribute("aria-label", "Artwork instructions");
-    const control = { panel, wrapper, inputs: {} };
+    const control = { wrapper, inputs: {} };
     for (const [name, title] of Object.entries(editor.artworkFields)) {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -107,7 +107,7 @@
       wrapper.append(label);
       control.inputs[name] = input;
     }
-    panel.prepend(wrapper);
+    anchor.before(wrapper);
     return control;
   }
 
@@ -115,10 +115,11 @@
     const state = editor.artworkQuickEditState(row);
     if (!state) return false;
     let control = artworkControls.get(row);
-    if (control?.panel !== state.panel || !control.wrapper.isConnected) {
-      control?.wrapper.remove();
-      control = createArtworkControl(row, state.panel);
+    if (!control) {
+      control = createArtworkControl(row, state.anchor);
       artworkControls.set(row, control);
+    } else if (control.wrapper.nextElementSibling !== state.anchor) {
+      state.anchor.before(control.wrapper);
     }
     for (const [name, input] of Object.entries(control.inputs)) {
       const available = Object.hasOwn(state.values, name);

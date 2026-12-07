@@ -403,7 +403,15 @@ class OrderQolBrowserTests(unittest.TestCase):
           resource.designs[1].printAreas[1].printMethodDescription = 'Heat Press';
           renderFixture();
         """)
-        self.artwork_checkbox("Flatten", "Front")
+        flatten = self.artwork_checkbox("Flatten", "Front")
+        self.assertTrue(self.driver.execute_script("""
+          const controls = arguments[0].closest('.crm-order-artwork-quick-edits');
+          const panel = controls.closest('.printarea');
+          const notes = panel.querySelector('p');
+          const artworkRow = panel.querySelector('input[ng-model="area.flatten"]').closest('[ng-show]');
+          return notes.getBoundingClientRect().bottom <= controls.getBoundingClientRect().top &&
+                 controls.nextElementSibling === artworkRow;
+        """, flatten))
         visible_labels = ".tab-pane.active .crm-order-artwork-quick-edits label:not([hidden])"
         self.assertEqual([label.text for label in self.driver.find_elements(By.CSS_SELECTOR, visible_labels)],
                          ["Flatten", "Recreate"])

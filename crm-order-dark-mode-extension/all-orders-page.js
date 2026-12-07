@@ -429,13 +429,21 @@ var CRMAllOrdersPage = (() => {
     const { area } = selection;
     const panel = [...row.querySelectorAll(artworkPanelSelector)].find(visible);
     if (!panel) return null;
-    const values = Object.fromEntries(Object.keys(artworkFields).flatMap(name => {
+    const values = {};
+    let anchor;
+    for (const name of Object.keys(artworkFields)) {
       const value = artworkValue(area[name]);
+      if (value === null) continue;
       const input = artworkInput(panel, area, name, input =>
         input.closest(artworkEditRow) && !input.closest(`.ng-hide:not(${artworkEditRow}), [hidden]`));
-      return input && value !== null ? [[name, value]] : [];
-    }));
-    return Object.keys(values).length ? { ...selection, panel, values } : null;
+      if (!input) continue;
+      const nativeRow = input.closest(artworkEditRow);
+      if (!anchor || (anchor.compareDocumentPosition(nativeRow) & Node.DOCUMENT_POSITION_PRECEDING)) {
+        anchor = nativeRow;
+      }
+      values[name] = value;
+    }
+    return anchor ? { ...selection, anchor, values } : null;
   }
 
   function applyArtwork(design, area, name, checked) {
@@ -689,10 +697,10 @@ var CRMAllOrdersPage = (() => {
     artworkQuickEditState(row) {
       const target = artworkQuickEditTarget(row);
       if (!target) return null;
-      const { ctx, panel, values } = target;
+      const { ctx, anchor, values } = target;
       const editable = [...document.querySelectorAll('[ng-click="editModeOn();"]')]
         .some(button => visible(button) && !button.matches(':disabled, [aria-disabled="true"]'));
-      return editable ? { panel, values, disabled: busy(ctx) || ctx.scope.UIBlocked } : null;
+      return editable ? { anchor, values, disabled: busy(ctx) || ctx.scope.UIBlocked } : null;
     },
     artworkFields,
     ownsEditor(orderId) {
