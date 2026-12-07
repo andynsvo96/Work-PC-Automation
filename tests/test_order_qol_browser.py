@@ -366,6 +366,11 @@ class OrderQolBrowserTests(unittest.TestCase):
           Object.assign(area, {flatten: '1', recreates: 0, studioColorSwap: 1,
                                 vinyl: [{names: 1}, {numbers: 1}]});
           resource.artNotes = 'Keep the order note.';
+          const openEditor = orderScope.editModeOn;
+          orderScope.editModeOn = function() {
+            window.resource = structuredClone(resource);
+            openEditor.call(this);
+          };
           renderFixture();
         """)
         flatten = self.artwork_checkbox("Flatten")
@@ -374,11 +379,11 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertTrue(flatten.is_selected())
         self.assertIsNone(self.driver.execute_script("return window.fixtureEditOpens;"))
         for name, checked in (("Flatten", False), ("Recreate", True), ("Image Repair", True)):
-            self.artwork_checkbox(name).click()
+            self.artwork_checkbox(name).find_element(By.XPATH, "..").click()
             self.quick_status("Quick Edit saved.")
             self.assertEqual(self.artwork_checkbox(name).is_selected(), checked)
         self.assertEqual(self.driver.execute_script("return [fixtureEditOpens, fixtureQuickSaves, fixtureArtworkClicks];"),
-                         [3, 3, [["1011", "flatten", 0], ["1011", "recreates", 1], ["1011", "imagerepair", 1]]])
+                         [3, 3, [["1011", "flatten", "0"], ["1011", "recreates", "1"], ["1011", "imagerepair", "1"]]])
         self.driver.refresh()
         self.inject()
         self.assertEqual(self.driver.execute_script("""
@@ -386,7 +391,7 @@ class OrderQolBrowserTests(unittest.TestCase):
                   resource.designs[0].printAreas[1].imagerepair, resource.artNotes];
         """), [
             {"id": "1011", "description": "Back", "printMethodDescription": "HD Digital", "width": "12",
-             "flatten": 0, "recreates": 1, "imagerepair": 1, "studioColorSwap": 1,
+             "flatten": "0", "recreates": "1", "imagerepair": "1", "studioColorSwap": 1,
              "vinyl": [{"names": 1}, {"numbers": 1}]},
             None, None, "Keep the order note.",
         ])

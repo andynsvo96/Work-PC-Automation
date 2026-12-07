@@ -90,6 +90,7 @@
   function createArtworkControl(row, panel) {
     const wrapper = document.createElement("div");
     wrapper.className = "crm-order-artwork-quick-edits";
+    wrapper.setAttribute("data-crm-order-menu-control", "");
     wrapper.setAttribute("role", "group");
     wrapper.setAttribute("aria-label", "Artwork instructions");
     const control = { panel, wrapper, inputs: {} };

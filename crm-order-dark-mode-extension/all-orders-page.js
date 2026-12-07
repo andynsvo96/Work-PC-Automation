@@ -425,7 +425,7 @@ var CRMAllOrdersPage = (() => {
 
   function artworkQuickEditTarget(row) {
     const selection = quickEditArea(row);
-    if (!selection || selection.ctx.scope.editMode) return null;
+    if (!selection || selection.ctx.scope.editMode || selection.ctx.scope.transfersOnly) return null;
     const { area } = selection;
     const panel = [...row.querySelectorAll(artworkPanelSelector)].find(visible);
     if (!panel) return null;
@@ -438,9 +438,11 @@ var CRMAllOrdersPage = (() => {
     return Object.keys(values).length ? { ...selection, panel, values } : null;
   }
 
-  function applyArtwork(area, name, checked) {
-    const rows = [...document.querySelectorAll(quickEditRowSelector)].filter(row =>
-      visible(row) && window.angular.element(row).scope()?.area === area);
+  function applyArtwork(design, area, name, checked) {
+    const rows = [...document.querySelectorAll(quickEditRowSelector)].filter(row => {
+      const scope = window.angular.element(row).scope();
+      return scope?.design === design && scope.area === area && visible(row);
+    });
     const panel = rows.length === 1 && [...rows[0].querySelectorAll(artworkPanelSelector)].find(visible);
     const input = panel && artworkInput(panel, area, name, input => visible(input) &&
       !input.matches(':disabled, [aria-disabled="true"]'));
@@ -518,7 +520,7 @@ var CRMAllOrdersPage = (() => {
       }
       const originalNotes = serialize(savedNoteFields(ctx.resource));
       restore = checkpoint(ctx.resource);
-      if (artwork) applyArtwork(area, action, checked);
+      if (artwork) applyArtwork(design, area, action, checked);
       else applyPrintAreas(ctx, plan);
       const latest = context(orderId);
       if (latest?.resource !== ctx.resource || !latest.scope.editMode) throw Error("The CRM editor changed. Review this order.");

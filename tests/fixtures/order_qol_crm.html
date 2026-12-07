@@ -287,7 +287,7 @@ function renderArtworkFields(panel, area) {
       input.checked = area[name] == 1;
       input.disabled = !orderScope.editMode;
       input.onchange = () => {
-        area[name] = input.checked ? 1 : 0;
+        area[name] = input.checked ? '1' : '0';
         fixtureArtworkClicks.push([area.id, name, area[name]]);
         renderFixture();
       };
