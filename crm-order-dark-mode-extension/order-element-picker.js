@@ -6,7 +6,6 @@
   const hideAttribute = "data-crm-order-custom-hidden";
   const editButton = '#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *)';
   const rootSelector = "#view-orders-index";
-  const pickerHint = "Click elements to hide them. Press Esc when finished.";
   const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
   const protectedSelector = '.edit-btn, .save-btn, .cancel-btn, [ng-click^="editModeOn("], [ng-click^="editModeOff("], [ng-click^="saveOrder("], .modal, [role="dialog"], [role="alertdialog"], .ngdialog-content';
   const ignoredSelector = 'script, style, iframe, [data-crm-order-menu-control], .crm-order-section-hide, .crm-order-all-control';
@@ -165,7 +164,7 @@
 
   function refresh() {
     const context = pickerContext();
-    if (picker && !pickerIsCurrent(context)) stopPicking();
+    if (picker && !pickerIsCurrent(context)) picker.stop();
     const { root, mode } = context;
     const rules = [...savedRules.values()].filter(rule => (rule.mode || "view") === mode);
     const fields = root && mode !== "list" && (picker || rules.some(rule => rule.scope !== "element"))
@@ -196,14 +195,6 @@
     });
   }
 
-  function stopPicking() {
-    if (!picker) return;
-    picker.listeners.abort();
-    picker.toolbar.remove();
-    picker.outline.remove();
-    picker = null;
-  }
-
   function pointedField(event) {
     if (!(event.target instanceof Element) || !picker.root.contains(event.target) ||
         event.target.closest(`${ignoredSelector}, ${protectedSelector}`)) return null;
@@ -216,95 +207,25 @@
     return { label: elementLabel(node), nodes: [node], target: node };
   }
 
-  function highlight(event) {
-    const field = pointedField(event);
-    picker.outline.hidden = !field;
-    const caption = field ? `Click to hide ${field.label}` : pickerHint;
-    if (picker.caption.textContent !== caption) picker.caption.textContent = caption;
-    if (!field) return;
-    const rects = field.nodes.filter(node => !node.matches("br")).flatMap(node => [...node.getClientRects()]);
-    const left = Math.min(...rects.map(rect => rect.left));
-    const top = Math.min(...rects.map(rect => rect.top));
-    const right = Math.max(...rects.map(rect => rect.right));
-    const bottom = Math.max(...rects.map(rect => rect.bottom));
-    Object.assign(picker.outline.style, {
-      left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px`
-    });
-  }
-
   function startPicking({ root, mode }) {
-    const listeners = new AbortController();
-    const toolbar = document.createElement("div");
-    toolbar.className = "crm-order-picker-toolbar";
-    const caption = document.createElement("span");
-    caption.textContent = pickerHint;
-    const done = document.createElement("button");
-    done.type = "button";
-    done.textContent = "Done";
-    const outline = document.createElement("div");
-    outline.className = "crm-order-picker-outline";
-    outline.hidden = true;
-    toolbar.append(caption, done);
-    toolbar.setAttribute("role", "region");
-    toolbar.setAttribute("aria-label", mode === "list" ? "CRM list element picker" : "Order element picker");
-    document.body.append(toolbar, outline);
-    const fields = mode === "list" ? [] : findFields(root, true, mode);
-    picker = { root, mode, url: location.href, listeners, toolbar, caption, outline, fields, saving: false };
-    done.focus();
-    const options = { capture: true, signal: listeners.signal };
-    const swallow = event => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick", "contextmenu"]) {
-      window.addEventListener(type, swallow, options);
-    }
-    window.addEventListener("pointermove", event => {
-      if (!picker.saving) highlight(event);
-    }, options);
-    window.addEventListener("scroll", () => { picker.outline.hidden = true; }, options);
-    window.addEventListener("keydown", event => {
-      if (event.key === "Escape") { swallow(event); stopPicking(); }
-    }, options);
-    window.addEventListener("click", async event => {
-      swallow(event);
-      if (event.target === done || !pickerIsCurrent(pickerContext())) {
-        stopPicking();
-        return;
-      }
-      if (event.button !== 0 || picker.saving) return;
-      const field = pointedField(event);
-      if (!field) return;
-      const current = picker;
-      const preference = field.target ? elementRule(root, field.target, field.label, mode) : field;
-      if (!preference) {
-        current.caption.textContent = "Point at a smaller element to pick it.";
-        return;
-      }
-      current.saving = true;
-      try {
-        const { key, value } = preference;
-        await chrome.storage.local.set({ [key]: value === true ? true : { ...value, hiddenAt: Date.now() } });
-        if (picker !== current) return;
-        current.outline.hidden = true;
-        current.caption.textContent = pickerHint;
-      } catch (_error) {
-        if (picker !== current) return;
-        current.caption.textContent = "Could not save the hide rule. Click to retry or press Esc.";
-      } finally {
-        current.saving = false;
-      }
-    }, options);
+    picker = { root, mode, url: location.href, fields: mode === "list" ? [] : findFields(root, true, mode) };
+    picker.stop = globalThis.CRMElementPicker.start({
+      ariaLabel: mode === "list" ? "CRM list element picker" : "Order element picker",
+      isCurrent: () => pickerIsCurrent(pickerContext()),
+      pointedField,
+      preference: field => field.target ? elementRule(root, field.target, field.label, mode) : field,
+      onStop: () => { picker = null; }
+    });
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     if (!["crm-order-picker:probe", "crm-order-picker:set-active"].includes(message?.type)) return false;
     const context = pickerContext();
     const url = location.href;
-    if (picker && !pickerIsCurrent(context)) stopPicking();
+    if (picker && !pickerIsCurrent(context)) picker.stop();
     const ready = canPick(context.root) && (message.type === "crm-order-picker:probe" || message.url === url);
     if (ready && message.type === "crm-order-picker:set-active") {
-      if (message.active === false) stopPicking();
+      if (message.active === false) picker?.stop();
       if (message.active === true && !picker) startPicking(context);
     }
     reply({ ready, url, active: Boolean(picker) });
@@ -339,5 +260,5 @@
   });
   window.addEventListener("hashchange", queueRefresh);
   window.addEventListener("popstate", queueRefresh);
-  window.addEventListener("pagehide", stopPicking);
+  window.addEventListener("pagehide", () => picker?.stop());
 })();

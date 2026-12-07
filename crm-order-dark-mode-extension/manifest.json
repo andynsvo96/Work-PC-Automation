@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CRM Order Assistant",
-  "version": "1.8.53",
+  "version": "1.8.54",
   "minimum_chrome_version": "111",
   "description": "CRM order tools, native All Orders and All Tabs editors, Salesforce tab reuse, and Orders email sender selection.",
   "permissions": ["storage", "tabs", "webNavigation", "scripting"],
@@ -59,8 +59,8 @@
     },
     {
       "matches": ["https://crm2.legacy.printfly.com/*"],
-      "js": ["order-sections.js", "stock-issue-reachout.js", "content.js", "order-element-picker.js"],
-      "css": ["dark-mode.css", "order-qol.css"],
+      "js": ["order-sections.js", "stock-issue-reachout.js", "content.js", "element-picker.js", "order-element-picker.js"],
+      "css": ["dark-mode.css", "order-qol.css", "element-picker.css"],
       "run_at": "document_start",
       "all_frames": true
     },
@@ -76,6 +76,12 @@
       "js": ["vendor-stock-styles.js", "vendor-stock-links.js"],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": ["https://*.salesforce.com/*", "https://*.force.com/*"],
+      "js": ["salesforce-visibility.js", "element-picker.js", "salesforce-account-visibility.js"],
+      "css": ["element-picker.css", "salesforce-account-visibility.css"],
+      "run_at": "document_idle"
     },
     {
       "matches": ["https://*.salesforce.com/*", "https://*.force.com/*"],

@@ -87,10 +87,10 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.inject()
 
     def inject(self, automation=True):
-        for name in ("all-tabs.css", "order-qol.css", "dark-mode.css"):
+        for name in ("all-tabs.css", "order-qol.css", "dark-mode.css", "element-picker.css"):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
-        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "order-element-picker.js"] if automation else []) + [
+        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "element-picker.js", "order-element-picker.js"] if automation else []) + [
             "all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js",
             "all-orders-page.js", "order-quick-edits.js",
         ]
@@ -928,6 +928,102 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Design Name"]').click()
         self.driver.switch_to.default_content()
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, name).is_displayed())
+
+    def show_salesforce_visibility(self):
+        # Reuse the fixture's Chrome storage and popup messaging on loopback.
+        self.driver.get(self.url + "/lightning/r/Account/001000000000001AAA/view")
+        self.driver.execute_script("localStorage.clear(); document.body.innerHTML = arguments[0];",
+            (ROOT / "tests/fixtures/salesforce_account_visibility.html").read_text(encoding="utf-8"))
+        for name in ("element-picker.css", "salesforce-account-visibility.css"):
+            self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
+                                       (EXTENSION / name).read_text(encoding="utf-8"))
+        self.driver.execute_script("""
+          window.fixtureSalesforceUrl = () => new URL(window.location.pathname + window.location.hash,
+            'https://fixture.lightning.force.com');
+          chrome.tabs.query = async () => [{ id: 1, url: fixtureSalesforceUrl().href }];
+        """)
+        self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8")
+            for name in ("salesforce-visibility.js", "element-picker.js")))
+        self.driver.execute_script("""
+          (() => {
+            const location = { get href() { return fixtureSalesforceUrl().href; },
+              get hostname() { return fixtureSalesforceUrl().hostname; } };
+        """ + (EXTENSION / "salesforce-account-visibility.js").read_text(encoding="utf-8") + "})();")
+
+    def test_salesforce_related_lists_hide_as_cards_and_use_a_separate_lock(self):
+        self.show_salesforce_visibility()
+        wait = WebDriverWait(self.driver, 5)
+        for section in ("notes", "opportunities"):
+            card = self.driver.find_element(By.ID, f"account-{section}")
+            wait.until(lambda _: card.find_element(By.CLASS_NAME, "crm-salesforce-section-hide")).click()
+            wait.until(lambda _: not card.is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "utility-notes").is_displayed())
+        self.driver.execute_script("document.querySelector('#account-notes a span:last-child').textContent = ' (5)';")
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "print"})
+        self.assertTrue(self.driver.find_element(By.ID, "account-notes").is_displayed())
+        self.driver.execute_cdp_cmd("Emulation.setEmulatedMedia", {"media": "screen"})
+
+        self.driver.execute_script("localStorage.setItem('fixture-extension:crmOrderHiddenSection:order-totals', 'true');")
+        lock = self.open_hidden_sections_popup()
+        self.assertEqual(self.driver.find_element(By.ID, "hidden-sections-panel").accessible_name, "Salesforce visibility")
+        self.assertFalse(self.driver.find_element(By.ID, "hidden-order-details").is_displayed())
+        self.assertEqual({item.text for item in self.driver.find_elements(By.CSS_SELECTOR, "#hidden-sections-list span")},
+                         {"Notes", "Opportunities"})
+        lock.click()
+        wait.until(lambda _: lock.get_attribute("aria-pressed") == "true")
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Notes"]').click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: d.find_element(By.ID, "account-notes").is_displayed()
+                   and not d.find_elements(By.CLASS_NAME, "crm-salesforce-section-hide"))
+        self.assertFalse(self.driver.find_element(By.ID, "account-opportunities").is_displayed())
+        lock = self.open_hidden_sections_popup()
+        lock.click()
+        wait.until(lambda _: lock.get_attribute("aria-pressed") == "false")
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: len(d.find_elements(By.CLASS_NAME, "crm-salesforce-section-hide")) == 2)
+        self.assertIsNone(self.driver.execute_script("return localStorage.getItem('fixture-extension:crmOrderSectionControlsLocked');"))
+
+    def test_salesforce_picker_hides_fields_without_following_links_and_tracks_account_navigation(self):
+        self.show_salesforce_visibility()
+        wait = WebDriverWait(self.driver, 5)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        toolbar = wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar"))
+        self.assertEqual(toolbar.accessible_name, "Salesforce Account element picker")
+        for field, target, label in (("account-status", "p.fieldComponent", "Account Status"),
+                                     ("account-phone", "a", "Phone"), ("customer-session", "a", "Join Customer Session")):
+            block = self.driver.find_element(By.ID, field)
+            pick = block.find_element(By.CSS_SELECTOR, target)
+            ActionChains(self.driver).move_to_element(pick).perform()
+            wait.until(lambda _: f"Click to hide {label}" in toolbar.text)
+            pick.click()
+            wait.until(lambda _: not block.is_displayed())
+        self.assertTrue(self.driver.current_url.endswith("/view"))
+        self.assertTrue(self.driver.find_element(By.ID, "account-email").is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "utility-phone").is_displayed())
+        self.driver.execute_script("""
+          history.pushState({}, '', '/lightning/r/Account/001000000000002AAA/view');
+          const layout = document.getElementById('account');
+          const next = layout.cloneNode(true);
+          next.querySelectorAll('[data-crm-salesforce-hidden]').forEach(node => node.removeAttribute('data-crm-salesforce-hidden'));
+          next.querySelectorAll('.crm-salesforce-section-hide').forEach(node => node.remove());
+          next.querySelector('#account-status .fieldComponent').textContent = 'Inactive';
+          layout.replaceWith(next);
+        """)
+        wait.until(lambda d: not d.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar")
+                   and not d.find_element(By.ID, "account-status").is_displayed())
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Phone"]').click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        wait.until(lambda d: d.find_element(By.ID, "account-phone").is_displayed())
+        self.driver.execute_script("history.pushState({}, '', '/lightning/r/Contact/003000000000001AAA/view');")
+        wait.until(lambda d: d.find_element(By.ID, "account-status").is_displayed()
+                   and not d.find_elements(By.CLASS_NAME, "crm-salesforce-section-hide"))
 
     def test_list_picker_persists_list_elements_and_restores_them_from_the_popup(self):
         def mount_report():

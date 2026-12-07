@@ -12,9 +12,11 @@ const pickElement = document.getElementById("pick-order-element");
 const sourceWindow = new URLSearchParams(location.search).get("sourceWindow");
 const { sections: sectionPreferences, details: detailPreferences, lockKey: sectionControlsLockKey,
   customPrefix, readCustomRule, isSectionHidden, readHiddenAt } = globalThis.CRMOrderSections;
+const salesforceVisibility = globalThis.CRMSalesforceVisibility;
 const visibilityKeys = [...sectionPreferences, ...detailPreferences].map(item => item.key);
 visibilityKeys.push(sectionControlsLockKey);
 const detailCheckboxes = new Map();
+let salesforceHost = "";
 let sectionControlsLocked = false;
 let savingSectionLock = false;
 let sectionPreferencesReadVersion = 0;
@@ -45,11 +47,12 @@ for (const detail of detailPreferences) {
 }
 
 function renderSectionControlsLock() {
+  const pages = salesforceHost ? "Salesforce Accounts" : "CRM orders";
   hiddenSectionsLock.setAttribute("aria-pressed", String(sectionControlsLocked));
   hiddenSectionsLock.setAttribute("aria-label", sectionControlsLocked ? "Unlock section hide buttons" : "Lock section hide buttons");
   hiddenSectionsLock.title = sectionControlsLocked
-    ? "Unlock to show the red × buttons on CRM orders"
-    : "Lock to hide the red × buttons on CRM orders";
+    ? `Unlock to show the red × buttons on ${pages}`
+    : `Lock to hide the red × buttons on ${pages}`;
   hiddenSectionsLockShackle.setAttribute("d", sectionControlsLocked ? "M8 10V7a4 4 0 0 1 8 0v3" : "M8 10V6a4 4 0 0 1 8 0");
 }
 
@@ -109,19 +112,25 @@ function renderHiddenSectionRows(hidden) {
 async function refreshHiddenSections() {
   const readVersion = ++sectionPreferencesReadVersion;
   try {
-    const values = await chrome.storage.local.get(null);
+    const [values, tab] = await Promise.all([chrome.storage.local.get(null), getActiveTab()]);
     if (readVersion !== sectionPreferencesReadVersion) return;
+    salesforceHost = salesforceVisibility.accountHost(tab?.url);
+    const title = salesforceHost ? "Salesforce visibility" : "Order visibility";
+    hiddenSectionsToggle.setAttribute("aria-label", title);
+    hiddenSectionsPanel.setAttribute("aria-label", title);
+    hiddenSectionsPanel.querySelector("h2").textContent = title;
     const scrollTop = hiddenSectionsPanel.scrollTop;
-    sectionControlsLocked = values[sectionControlsLockKey] === true;
+    const lockKey = salesforceHost ? salesforceVisibility.visibilityKey(salesforceHost, "lock") : sectionControlsLockKey;
+    sectionControlsLocked = values[lockKey] === true;
     renderSectionControlsLock();
     hiddenSectionsLock.disabled = savingSectionLock;
-    hiddenOrderDetails.disabled = false;
+    hiddenOrderDetails.hidden = hiddenOrderDetails.disabled = Boolean(salesforceHost);
     for (const [key, checkbox] of detailCheckboxes) {
       checkbox.defaultChecked = checkbox.checked = values[key] === true;
     }
-    const hidden = sectionPreferences.filter(section => isSectionHidden(values[section.key]));
+    const hidden = salesforceHost ? [] : sectionPreferences.filter(section => isSectionHidden(values[section.key]));
     for (const [key, value] of Object.entries(values)) {
-      const rule = readCustomRule(key, value);
+      const rule = salesforceHost ? salesforceVisibility.readRule(salesforceHost, key, value) : readCustomRule(key, value);
       if (!rule) continue;
       const context = rule.mode === "edit" ? " (Edit Order)" : rule.mode === "list" ? " (CRM list)" : "";
       hidden.push({ key, label: rule.label + context, custom: true });
@@ -129,8 +138,8 @@ async function refreshHiddenSections() {
     hidden.sort((a, b) => readHiddenAt(values[b.key]) - readHiddenAt(values[a.key]));
     hiddenSectionsStatus.classList.remove("error");
     hiddenSectionsStatus.textContent = hidden.length ? "Applies to matching elements in this Chrome profile." : "";
-    const hiddenCount = hidden.length + detailPreferences.filter(detail => values[detail.key] === true).length;
-    hiddenSectionsToggle.title = `Order visibility (${hiddenCount} hidden)`;
+    const detailCount = salesforceHost ? 0 : detailPreferences.filter(detail => values[detail.key] === true).length;
+    hiddenSectionsToggle.title = `${title} (${hidden.length + detailCount} hidden)`;
     renderHiddenSectionRows(new Map(hidden.map(section => [section.key, section])));
     hiddenSectionsPanel.scrollTop = scrollTop;
   } catch (_error) {
@@ -138,7 +147,7 @@ async function refreshHiddenSections() {
     hiddenSectionsLock.disabled = true;
     hiddenOrderDetails.disabled = true;
     hiddenSectionsStatus.classList.add("error");
-    hiddenSectionsStatus.textContent = "Could not read order visibility. Reopen the extension and try again.";
+    hiddenSectionsStatus.textContent = "Could not read visibility settings. Reopen the extension and try again.";
   }
 }
 
@@ -148,7 +157,8 @@ hiddenSectionsLock.addEventListener("click", async () => {
   savingSectionLock = true;
   hiddenSectionsLock.disabled = true;
   try {
-    await chrome.storage.local.set({ [sectionControlsLockKey]: locked });
+    const lockKey = salesforceHost ? salesforceVisibility.visibilityKey(salesforceHost, "lock") : sectionControlsLockKey;
+    await chrome.storage.local.set({ [lockKey]: locked });
     sectionControlsLocked = locked;
     renderSectionControlsLock();
     await refreshHiddenSections();
@@ -187,7 +197,8 @@ document.addEventListener("keydown", event => {
   }
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && Object.keys(changes).some(key => visibilityKeys.includes(key) || key.startsWith(customPrefix))) void refreshHiddenSections();
+  if (area === "local" && Object.keys(changes).some(key =>
+    visibilityKeys.includes(key) || key.startsWith(customPrefix) || key.startsWith(salesforceVisibility.prefix))) void refreshHiddenSections();
 });
 
 function setStatus(message) { toggle.closest(".toggle").title = `${message} Print output stays light.`; }
@@ -228,13 +239,14 @@ pickElement.addEventListener("click", async () => {
     const activeMatches = matches.filter(match => match.active);
     const targets = activeMatches.length ? activeMatches : matches;
     if (targets.length !== 1) {
-      throw Error(targets.length ? "More than one CRM view is visible in this tab." : "Open a CRM order or list to pick an element.");
+      throw Error(targets.length ? "More than one supported view is visible in this tab."
+        : "Open a CRM order or list, or a Salesforce Account, to pick an element.");
     }
     const [{ target, url, active }] = targets;
     if (!active && sourceWindow !== null) await chrome.windows.update(tab.windowId, { focused: true });
     const enabled = !active;
     const result = await chrome.tabs.sendMessage(tab.id, { type: "crm-order-picker:set-active", url, active: enabled }, target);
-    if (!result?.ready || result.active !== enabled) throw Error("The CRM page changed. Try again.");
+    if (!result?.ready || result.active !== enabled) throw Error("The page changed. Try again.");
     renderPickerState(result.active);
     if (enabled && window.top === window && sourceWindow === null) window.close();
   } catch (error) {

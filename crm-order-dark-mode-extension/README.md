@@ -15,6 +15,24 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Salesforce Account visibility - 1.8.54
+
+On a Salesforce Lightning Account, click the red **×** beside a related list
+title to hide the whole card. This includes **Notes**, **Opportunities**,
+**Cases**, **Files**, and other related lists in the Account layout.
+
+To hide an individual field in the Account header, open the extension and
+choose **Salesforce visibility** (the eye icon), then click the eyedropper.
+Point at a field such as **Account Status**, **Phone**, or
+**Join Customer Session** and click to hide its label and value together.
+Press **Esc** or click **Done** to finish.
+
+Use **Unhide** in **Salesforce visibility** to restore a card or field, and
+use the lock to hide or show the red **×** buttons. Choices apply to matching
+Accounts on the same Salesforce site in this Chrome profile and affect the
+on-screen layout only. Reload CRM Order Assistant at `chrome://extensions`
+and refresh open Salesforce Account pages. The local Automation app can stay running.
+
 ## Quick previews on CRM lists - 1.8.52
 
 Click the magnifying glass beside **Show Images & Sizes** to switch **Design
@@ -1449,6 +1467,8 @@ The list buttons use the native selectable rows in CRM's report table. The manif
 across the CRM host to reach embedded frames; `content.js` keeps its order-page
 gate. Styling exists only in screen media, so CRM printing stays light.
 
+Account visibility runs on desktop Lightning Account record views on HTTPS
+`*.salesforce.com` and `*.force.com`. It uses the existing Salesforce host access.
 The separate sender content script runs on HTTPS `*.salesforce.com` and
 `*.force.com` pages, including matching frames, and acts only on Salesforce's
 OutgoingEmail From fields. It uses the extension's existing Salesforce host

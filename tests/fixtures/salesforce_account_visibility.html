@@ -1,0 +1,59 @@
+<style>
+  flexipage-record-home-template-desktop2, .listWrapper, lst-related-list-single-container { display: block; }
+  records-highlights-details-item { display: inline-block; margin-inline-end: 20px; }
+</style>
+<button id="utility-phone">Phone</button>
+<article id="utility-notes"><h2>Notes</h2></article>
+<flexipage-record-home-template-desktop2 id="account">
+  <records-lwc-highlights-panel>
+    <records-highlights-details-item id="account-status" slot="secondaryFields">
+      <div><p class="slds-text-title">Account Status</p><p class="fieldComponent">Active</p></div>
+    </records-highlights-details-item>
+    <records-highlights-details-item id="account-phone" slot="secondaryFields">
+      <div><p class="slds-text-title">Phone</p><p class="fieldComponent"><a href="#dial">555-0100</a></p></div>
+    </records-highlights-details-item>
+    <records-highlights-details-item id="customer-session" slot="secondaryFields">
+      <div><p class="slds-text-title">Join Customer Session</p><p class="fieldComponent"><a href="#session">Join Customer Session</a></p></div>
+    </records-highlights-details-item>
+    <records-highlights-details-item id="account-email" slot="secondaryFields">
+      <div><p class="slds-text-title">Email</p><p class="fieldComponent">account@example.test</p></div>
+    </records-highlights-details-item>
+  </records-lwc-highlights-panel>
+  <lst-related-list-container>
+    <div class="listWrapper" id="account-notes">
+      <lst-related-list-single-container>
+        <laf-progressive-container><slot><lst-related-list-single-aura-wrapper>
+          <article class="slds-card forceRelatedListCardDesktop">
+            <header><h2 class="slds-card__header-title">
+              <a class="slds-card__header-link" href="#notes"><span class="slds-truncate">Notes</span><span> (0)</span></a>
+            </h2><button type="button">New</button></header>
+          </article>
+        </lst-related-list-single-aura-wrapper></slot></laf-progressive-container>
+      </lst-related-list-single-container>
+    </div>
+    <div class="listWrapper" id="account-opportunities">
+      <lst-related-list-single-container>
+        <laf-progressive-container><slot><lst-related-list-single-app-builder-mapper>
+          <article class="slds-card">
+            <lst-related-list-view-manager>
+              <h2 class="slds-card__header-title">
+                <a class="slds-card__header-link" href="#opportunities"><span class="slds-truncate">Opportunities</span><span> (1)</span></a>
+              </h2>
+              <button type="button">New</button>
+              <table><tr><td>Example opportunity</td></tr></table>
+            </lst-related-list-view-manager>
+          </article>
+        </lst-related-list-single-app-builder-mapper></slot></laf-progressive-container>
+      </lst-related-list-single-container>
+    </div>
+    <div class="listWrapper" id="account-cases">
+      <lst-related-list-single-container>
+        <article class="slds-card">
+          <h2 class="slds-card__header-title">
+            <a class="slds-card__header-link" href="#cases"><span class="slds-truncate">Cases</span><span> (0)</span></a>
+          </h2>
+        </article>
+      </lst-related-list-single-container>
+    </div>
+  </lst-related-list-container>
+</flexipage-record-home-template-desktop2>
