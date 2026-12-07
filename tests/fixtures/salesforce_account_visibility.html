@@ -1,11 +1,33 @@
 <style>
   flexipage-record-home-template-desktop2, .listWrapper, lst-related-list-single-container { display: block; }
   records-highlights-details-item { display: inline-block; margin-inline-end: 20px; }
+  flexipage-component2[slot="sidebar"] { display: block; margin-block: 12px; }
+  .slds-tabs_card { padding: 12px; }
+  .slds-tabs_card ul { display: flex; list-style: none; gap: 14px; }
 </style>
 <button id="utility-phone">Phone</button>
 <article id="utility-notes"><h2>Notes</h2></article>
 <flexipage-record-home-template-desktop2 id="account">
   <records-lwc-highlights-panel>
+    <div class="primaryFieldRow">
+      <div data-target-selection-name="sfdc:StandardButton.Account.Follow">
+        <button type="button" onclick="fixtureSalesforceActions++">Follow</button>
+      </div>
+      <runtime_platform_actions-actions-ribbon>
+        <ul>
+          <li data-target-selection-name="sfdc:QuickAction.Account.Flynet_Create_Quote">
+            <button type="button" onclick="fixtureSalesforceActions++">Flynet Create Quote</button>
+          </li>
+          <li id="sync-account" data-target-selection-name="sfdc:QuickAction.Account.Sync_Account_From_CRM2">
+            <button type="button" onclick="fixtureSalesforceActions++">Sync Account From CRM2</button>
+          </li>
+          <li data-target-selection-name="sfdc:QuickAction.FeedItem.ContentNote">
+            <button type="button" onclick="fixtureSalesforceActions++">New Note</button>
+          </li>
+          <li class="overflow"><button type="button" aria-label="More Account Actions">▾</button></li>
+        </ul>
+      </runtime_platform_actions-actions-ribbon>
+    </div>
     <records-highlights-details-item id="account-status" slot="secondaryFields">
       <div><p class="slds-text-title">Account Status</p><p class="fieldComponent">Active</p></div>
     </records-highlights-details-item>
@@ -56,4 +78,54 @@
       </lst-related-list-single-container>
     </div>
   </lst-related-list-container>
+  <div class="region-sidebar-right">
+    <flexipage-component2 data-component-id="FlynetCustomerSettings2" slot="sidebar">
+      <div>
+        <div id="tax-switch">
+          <label>Tax Exempt Status <input type="checkbox" checked onclick="fixtureSalesforceActions++"></label>
+          <span>Taxable</span>
+        </div>
+        <div id="brand-switch">
+          <span>Inside Brand Tag</span>
+          <button type="button" role="switch" aria-checked="true" onclick="fixtureSalesforceActions++">Tagging</button>
+        </div>
+      </div>
+    </flexipage-component2>
+    <flexipage-component2 id="activity-panel" data-component-id="flexipage_tabset2" slot="sidebar">
+      <flexipage-tabset2>
+        <div class="slds-tabs_card">
+          <lightning-tabset>
+            <ul role="tablist">
+              <li><a href="#activity" role="tab" data-tab-value="activityTab">Activity</a></li>
+              <li><a href="#chatter" role="tab" data-tab-value="collaborateTab"
+                  onclick="event.preventDefault(); this.setAttribute('aria-selected', 'true')">Chatter</a></li>
+              <li><a href="#settings" role="tab" data-tab-value="customTab5">Settings</a></li>
+            </ul>
+            <flexipage-tab2 role="tabpanel">
+              <div class="activityPanel">
+                <lightning-button-group id="log-a-call" data-target-selection-name="LogACallTab">
+                  <button type="button" aria-label="Log a Call" onclick="fixtureSalesforceActions++">Call</button>
+                  <button type="button" aria-label="More Log a Call Actions" onclick="fixtureSalesforceActions++">▾</button>
+                </lightning-button-group>
+                <lightning-button-group data-target-selection-name="NewTaskTab">
+                  <button type="button" aria-label="New Task">Task</button>
+                </lightning-button-group>
+                <div class="insights-toggle"><label>Only show activities with insights <input type="checkbox"></label></div>
+                <div class="skip-timeline-wrapper">
+                  <div class="standardTimelineUpcomingActivities"><button type="button">Upcoming &amp; Overdue</button></div>
+                  <div class="slds-text-align_center"><button class="slds-button_brand" type="button">Show All Activities</button></div>
+                </div>
+              </div>
+            </flexipage-tab2>
+          </lightning-tabset>
+        </div>
+      </flexipage-tabset2>
+    </flexipage-component2>
+    <flexipage-component2 id="messages-panel" data-component-id="TwilioSF_TwoWayMessages1" slot="sidebar">
+      <div class="TwilioSFTwoWayMessages">
+        <div class="header"><article><h2 class="slds-card__header-title"><span>Messages</span></h2></article></div>
+        <textarea aria-label="Message"></textarea>
+      </div>
+    </flexipage-component2>
+  </div>
 </flexipage-record-home-template-desktop2>

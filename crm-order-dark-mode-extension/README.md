@@ -15,6 +15,19 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Salesforce Account sidebar visibility - 1.8.55
+
+Use the red **×** to hide the **Activity / Chatter / Settings** panel or the
+**Messages** card independently. The eye menu's **Salesforce visibility**
+eyedropper also works on **Tax Exempt Status**, **Inside Brand Tag**, Account
+header actions such as **Sync Account From CRM2**, and Activity controls
+such as **Log a Call** and **Only show activities with insights**. A pick
+hides the control without running its action.
+
+Use **Unhide** to restore items and the lock to hide or show the red **×**
+buttons. Reload CRM Order Assistant at `chrome://extensions` and refresh open
+Salesforce Account pages. The local Automation app can stay running.
+
 ## Salesforce Account visibility - 1.8.54
 
 On a Salesforce Lightning Account, click the red **×** beside a related list

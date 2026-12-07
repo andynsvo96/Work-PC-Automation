@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   function start({ ariaLabel, hint = "Click elements to hide them. Press Esc when finished.",
-    isCurrent, pointedField, preference, onStop }) {
+    isCurrent, pointedField, preference, onStop, keyboardPick = false }) {
     const listeners = new AbortController();
     const toolbar = document.createElement("div");
     toolbar.className = "crm-order-picker-toolbar";
@@ -48,23 +48,12 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick", "contextmenu"]) {
-      window.addEventListener(type, swallow, options);
-    }
-    window.addEventListener("pointermove", event => {
-      if (!saving) highlight(event);
-    }, options);
-    window.addEventListener("scroll", () => { outline.hidden = true; }, options);
-    window.addEventListener("keydown", event => {
-      if (event.key === "Escape") { swallow(event); stop(); }
-    }, options);
-    window.addEventListener("click", async event => {
-      swallow(event);
+    async function select(event) {
       if (event.target === done || !isCurrent()) {
         stop();
         return;
       }
-      if (event.button !== 0 || saving) return;
+      if (saving) return;
       const field = pointedField(event);
       if (!field) return;
       const rule = preference(field);
@@ -84,6 +73,31 @@
       } finally {
         saving = false;
       }
+    }
+
+    for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick", "contextmenu"]) {
+      window.addEventListener(type, swallow, options);
+    }
+    window.addEventListener("pointermove", event => {
+      if (!saving) highlight(event);
+    }, options);
+    window.addEventListener("scroll", () => { outline.hidden = true; }, options);
+    const activationKey = event => event.key === "Enter" || event.key === " ";
+    window.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        swallow(event);
+        stop();
+      } else if (keyboardPick && activationKey(event)) {
+        swallow(event);
+        if (!event.repeat) void select(event);
+      }
+    }, options);
+    if (keyboardPick) window.addEventListener("keyup", event => {
+      if (activationKey(event)) swallow(event);
+    }, options);
+    window.addEventListener("click", event => {
+      swallow(event);
+      if (event.button === 0) void select(event);
     }, options);
     return stop;
   }

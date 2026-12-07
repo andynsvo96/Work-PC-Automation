@@ -66,6 +66,7 @@
       const tabset = node.querySelector("flexipage-tabset2 > .slds-tabs_card");
       if (tabset?.querySelector('[role="tab"][data-tab-value="activityTab"]')) {
         sections.push({ ...visibilityItem(node, "section", "Activity / Chatter / Settings"), heading: tabset, tabset: true });
+        continue;
       }
       const messages = node.querySelector(".TwilioSFTwoWayMessages .header h2.slds-card__header-title");
       if (messages) sections.push({ ...visibilityItem(node, "section", "Messages"), heading: messages });
@@ -74,13 +75,15 @@
   }
 
   function findAccountSwitches(settings, add) {
-    const controls = new Set([...settings.querySelectorAll(
+    const candidates = settings.querySelectorAll(
       'lightning-input, input[type="checkbox"], [role="switch"], [role="checkbox"], button[aria-pressed]'
-    )].map(node => node.closest("lightning-input") || node));
+    );
+    const controls = [...new Set(Array.from(candidates, node => node.closest("lightning-input") || node))];
     for (const control of controls) {
       let match;
-      for (let node = control; node !== settings; node = node.parentElement) {
-        if ([...controls].some(other => other !== control && node.contains(other))) break;
+      for (let node = control; node && node !== settings; node = node.parentElement) {
+        // Include the switch label and state without picking its neighboring switch.
+        if (controls.some(other => other !== control && node.contains(other))) break;
         const title = [node.getAttribute("aria-label"), node.getAttribute("label"), node.textContent]
           .join(" ").replace(/\s+/g, " ").toLowerCase();
         const labels = switchLabels.filter(label => title.includes(label.toLowerCase()));

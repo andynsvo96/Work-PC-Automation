@@ -938,6 +938,7 @@ class OrderQolBrowserTests(unittest.TestCase):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
         self.driver.execute_script("""
+          window.fixtureSalesforceActions = 0;
           window.fixtureSalesforceUrl = () => new URL(window.location.pathname + window.location.hash,
             'https://fixture.lightning.force.com');
           chrome.tabs.query = async () => [{ id: 1, url: fixtureSalesforceUrl().href }];
@@ -982,7 +983,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         wait.until(lambda _: lock.get_attribute("aria-pressed") == "false")
         self.driver.switch_to.default_content()
         self.driver.execute_script("document.getElementById('popup').remove();")
-        wait.until(lambda d: len(d.find_elements(By.CLASS_NAME, "crm-salesforce-section-hide")) == 2)
+        wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, "lst-related-list-container .crm-salesforce-section-hide")) == 2)
         self.assertIsNone(self.driver.execute_script("return localStorage.getItem('fixture-extension:crmOrderSectionControlsLocked');"))
 
     def test_salesforce_picker_hides_fields_without_following_links_and_tracks_account_navigation(self):
@@ -1024,6 +1025,67 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("history.pushState({}, '', '/lightning/r/Contact/003000000000001AAA/view');")
         wait.until(lambda d: d.find_element(By.ID, "account-status").is_displayed()
                    and not d.find_elements(By.CLASS_NAME, "crm-salesforce-section-hide"))
+
+    def test_salesforce_sidebar_cards_hide_and_restore_independently(self):
+        self.show_salesforce_visibility()
+        wait = WebDriverWait(self.driver, 5)
+        activity = self.driver.find_element(By.ID, "activity-panel")
+        messages = self.driver.find_element(By.ID, "messages-panel")
+        chatter = activity.find_element(By.CSS_SELECTOR, '[data-tab-value="collaborateTab"]')
+        draft = messages.find_element(By.TAG_NAME, "textarea")
+        chatter.click()
+        draft.send_keys("Fixture draft")
+        hide_activity = wait.until(lambda _: activity.find_element(By.CLASS_NAME, "crm-salesforce-section-hide"))
+        self.assertTrue(self.driver.execute_script("return !arguments[0].closest('[role=tablist]');", hide_activity))
+        hide_activity.click()
+        wait.until(lambda _: not activity.is_displayed())
+        self.assertTrue(messages.is_displayed())
+        messages.find_element(By.CLASS_NAME, "crm-salesforce-section-hide").click()
+        wait.until(lambda _: not messages.is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "tax-switch").is_displayed())
+        self.assertTrue(self.driver.find_element(By.ID, "account-notes").is_displayed())
+        self.open_hidden_sections_popup()
+        for label in ("Activity / Chatter / Settings", "Messages"):
+            self.driver.find_element(By.CSS_SELECTOR, f'[aria-label="Unhide {label}"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda _: activity.is_displayed() and messages.is_displayed())
+        self.assertEqual(chatter.get_attribute("aria-selected"), "true")
+        self.assertEqual(draft.get_attribute("value"), "Fixture draft")
+
+    def test_salesforce_picker_hides_sidebar_switches_and_actions_without_activating_them(self):
+        self.show_salesforce_visibility()
+        wait = WebDriverWait(self.driver, 5)
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        toolbar = wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar"))
+        tax = self.driver.find_element(By.ID, "tax-switch")
+        checkbox = tax.find_element(By.TAG_NAME, "input")
+        checkbox.send_keys(Keys.SPACE)
+        wait.until(lambda _: not tax.is_displayed())
+        self.assertTrue(checkbox.is_selected())
+        for selector, control, label in (
+            ("#brand-switch", "button", "Inside Brand Tag"),
+            ("#sync-account", "button", "Sync Account From CRM2"),
+            ("#log-a-call", 'button[aria-label^="More"]', "Log a Call"),
+            (".insights-toggle", "label", "Only show activities with insights"),
+        ):
+            item = self.driver.find_element(By.CSS_SELECTOR, selector)
+            target = item.find_element(By.CSS_SELECTOR, control)
+            ActionChains(self.driver).move_to_element(target).perform()
+            wait.until(lambda _: f"Click to hide {label}" in toolbar.text)
+            target.click()
+            wait.until(lambda _: not item.is_displayed())
+        toolbar.find_element(By.TAG_NAME, "button").click()
+        self.assertEqual(self.driver.execute_script("return fixtureSalesforceActions;"), 0)
+        self.assertTrue(self.driver.find_element(By.ID, "activity-panel").is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[data-target-selection-name="NewTaskTab"]').is_displayed())
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Tax Exempt Status"]').click()
+        self.driver.switch_to.default_content()
+        wait.until(lambda _: tax.is_displayed())
+        self.assertFalse(self.driver.find_element(By.ID, "brand-switch").is_displayed())
 
     def test_list_picker_persists_list_elements_and_restores_them_from_the_popup(self):
         def mount_report():
