@@ -464,7 +464,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.show("/order/1234567?quick-edits=artwork")
         self.driver.execute_script("""
           const area = resource.designs[1].printAreas[1];
-          Object.assign(area, {flatten: '1', recreates: 0, studioColorSwap: 1,
+          Object.assign(area, {flatten: '1', recreates: 1, imagerepair: '1', studioColorSwap: 1,
                                 vinyl: [{names: 1}, {numbers: 1}]});
           resource.artNotes = 'Keep the order note.';
           const openEditor = orderScope.editModeOn;
@@ -475,28 +475,33 @@ class OrderQolBrowserTests(unittest.TestCase):
           renderFixture();
         """)
         flatten = self.artwork_checkbox("Flatten")
+        controls = flatten.find_element(By.XPATH, "../..")
+        self.assertEqual([label.text for label in controls.find_elements(By.TAG_NAME, "label")],
+                         ["Halftones", "Flatten"])
+        self.assertFalse(self.artwork_checkbox("Halftones").is_selected())
         self.assertTrue(flatten.is_selected())
         self.driver.execute_script("arguments[0].click();", flatten)
         self.assertTrue(flatten.is_selected())
         self.assertIsNone(self.driver.execute_script("return window.fixtureEditOpens;"))
-        for name, checked in (("Flatten", False), ("Recreate", True), ("Image Repair", True)):
+        for name, checked in (("Halftones", True), ("Flatten", False)):
             self.artwork_checkbox(name).find_element(By.XPATH, "..").click()
             self.quick_status("Quick Edit saved.")
             self.assertEqual(self.artwork_checkbox(name).is_selected(), checked)
         self.assertEqual(self.driver.execute_script("return [fixtureEditOpens, fixtureQuickSaves, fixtureArtworkClicks];"),
-                         [3, 3, [["1011", "flatten", "0"], ["1011", "recreates", "1"], ["1011", "imagerepair", "1"]]])
+                         [2, 2, [["1011", "halftones", "1"], ["1011", "flatten", "0"]]])
         self.driver.refresh()
         self.inject()
         self.assertEqual(self.driver.execute_script("""
-          return [resource.designs[1].printAreas[1], resource.designs[1].printAreas[0].recreates,
-                  resource.designs[0].printAreas[1].imagerepair, resource.artNotes];
+          return [resource.designs[1].printAreas[1], resource.designs[1].printAreas[0].halftones,
+                  resource.designs[0].printAreas[1].halftones, resource.artNotes];
         """), [
             {"id": "1011", "description": "Back", "printMethodDescription": "HD Digital", "width": "12",
-             "flatten": "0", "recreates": "1", "imagerepair": "1", "studioColorSwap": 1,
+             "halftones": "1", "flatten": "0", "recreates": 1, "imagerepair": "1", "studioColorSwap": 1,
              "vinyl": [{"names": 1}, {"numbers": 1}]},
             None, None, "Keep the order note.",
         ])
-        self.assertTrue(self.artwork_checkbox("Image Repair").is_selected())
+        self.assertTrue(self.artwork_checkbox("Halftones").is_selected())
+        self.assertFalse(self.artwork_checkbox("Flatten").is_selected())
 
     def test_artwork_quick_edits_follow_native_availability_and_leave_manual_editing_to_crm(self):
         self.show("/order/1234567?quick-edits=artwork-availability")
@@ -504,32 +509,37 @@ class OrderQolBrowserTests(unittest.TestCase):
           resource.designs[1].printAreas[1].printMethodDescription = 'Heat Press';
           renderFixture();
         """)
-        flatten = self.artwork_checkbox("Flatten", "Front")
+        halftones = self.artwork_checkbox("Halftones", "Front")
         self.assertTrue(self.driver.execute_script("""
           const controls = arguments[0].closest('.crm-order-artwork-quick-edits');
           const panel = controls.closest('.printarea');
           const notes = panel.querySelector('p');
-          const artworkRow = panel.querySelector('input[ng-model="area.flatten"]').closest('[ng-show]');
+          const artworkRow = panel.querySelector('input[ng-model="area.halftones"]').closest('[ng-show]');
           return notes.getBoundingClientRect().bottom <= controls.getBoundingClientRect().top &&
                  controls.nextElementSibling === artworkRow;
-        """, flatten))
+        """, halftones))
         visible_labels = ".tab-pane.active .crm-order-artwork-quick-edits label:not([hidden])"
         self.assertEqual([label.text for label in self.driver.find_elements(By.CSS_SELECTOR, visible_labels)],
-                         ["Flatten", "Recreate"])
+                         ["Halftones", "Flatten"])
+        self.driver.execute_script("resource.designs[1].printAreas[1].printMethodDescription = 'Embroidery'; renderFixture();")
+        self.artwork_checkbox("Flatten")
+        self.assertEqual([label.text for label in self.driver.find_elements(By.CSS_SELECTOR, visible_labels)],
+                         ["Halftones", "Flatten", "Flatten"])
         self.edit()
         self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, visible_labels), [])
         self.assertIsNone(self.driver.execute_script("return window.fixtureQuickSaves;"))
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '.tab-pane.active input[ng-model="area.flatten"]').is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '.tab-pane.active input[ng-model="area.halftones"]').is_displayed())
 
     def test_artwork_quick_edits_stop_when_the_saved_order_omits_the_change(self):
         self.show("/order/1234567?quick-edits=artwork-rejected")
         self.driver.execute_script("""
-          orderScope.fixtureTransformSave = saved => { delete saved.designs[1].printAreas[1].recreates; };
+          orderScope.fixtureTransformSave = saved => { delete saved.designs[1].printAreas[1].halftones; };
         """)
-        self.artwork_checkbox("Recreate").click()
-        self.quick_status("CRM did not confirm Recreate as checked.")
-        self.assertFalse(self.artwork_checkbox("Recreate").is_selected())
-        self.artwork_checkbox("Recreate").click()
+        self.artwork_checkbox("Halftones").click()
+        self.quick_status("CRM did not confirm Halftones as checked.")
+        self.assertFalse(self.artwork_checkbox("Halftones").is_selected())
+        self.artwork_checkbox("Halftones").click()
         self.quick_status("Review the previous Save Order")
         self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
 

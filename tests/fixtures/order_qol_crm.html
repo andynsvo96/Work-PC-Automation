@@ -278,7 +278,10 @@ function renderArtworkFields(panel, area) {
     row.classList.toggle('ng-hide', !orderScope.editMode || orderScope.transfersOnly);
     for (const [name, title] of fields) {
       const label = document.createElement('label');
-      label.classList.toggle('ng-hide', name !== 'studioColorSwap' && area.printMethodDescription === 'Heat Press');
+      const hidden = name === 'halftones'
+        ? !['HD Digital', 'Screen Printing'].includes(area.printMethodDescription)
+        : name !== 'studioColorSwap' && area.printMethodDescription === 'Heat Press';
+      label.classList.toggle('ng-hide', hidden);
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.setAttribute('ng-model', 'area.' + name);
@@ -296,7 +299,8 @@ function renderArtworkFields(panel, area) {
     }
     return row;
   }
-  panel.append(artworkRow([['flatten', 'Flatten'], ['recreates', 'Recreate'], ['studioColorSwap', 'Studio Color Swap']]));
+  panel.append(artworkRow([['halftones', 'Halftones']]),
+    artworkRow([['flatten', 'Flatten'], ['recreates', 'Recreate'], ['studioColorSwap', 'Studio Color Swap']]));
   for (const vinyl of area.vinyl || []) {
     const wrapper = document.createElement('div');
     wrapper.setAttribute('ng-repeat', 'vinyl in area.vinyl');

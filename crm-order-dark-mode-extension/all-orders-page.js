@@ -12,7 +12,7 @@ var CRMAllOrdersPage = (() => {
     production: 'input[ng-model="scheduledPrintDate"]:is([custom-class-datepicker-popup], [datepicker-popup], [uib-datepicker-popup])'
   };
   const quickEditRowSelector = '#order-design-details .tab-pane.active [ng-repeat="(areaIndex, area) in design.printAreas"]';
-  const artworkFields = { flatten: "Flatten", recreates: "Recreate", imagerepair: "Image Repair" };
+  const artworkFields = { halftones: "Halftones", flatten: "Flatten" };
   const artworkPanelSelector = ":scope > .panel > .printarea";
   const artworkEditRow = '[ng-show="editMode && !transfersOnly"]';
   const dialogSelector = '.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .modal-content, .ngdialog-content';
@@ -418,7 +418,6 @@ var CRMAllOrdersPage = (() => {
   }
 
   function artworkInput(panel, area, name, eligible) {
-    // Image Repair can appear once per vinyl row, with each input bound to the same area.
     return [...panel.querySelectorAll(`input[type="checkbox"][ng-model="area.${name}"]`)]
       .find(input => eligible(input) && window.angular.element(input).scope()?.area === area);
   }

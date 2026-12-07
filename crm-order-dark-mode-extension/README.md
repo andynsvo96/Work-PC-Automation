@@ -15,6 +15,17 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Artwork Quick Edits - 1.8.64
+
+In the order view, use **Halftones** or **Flatten** below the print-area notes.
+The two shortcuts reflect the current settings and appear where CRM offers the
+corresponding checkbox in **Edit Order**. The extension saves the change for
+that print area through **Save Order** and checks the saved value. If a save
+needs review, check the order in CRM before trying again.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
+tabs. The local Automation app can stay running.
+
 ## Bella+Canvas supplier searches - 1.8.63
 
 On CRM orders and in **Edit Order**, the **S&S** link uses the Bella+Canvas
@@ -103,18 +114,6 @@ note through **Save Order** and preserves the artwork approval setting. If
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
 tabs. The local Automation app can stay running.
-
-## Artwork Quick Edits - 1.8.57
-
-In the order view, check or uncheck **Flatten**, **Recreate**, or **Image Repair**
-below the print-area notes, where CRM shows the artwork options in Edit Order.
-Each checkbox shows the current setting and appears wherever CRM offers that
-option in Edit Order. The extension opens **Edit Order**, changes the setting
-for that print area, clicks **Save Order**, and checks the saved value. If a
-save needs review, check the order in CRM before trying again.
-
-Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
-pages. The local Automation app can stay running.
 
 ## Salesforce Account sidebar visibility - 1.8.55
 
