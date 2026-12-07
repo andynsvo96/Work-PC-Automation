@@ -277,6 +277,7 @@ def _group_rows(reachouts, scans):
         row.update(
             sizes=list(row["sizes"].values()),
             solution="Varies" if len(solutions) > 1 else next(iter(solutions), ""),
+            solutions=sorted(solutions),
             suggestion=next(iter(suggestions.values())) if len(suggestions) == 1 else "Varies",
             reachout_count=len(row["reachouts"]),
             last_reached_at=row["reachouts"][0]["confirmed_at"] if row["reachouts"] else "",

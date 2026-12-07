@@ -811,13 +811,19 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .workspace-nav-btn{min-height:30px;padding:7px 11px;border-radius:7px;font-size:11px}.workspace-nav-btn.active{background:var(--rough-card-alt)!important;border-color:transparent!important;color:var(--rough-text)!important}
 .processing-nav-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .processing-nav-row .workspace-nav{min-width:0;margin-bottom:0}
-.stock-issue-nav-actions,.stock-issue-report-heading{display:flex;align-items:center;gap:6px}
+.stock-issue-nav-actions,.stock-issue-data-actions,.stock-issue-report-heading{display:flex;align-items:center;gap:6px}
 .stock-issue-report-heading{flex-wrap:wrap;gap:10px}
 .stock-issue-supplier{padding:4px 8px;border:1px solid var(--rough-border);border-radius:6px;color:var(--rough-text);font-size:12px;text-decoration:none}
 .stock-issue-supplier:hover{background:var(--rough-card-alt);text-decoration:underline}
 @media (max-width:700px){.processing-nav-row{flex-wrap:wrap}.processing-nav-row .workspace-nav{margin-inline:0}#stockIssueExport{margin-inline-start:auto}}
 .stock-issue-nav{position:relative;margin-inline-start:12px}
 .stock-issue-nav::before{content:'';position:absolute;inset-block:4px;inset-inline-start:-10px;width:1px;background:var(--rough-border)}
+#stockIssueFilter{display:inline-grid;place-items:center;padding-block:3px}
+#stockIssueFilter.active{background:var(--rough-blue);border-color:var(--rough-blue);color:#fff}
+#stockIssueFilterDialog{width:min(410px,calc(100% - 32px));box-sizing:border-box;color:var(--rough-text)}
+.stock-issue-filter-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0;padding:8px;border:1px solid var(--rough-border);border-radius:6px}
+.stock-issue-filter-dates label{display:grid;gap:4px;font-size:13px}
+.stock-issue-filter-dates input{box-sizing:border-box;width:100%;min-width:0;padding:6px;border:1px solid var(--rough-border);border-radius:6px;font:inherit}
 .stock-issue-table{min-width:700px}
 :root .stock-issue-table th button,:root .stock-issue-table .stock-issue-link{padding:3px 4px;border:0;background:transparent;color:inherit;font:inherit}
 :root .stock-issue-table th button:hover:not(:disabled),:root .stock-issue-table .stock-issue-link:hover:not(:disabled){background:var(--rough-divider)}
@@ -828,6 +834,9 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .stock-issue-table tr[onclick]:hover,.stock-issue-table tr[onclick]:focus-within{background:var(--rough-card-alt)}
 .stock-issue-table .stock-issue-link{text-decoration:underline;font-weight:700}
 .stock-issue-table td,.stock-issue-report-group td{overflow-wrap:anywhere}
+.stock-issue-table .stock-issue-style,.stock-issue-table .stock-issue-date{width:1%;white-space:nowrap;overflow-wrap:normal}
+.stock-issue-table .stock-issue-suggestion{max-width:30ch}
+.stock-issue-table .stock-issue-count{text-align:center}
 #stockIssueDataStatus:not(:empty),#stockIssueScanStatus:not(:empty){margin-bottom:10px}
 #stockIssueReport{width:min(840px,calc(100% - 32px));max-width:none;padding:0;border:0;border-radius:14px;background:var(--rough-card);color:var(--rough-text)}
 .stock-issue-report-shell{display:flex;flex-direction:column;max-height:calc(100dvh - 48px);margin:0;box-sizing:border-box}
@@ -1426,7 +1435,14 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     <div class='card rough-card'>
       <div class='rough-card-head'>
         <div><h2 id='stockIssueDataTitle'>Stock Issue Data</h2></div>
-        <button class='secondary tiny' type='button' id='stockIssueRefresh' onclick='loadStockIssueData()'>Refresh</button>
+        <div class='stock-issue-data-actions'>
+          <button class='secondary tiny' type='button' id='stockIssueRefresh' onclick='loadStockIssueData()'>Refresh</button>
+          <button class='secondary tiny' type='button' id='stockIssueFilter' aria-label='Filter stock issues' title='Filter stock issues' aria-haspopup='dialog' aria-controls='stockIssueFilterDialog' onclick='openStockIssueFilters()'>
+            <svg width='16' height='16' viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linejoin='round'>
+              <path d='M3 4h18l-7 8v6l-4 2v-8z'/>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class='muted' id='stockIssueDataStatus' role='status'></div>
       <div class='muted' id='stockIssueScanStatus' role='status'></div>
@@ -1439,7 +1455,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
             <th scope='col'><button type='button' data-stock-issue-sort='sizes' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Affected sizes</button></th>
             <th scope='col'><button type='button' data-stock-issue-sort='solution' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Solution</button></th>
             <th scope='col'><button type='button' data-stock-issue-sort='suggestion' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Suggestion</button></th>
-            <th scope='col'><button type='button' data-stock-issue-sort='reachout_count' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Reachouts</button></th>
+            <th scope='col' class='stock-issue-count'><button type='button' data-stock-issue-sort='reachout_count' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Reachouts</button></th>
             <th scope='col' aria-sort='descending'><button type='button' data-stock-issue-sort='last_reached_at' onclick='sortStockIssueData(this.dataset.stockIssueSort)'>Last reached out</button></th>
           </tr></thead>
           <tbody id='stockIssueDataRows'></tbody>
@@ -1448,6 +1464,27 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     </div>
   </section>
 </div>
+<dialog class='modal' id='stockIssueFilterDialog' aria-labelledby='stockIssueFilterTitle'>
+  <form method='dialog' oninput='this.elements.through.min = this.elements.from.value' onsubmit='applyStockIssueFilters(this.elements)'>
+    <div class='modal-title-row'><h2 id='stockIssueFilterTitle'>Filter stock issues</h2></div>
+    <div class='field'>
+      <label for='stockIssueFilterSolution'>Solution</label>
+      <select id='stockIssueFilterSolution' name='solution' autofocus></select>
+    </div>
+    <fieldset class='stock-issue-filter-dates'>
+      <legend>Last reached out</legend>
+      <label>From <input name='from' type='date'></label>
+      <label>Through <input name='through' type='date'></label>
+    </fieldset>
+    <div class='modal-actions'>
+      <button class='secondary' type='button' onclick="applyStockIssueFilters(); this.closest('dialog').close()">Clear filters</button>
+      <div class='row'>
+        <button class='secondary' type='button' onclick="this.closest('dialog').close()">Cancel</button>
+        <button type='submit'>Apply filters</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 <dialog id='stockIssueReport' aria-labelledby='stockIssueReportTitle' aria-describedby='stockIssueReportSummary'>
   <div class='card rough-card stock-issue-report-shell'>
     <div class='rough-card-head'>
@@ -2119,6 +2156,8 @@ let lastConfigGroups = null;
 let activeTab = 'automation';
 let activeProcessingSection = 'run';
 let stockIssueRows = [];
+let displayedStockIssueRows = [];
+let stockIssueFilters = {solution: '', from: '', through: ''};
 let stockIssueSortColumn = 'last_reached_at';
 let stockIssueSortDirection = 'descending';
 let stockIssueScanSubmitting = false;
@@ -4223,6 +4262,10 @@ function fmtDateTime(v) {
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleString();
 }
+function fmtDate(v) {
+  const date = new Date(v);
+  return v && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : '-';
+}
 function fmtTime(v) {
   if (!v) return '-';
   const d = new Date(v);
@@ -4956,7 +4999,9 @@ async function loadStockIssueData() {
   status.textContent = 'Loading stock issue data…';
   try {
     const data = await api('/api/stock-issue-data', {cache: 'no-store'});
-    stockIssueRows = data.rows;
+    stockIssueRows = data.rows.map(row => ({
+      ...row, solutions: row.solutions ?? row.reachouts.map(reachout => reachout.solution),
+    }));
     renderStockIssueData();
     status.textContent = '';
   } catch (error) {
@@ -4964,6 +5009,50 @@ async function loadStockIssueData() {
   } finally {
     refresh.disabled = false;
   }
+}
+
+function openStockIssueFilters() {
+  const dialog = document.getElementById('stockIssueFilterDialog');
+  const fields = dialog.querySelector('form').elements;
+  const solutions = new Set();
+  for (const row of stockIssueRows) {
+    if (row.solution) solutions.add(row.solution);
+    for (const solution of row.solutions) solutions.add(solution);
+  }
+  const {solution, from, through} = stockIssueFilters;
+  if (solution && solution !== '__none__') solutions.add(solution);
+  const options = [...solutions].sort((left, right) => left.localeCompare(right));
+  fields.solution.replaceChildren(new Option('All solutions', ''), new Option('No solution', '__none__'),
+    ...options.map(value => new Option(value, value)));
+  fields.solution.value = solution;
+  fields.from.value = from;
+  fields.through.min = from;
+  fields.through.value = through;
+  dialog.showModal();
+}
+
+function applyStockIssueFilters(fields) {
+  stockIssueFilters = fields ? {solution: fields.solution.value, from: fields.from.value, through: fields.through.value}
+    : {solution: '', from: '', through: ''};
+  const active = Object.values(stockIssueFilters).some(Boolean);
+  const button = document.getElementById('stockIssueFilter');
+  button.classList.toggle('active', active);
+  button.title = active ? 'Filter stock issues (active)' : 'Filter stock issues';
+  button.setAttribute('aria-label', button.title);
+  renderStockIssueData();
+}
+
+function filterStockIssueRows(rows, {solution, from, through}) {
+  return rows.filter(row => {
+    if (solution === '__none__') {
+      if (row.solution) return false;
+    } else if (solution && row.solution !== solution && !row.solutions.includes(solution)) {
+      return false;
+    }
+    if (!from && !through) return true;
+    const date = workDateIso(row.last_reached_at);
+    return date !== '' && (!from || date >= from) && (!through || date <= through);
+  });
 }
 
 function sortStockIssueData(column) {
@@ -4999,19 +5088,23 @@ function renderStockIssueData() {
       header.removeAttribute('aria-sort');
     }
   });
-  stockIssueRows = stockIssueSortRows(stockIssueRows, stockIssueSortColumn, stockIssueSortDirection);
-  body.innerHTML = stockIssueRows.map((row, index) => {
+  const filteredRows = filterStockIssueRows(stockIssueRows, stockIssueFilters);
+  displayedStockIssueRows = stockIssueSortRows(filteredRows, stockIssueSortColumn, stockIssueSortDirection);
+  const emptyMessage = Object.values(stockIssueFilters).some(Boolean)
+    ? 'No stock issues match these filters.' : 'No stock issues recorded yet.';
+  body.innerHTML = displayedStockIssueRows.map((row, index) => {
     const reportLabel = esc('Open reachout report for ' + row.style + ' ' + row.color);
     return '<tr onclick="openStockIssueReport(' + index + ')">'
-      + '<td><button type="button" class="stock-issue-link" aria-label="' + reportLabel + '">' + esc(row.style) + '</button></td>'
+      + '<td class="stock-issue-style"><button type="button" class="stock-issue-link" aria-label="' + reportLabel + '">' + esc(row.style) + '</button></td>'
       + '<td>' + esc(row.description) + '</td><td>' + esc(row.color) + '</td><td>' + esc(row.sizes.join(', ')) + '</td>'
-      + '<td>' + esc(row.solution) + '</td><td>' + esc(row.suggestion) + '</td><td>' + esc(row.reachout_count) + '</td>'
-      + '<td>' + esc(fmtDateTime(row.last_reached_at)) + '</td></tr>';
-  }).join('') || '<tr><td colspan="8" class="muted">No stock issues recorded yet.</td></tr>';
+      + '<td>' + esc(row.solution) + '</td><td class="stock-issue-suggestion">' + esc(row.suggestion) + '</td>'
+      + '<td class="stock-issue-count">' + esc(row.reachout_count) + '</td>'
+      + '<td class="stock-issue-date">' + esc(fmtDate(row.last_reached_at)) + '</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="muted">' + emptyMessage + '</td></tr>';
 }
 
 function openStockIssueReport(index) {
-  const row = stockIssueRows[index];
+  const row = displayedStockIssueRows[index];
   if (!row) return;
   const dialog = document.getElementById('stockIssueReport');
   const count = row.reachout_count + (row.reachout_count === 1 ? ' reachout' : ' reachouts');

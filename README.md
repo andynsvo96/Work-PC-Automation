@@ -381,6 +381,14 @@ specific suggestions. The report groups emails by solution. **S&S** and **SanMar
 beside the report title open supplier searches using the Chrome extension's style
 mappings.
 
+Click the filter icon beside **Refresh** to filter by solution or by the
+**Last reached out** date in your browser's time zone. Both dates are inclusive,
+and either date can be left blank. Filtering by a named solution includes rows
+marked **Varies** when their reachout history contains that solution. Use
+**Clear filters** to show all rows. The table shows the last reachout date, and
+the **Reachout Report** shows the full timestamp. Restart the app and refresh the
+dashboard to load the updated controls.
+
 Click **SCAN** to queue a read of the Mach 6 stock-shortage list in CRM report
 967. The worker uses the dashboard computer's CRM Chrome profile and reads
 **Sales Notes > Automated Notes** on the listed orders. Auto Ordering inventory

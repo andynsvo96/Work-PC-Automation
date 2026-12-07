@@ -75,6 +75,17 @@ class StockIssueDataTests(unittest.TestCase):
         self.assertEqual(unsized["sizes"], [])
         self.assertEqual(unsized["reachouts"][0]["sizes"], [])
 
+    def test_combined_email_exposes_each_solution_for_dashboard_filters(self):
+        self.add("1234567", "Combined stock reachout", "2026-11-27T19:00:00+00:00",
+                 {**affected(sizes=["L"], suggestion="5-day extension"), "solution": "Extension required"},
+                 {**affected(sizes=["XL"]), "solution": "Suggest different color"})
+
+        row, = stock.load_rows(self.root)
+        self.assertEqual(row["solution"], "Varies")
+        self.assertEqual(row["solutions"], ["Extension required", "Suggest different color"])
+        self.assertEqual(row["reachout_count"], 1)
+        self.assertEqual(row["reachouts"][0]["solution"], "Combined stock reachout")
+
     def test_interrupted_history_write_recovers_from_saved_confirmation(self):
         driver = Mock()
         driver.execute_script.side_effect = [[], [{"recipient": "Private customer"}]]
