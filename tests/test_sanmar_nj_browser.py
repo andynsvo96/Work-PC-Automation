@@ -179,6 +179,43 @@ class NjLocalBrowserTests(unittest.TestCase):
                 self.assertEqual(order["order_type"], expected)
                 self.assertTrue(order["subcontractor_banner_present"])
 
+    def test_crm_extraction_skips_only_product_blocks_with_confirmed_zero_total(self):
+        self.driver.execute_script("""
+            function product(index, style, color, total, quantity, linkedVendor = false) {
+                const source = linkedVendor ? '<span data-crm-vendor-stock-links>S&S / SanMar</span>' : '<span>Alpha Stock</span>';
+                return `<section ${index === 5 ? '' : `id="design-item-${index}"`} style="margin: 20px 0">
+                    <div style="display: flex; gap: 12px">
+                        <a style="width: 280px"><span>${style} Fixture shirt - </span>${source}</a>
+                        <span style="width: 160px">${color}</span>
+                        <span>Total Quantity: <b>${total}</b></span>
+                    </div>
+                    <table style="margin-left: 292px">
+                        <tr><th style="width: 80px">Size:</th><td style="width: 60px">S</td><td style="width: 60px">M</td></tr>
+                        <tr><th>Quantity:</th><td></td><td>${quantity}</td></tr>
+                        <tr><th>Price:</th><td></td><td></td></tr>
+                    </table>
+                </section>`;
+            }
+            document.body.innerHTML = '<h2>Items on this design</h2><div id="design-items-list">'
+                + product(1, '207GD', 'True Black', 0, '', true)
+                + product(2, 'PC54', 'Navy', 2, 2)
+                + product(3, '207GD', 'Faded Navy', 0, '', true)
+                + product(4, 'PC61', 'White', 4, '')
+                + product(5, 'PC55', 'Black', 0, '')
+                + product(6, 'PC60', 'Gray', 0, 3)
+                + product(7, 'PC57', 'Green', '', '')
+                + '</div>';
+        """)
+        raw = self.driver.execute_script(worker.CRM_ORDER_DATA_SCRIPT)
+        self.assertEqual([index for index, item in enumerate(raw["items"], 1) if item["confirmedZeroQuantity"]], [1, 3, 5], raw["items"])
+        with mock.patch.object(worker, "refresh_if_crm_challenge_attempts_exceeded", return_value=False):
+            order = worker._extract_order_data(self.driver, "5000001", skip_zero_quantity=True)
+        self.assertEqual(order["product_id"], "PC54")
+        self.assertEqual(order["quantities"], {"M": 2})
+        self.assertEqual([item["index"] for item in order["products"]], [2, 4, 6, 7])
+        self.assertEqual(order["products"][1]["quantities"], {})
+        self.assertEqual(order["products"][2]["quantities"], {"M": 3})
+
     def test_all_reviewed_subcontractors_select_the_exact_saved_address_without_pickup(self):
         entries = list(SUBCONTRACTOR_DESTINATIONS.values())
         for index, (order_type, destination) in enumerate(SUBCONTRACTOR_DESTINATIONS.items()):

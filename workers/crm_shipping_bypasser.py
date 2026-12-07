@@ -1034,6 +1034,21 @@ function detailValue(block, label) {
     .sort((a, b) => a.x - b.x);
   return sameRow.length ? normalize(sameRow[0].text) : '';
 }
+function hasZeroTotalQuantity(stockNode, qtyLabel) {
+  const designItem = stockNode.closest('#design-items-list [id^="design-item-"]');
+  let container = designItem;
+  if (!container && qtyLabel) {
+    // The legacy layout may omit the design item ID. Use the smallest
+    // container shared by the stock label and its quantity row.
+    container = stockNode;
+    while (container && !container.contains(qtyLabel.node)) container = container.parentElement;
+  }
+  if (!container || container === document.body) return false;
+  const text = visibleStockText(container.innerText);
+  if (!designItem && (text.match(/\bAlpha Stock\b/gi) || []).length !== 1) return false;
+  const parts = text.split(/\bTotal Quantity\s*:/i);
+  return parts.length === 2 && /^\s*0(?:\s|$)/.test(parts[1]);
+}
 function extractItemBlock(stockLine, blockEndY) {
   const block = after.filter((item) => item.y >= stockLine.y - 5 && item.y < blockEndY);
   const styleSubStyle = detailValue(block, 'Style');
@@ -1047,16 +1062,15 @@ function extractItemBlock(stockLine, blockEndY) {
     || block.find((item) => /^Price:?$/i.test(item.text));
   let sizes = [];
   let quantities = {};
+  const qtyCells = qtyLabel ? block.filter((item) =>
+    item.x > qtyLabel.x + 20 && item.y >= qtyLabel.y - 16
+    && item.y <= (priceLabel ? priceLabel.y - 4 : qtyLabel.y + 40) && /^\d+$/.test(item.text)
+  ).sort((a, b) => a.x - b.x) : [];
   if (sizeLabel && qtyLabel) {
     const sizeRow = block.filter((item) =>
       Math.abs(item.y - sizeLabel.y) < 18 && item.x > sizeLabel.x + 20 && /^[A-Z0-9/ -]{1,12}$/.test(item.text)
     ).sort((a, b) => a.x - b.x);
     sizes = sizeRow.map((item) => ({ size: item.text.toUpperCase().replace(/\s+/g, ' '), x: item.x + item.w / 2 }));
-    const qtyFloor = qtyLabel.y - 16;
-    const qtyCeiling = priceLabel ? priceLabel.y - 4 : qtyLabel.y + 40;
-    const qtyCells = block.filter((item) =>
-      item.x > qtyLabel.x + 20 && item.y >= qtyFloor && item.y <= qtyCeiling && /^\d+$/.test(item.text)
-    ).sort((a, b) => a.x - b.x);
     for (const cell of qtyCells) {
       if (!sizes.length) continue;
       const cx = cell.x + cell.w / 2;
@@ -1099,6 +1113,8 @@ function extractItemBlock(stockLine, blockEndY) {
     styleSubDescription,
     quantities,
     sizes: sizes.map((item) => item.size),
+    confirmedZeroQuantity: Boolean(qtyLabel) && !qtyCells.some((cell) => Number(cell.text) > 0)
+      && hasZeroTotalQuantity(stockLine.node, qtyLabel),
   };
 }
 const rawStockLines = after.filter((item) => /\b[A-Z0-9]{2,}\b.*-\s*Alpha Stock/i.test(item.text) || /\b[A-Z0-9]{2,}\b.*Alpha Stock/i.test(item.text))
@@ -1158,7 +1174,7 @@ def _absolute_latest_date_from_text(text):
     return _normalize_text(remainder[:following.start()]) if following else None
 
 
-def _extract_order_data(driver, order_id, tab_context=None):
+def _extract_order_data(driver, order_id, tab_context=None, *, skip_zero_quantity=False):
     if refresh_if_crm_challenge_attempts_exceeded(driver, f"Shipping Bypasser CRM order {order_id}", top_level=False):
         time.sleep(1)
     data = driver.execute_script(CRM_ORDER_DATA_SCRIPT)
@@ -1192,6 +1208,7 @@ def _extract_order_data(driver, order_id, tab_context=None):
         ]
     products = []
     seen_products = set()
+    removed_product_count = 0
     for index, raw_item in enumerate(raw_items, start=1):
         if not isinstance(raw_item, dict):
             continue
@@ -1212,6 +1229,9 @@ def _extract_order_data(driver, order_id, tab_context=None):
             for size, qty in (raw_item.get("quantities") or {}).items()
             if int(qty or 0) > 0
         }
+        if skip_zero_quantity and raw_item.get("confirmedZeroQuantity") is True and not quantities:
+            removed_product_count += 1
+            continue
         dedupe_key = (product_id, _normalize_text(raw_item.get("color")).upper(), tuple(sorted(quantities.items())))
         if dedupe_key in seen_products:
             continue
@@ -1261,6 +1281,7 @@ def _extract_order_data(driver, order_id, tab_context=None):
         "color": first_product.get("color", ""),
         "quantities": first_product.get("quantities", {}),
         "products": products,
+        "stock_not_required": bool(removed_product_count) and removed_product_count == len(raw_items),
         "subcontractor": subcontractor,
         "subcontractor_banner_present": subcontractor_banner_present,
         "order_type": order_type,
@@ -6576,15 +6597,19 @@ def _process_open_order(
         stage="reading_crm_order",
         order_id=order_id,
     )
-    order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context)
+    order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context, skip_zero_quantity=True)
     products = order.get("products") if isinstance(order.get("products"), list) else []
     incomplete_crm_data = (
-        any(not order.get(name) for name in ("po", "product_id", "color", "production_date", "due_date"))
-        or not order.get("quantities")
-        or not products
-        or any(
-            not product.get("product_id") or not product.get("color") or not product.get("quantities")
-            for product in products
+        any(not order.get(name) for name in ("po", "production_date", "due_date"))
+        or (
+            not order.get("stock_not_required")
+            and (
+                not products
+                or any(
+                    not product.get("product_id") or not product.get("color") or not product.get("quantities")
+                    for product in products
+                )
+            )
         )
     )
     if incomplete_crm_data:
@@ -6602,7 +6627,7 @@ def _process_open_order(
         _require_crm_order_ready_once_with_refresh(crm_driver, order_id, allow_refresh=False)
         if stock_tab_count and stock_tab_count > 1 and stock_tab_index:
             _activate_stock_tab(crm_driver, int(stock_tab_index) - 1)
-        order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context)
+        order = _extract_order_data(crm_driver, order_id, tab_context=stock_tab_context, skip_zero_quantity=True)
     if from_push_back and order.get("absolute_latest_date") != "":
         return done(_result(
             order_id, False, "absolute_latest_date_skipped",
@@ -6728,6 +6753,13 @@ def _process_open_order(
                 sanmar_confirmation=saved_confirmation,
             )
         )
+
+    if order.get("stock_not_required") and order.get("po"):
+        return done(_result(
+            order_id, True, "shipping_bypass_no_stock_required",
+            "Skipped this design because CRM shows zero total quantity on every stock product.",
+            order=order,
+        ))
 
     missing = [name for name in ("po", "product_id", "color", "production_date", "due_date") if not order.get(name)]
     if missing:
