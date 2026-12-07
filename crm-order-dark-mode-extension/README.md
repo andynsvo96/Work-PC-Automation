@@ -22,7 +22,7 @@ In customer history, click a previous order's orange **Screen Printing** or
 on the current order, using the order number from that row:
 
 ```text
-Similar to 1234501
+This is a SIMILAR reorder of 1234501
 1. Print method is now HD Digital
 ```
 

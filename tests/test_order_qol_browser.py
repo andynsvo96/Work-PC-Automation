@@ -102,7 +102,7 @@ class OrderQolBrowserTests(unittest.TestCase):
 
     def show_reorder(self, flags=""):
         self.driver.get(self.url + "/app?history-fixture" + flags + "#/order/1234567")
-        self.driver.execute_script("sessionStorage.removeItem('reorder-fixture-save');")
+        self.driver.execute_script("sessionStorage.clear();")
         self.driver.refresh()
         for name in ("dark-mode.css", "order-qol.css"):
             self.driver.execute_script(
@@ -270,10 +270,18 @@ class OrderQolBrowserTests(unittest.TestCase):
                                  [0 if draft else 1, 0, 1])
                 self.driver.refresh()
                 self.assertEqual(self.driver.find_element(By.ID, "saved-notes").get_property("textContent"),
-                                 f"Keep the existing Art Note.\n{draft}Similar to {order_id}\n"
+                                 f"Keep the existing Art Note.\n{draft}This is a SIMILAR reorder of {order_id}\n"
                                  f"1. Print method is now {method}")
                 self.assertEqual(self.driver.find_element(By.CSS_SELECTOR,
                                  "artwork-auto-approval .approval-success").is_displayed(), approved)
+
+    def test_similar_reorder_recognizes_the_previous_saved_wording(self):
+        self.show_reorder()
+        self.driver.execute_script("resource.artNotes = arguments[0];",
+                                   "Similar to 1234501\n1. Print method is now HD Digital")
+        self.history_method("scr").click()
+        self.reorder_status("#1234501 is already saved for HD Digital")
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
 
     def test_similar_reorder_requires_a_supported_icon_and_a_verified_prior_order(self):
         self.show_reorder()

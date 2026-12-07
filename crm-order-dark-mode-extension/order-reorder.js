@@ -280,10 +280,12 @@
     const kind = autoApprove ? "Exact" : "Similar";
     const description = `reorder of #${source}`;
     const outcome = autoApprove ? " with Artwork Auto Approved" : ` for ${printMethod}`;
+    const methodChange = `1. Print method is now ${printMethod}`;
     const note = autoApprove
       ? `This is an EXACT reorder of ${source}. Please save old files in THIS order’s folder. ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.`
-      : `Similar to ${id}\n1. Print method is now ${printMethod}`;
-    const hasNote = text => (autoApprove ? clean(text) : text.split(/\r?\n/).map(clean).join("\n")).includes(note);
+      : `This is a SIMILAR reorder of ${id}\n${methodChange}`;
+    const hasNote = (text, expected = note) =>
+      (autoApprove ? clean(text) : text.split(/\r?\n/).map(clean).join("\n")).includes(expected);
     if (state.needsReview) {
       status(state, "Review the previous Save Order in CRM and refresh this tab before trying again.", "review");
       return;
@@ -296,7 +298,9 @@
       if (busy(ctx)) throw Error("CRM is busy. Wait for the current action to finish.");
       const before = artHistory(ctx);
       const beforeText = clean(before);
-      const noteSaved = hasNote(before);
+      const legacyNote = `Similar to ${id}\n${methodChange}`;
+      const expectedNote = printMethod && hasNote(before, legacyNote) ? legacyNote : note;
+      const noteSaved = hasNote(before, expectedNote);
       if (noteSaved && (!autoApprove || approved(ctx)) && !ctx.scope.editMode) {
         status(state, `${kind} ${description} is already saved${outcome}.`, "success");
         return;
@@ -326,7 +330,7 @@
         if (latest.scope.editMode || busy(latest)) return false;
         const saved = artHistory(latest);
         const savedText = clean(saved);
-        const verified = !latest.resource.addArtNotes && (!autoApprove || approved(latest)) && hasNote(saved) &&
+        const verified = !latest.resource.addArtNotes && (!autoApprove || approved(latest)) && hasNote(saved, expectedNote) &&
           (!beforeText || savedText.includes(beforeText)) && (!draft.trim() || savedText.includes(clean(draft)));
         const stable = verified && latest.resource === verifiedResource;
         verifiedResource = verified ? latest.resource : null;
