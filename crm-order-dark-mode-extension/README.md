@@ -15,6 +15,24 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Similar reorders by print method - 1.8.58
+
+In customer history, click a previous order's orange **Screen Printing** or
+**HD Digital** icon in the **Summary** row. Screen Printing saves this Art Note
+on the current order, using the order number from that row:
+
+```text
+Similar to 1234501
+1. Print method is now HD Digital
+```
+
+HD Digital uses `Screenprinting` on the second line. The extension appends the
+note through **Save Order** and preserves the artwork approval setting. If
+**Edit Order** is already open, the save also includes your other edits.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
+tabs. The local Automation app can stay running.
+
 ## Artwork Quick Edits - 1.8.57
 
 In the order view, check or uncheck **Flatten**, **Recreate**, or **Image Repair**

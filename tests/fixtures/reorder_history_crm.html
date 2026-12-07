@@ -95,6 +95,10 @@
         const card = document.createElement("div");
         card.className = "research-prior-orders-list-order";
         const designs = id === "1234501" ? ["Fixture-9", "Fixture-4", "Fixture-1"] : ["Fixture-A"];
+        const methods = ["scr", "hdd", "emb"].map(method => `
+          <span ng-repeat="method in STATICS.printMethods;" ng-if="order[getPrintMethodName(method)];">
+            <img ng-src="/img/printMethods/${method}.png" width="16" height="16">
+          </span>`).join("");
         const rows = designs.map(po => `
           <div class="research-prior-orders-list-design" ng-repeat="design in order.orderDesigns track by design.id">
             <div><strong>PO: ${po}</strong> - 6 pcs</div>
@@ -102,6 +106,7 @@
           </div>`).join("");
         card.innerHTML = `<div>
           <div><span>Order </span><strong><a href="/app#/order/${id}" target="_blank">#${id}</a></strong></div>
+          <div ng-if="order.orderDesigns.length > 0;"><strong>Summary:</strong> ${methods}</div>
           <div><strong>Details:</strong> <ng-pluralize count="order.orderDesigns.length">${designs.length} Design ${designs.length === 1 ? "Tab" : "Tabs"}</ng-pluralize></div>
         </div><div>${rows}</div>`;
         list.append(card);

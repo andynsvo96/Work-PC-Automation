@@ -116,6 +116,11 @@ class OrderQolBrowserTests(unittest.TestCase):
         return WebDriverWait(self.driver, 5).until(lambda d: d.find_element(
             By.CSS_SELECTOR, '#order-form-prior-orders a[href$="/1234501"]'))
 
+    def history_method(self, method, order_id="1234501"):
+        return WebDriverWait(self.driver, 5).until(lambda d: d.find_element(
+            By.CSS_SELECTOR, f'.research-prior-orders-list-order:has(a[href$="/{order_id}"]) '
+            f'img[ng-src="/img/printMethods/{method}.png"]'))
+
     def reorder_status(self, message):
         return WebDriverWait(self.driver, 5).until(lambda d: message in d.find_element(
             By.CSS_SELECTOR, ".crm-order-reorder-status").text)
@@ -246,6 +251,37 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("arguments[0].remove();", designs[-3])
         designs[-1].find_element(By.TAG_NAME, "strong").click()
         self.reorder_status("Couldn't verify the design tab in customer history.")
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
+
+    def test_similar_reorder_saves_the_opposite_method_on_a_second_line(self):
+        for icon, method, order_id, flags, draft, approved in (
+            ("scr", "HD Digital", "1234501", "&restricted", "", False),
+            ("hdd", "Screenprinting", "1234550", "&edit&approved", "Keep my draft.\n", True),
+        ):
+            with self.subTest(icon=icon):
+                self.show_reorder(flags)
+                if draft:
+                    self.driver.find_element(By.CSS_SELECTOR, "textarea").send_keys(draft.rstrip())
+                self.history_method(icon, order_id).click()
+                self.reorder_status(f"Saved similar reorder of #{order_id} for {method}")
+                self.history_method(icon, order_id).click()
+                self.reorder_status(f"#{order_id} is already saved for {method}")
+                self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"),
+                                 [0 if draft else 1, 0, 1])
+                self.driver.refresh()
+                self.assertEqual(self.driver.find_element(By.ID, "saved-notes").get_property("textContent"),
+                                 f"Keep the existing Art Note.\n{draft}Similar to {order_id}\n"
+                                 f"1. Print method is now {method}")
+                self.assertEqual(self.driver.find_element(By.CSS_SELECTOR,
+                                 "artwork-auto-approval .approval-success").is_displayed(), approved)
+
+    def test_similar_reorder_requires_a_supported_icon_and_a_verified_prior_order(self):
+        self.show_reorder()
+        self.history_method("emb").click()
+        self.history_method("hdd", "1234567").click()
+        self.driver.execute_script("arguments[0].textContent = '#1234502';", self.history_link())
+        self.history_method("scr").click()
+        self.reorder_status("Couldn't verify the source order in customer history")
         self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
 
     def test_exact_reorder_respects_disabled_approval_and_stops_on_uncertain_save(self):

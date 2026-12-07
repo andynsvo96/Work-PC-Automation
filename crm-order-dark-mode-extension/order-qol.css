@@ -12,6 +12,10 @@
   #order-form-prior-orders .research-prior-orders-list-design > div:first-child > strong:hover {
     text-decoration: underline;
   }
+  #order-form-prior-orders .research-prior-orders-list-order > div:first-child > div > span[ng-repeat="method in STATICS.printMethods;"] >
+  img:is([ng-src="/img/printMethods/scr.png"], [ng-src="/img/printMethods/hdd.png"]) {
+    cursor: pointer;
+  }
   :is(.crm-order-reorder-status, .crm-order-quick-status) {
     position: fixed;
     left: 16px;
