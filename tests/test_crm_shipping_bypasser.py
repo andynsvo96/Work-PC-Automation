@@ -94,6 +94,70 @@ class ShippingBypassExistingStockTests(unittest.TestCase):
         self.assertTrue(resume.call_args.args[2]["active_panel_stock_ordered"])
 
 
+class ShippingBypassProductQuantityTests(unittest.TestCase):
+    def _process_order(self, items):
+        driver = mock.Mock()
+        driver.execute_script.return_value = {
+            "bodyText": "Due Date: 10/20/2026 Production Date: 10/19/2026",
+            "activeTabText": "H-TestSplit 1 - QTY: 2 Design Previews",
+            "items": items,
+        }
+        patches = {
+            "_require_crm_order_ready_once_with_refresh": {},
+            "refresh_if_crm_challenge_attempts_exceeded": {"return_value": False},
+            "_load_nj_stock_order": {"return_value": None},
+            "_saved_shipping_bypass_submission": {"return_value": None},
+            "_pending_shipping_bypass_submission": {"return_value": None},
+            "_saved_shipping_bypass_confirmation": {"return_value": None},
+            "_crm_stock_order_yellow_visual_exists": {"return_value": False},
+            "_crm_manual_order_row_exists": {"return_value": False},
+            "_historical_shipping_bypass_po_exists": {"return_value": False},
+            "_publish_status": {},
+            "safe_get_with_partial_load": {},
+            "_ensure_sanmar_logged_in": {},
+            "_sanmar_cart_has_items": {"return_value": {"hasItems": False}},
+            "_search_sanmar_product": {},
+            "_select_sanmar_color": {},
+            "_wait_for_sanmar_inventory": {"return_value": []},
+        }
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(crm_shipping_bypasser.time, "sleep"))
+            mocks = {name: stack.enter_context(mock.patch.object(crm_shipping_bypasser, name, **opts)) for name, opts in patches.items()}
+            result = crm_shipping_bypasser._process_open_order(
+                driver, object(), "5000001", dry_run=True, stock_tab_index=1, stock_tab_count=1,
+            )
+        return result, driver, mocks
+
+    def test_skips_removed_blocks_and_keeps_remaining_stock_quantities(self):
+        empty = {"stockLine": "207GD Fixture shirt - Alpha Stock", "color": "True Black", "quantities": {}, "confirmedZeroQuantity": True}
+        remaining = {"stockLine": "PC54 Fixture shirt - Alpha Stock", "color": "Navy", "quantities": {"M": 2}}
+        result, driver, mocks = self._process_order([empty, remaining, dict(empty, color="Faded Navy")])
+        self.assertEqual(result["outcome"], "sanmar_inventory_missing")
+        self.assertEqual([(item["index"], item["quantities"]) for item in result["order"]["products"]], [(2, {"M": 2})])
+        driver.refresh.assert_not_called()
+        mocks["_search_sanmar_product"].assert_called_once()
+        self.assertEqual(mocks["_search_sanmar_product"].call_args.args[1], "PC54")
+
+    def test_all_removed_stock_is_skipped_before_vendor_navigation(self):
+        empty = {"stockLine": "207GD Fixture shirt - Alpha Stock", "color": "True Black", "quantities": {}, "confirmedZeroQuantity": True}
+        result, driver, mocks = self._process_order([empty, dict(empty, color="Faded Navy")])
+        self.assertTrue(result["success"])
+        self.assertEqual(result["outcome"], "shipping_bypass_no_stock_required")
+        self.assertEqual(result["order"]["products"], [])
+        driver.refresh.assert_not_called()
+        mocks["safe_get_with_partial_load"].assert_not_called()
+
+    def test_missing_quantities_without_confirmed_zero_still_require_review(self):
+        remaining = {"stockLine": "PC54 Fixture shirt - Alpha Stock", "color": "Navy", "quantities": {"M": 2}}
+        unreadable = {"stockLine": "PC61 Fixture shirt - Alpha Stock", "color": "White", "quantities": {}}
+        result, driver, mocks = self._process_order([remaining, unreadable])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["outcome"], "crm_product_data_missing")
+        self.assertIn("block(s): 2", result["message"])
+        driver.refresh.assert_called_once()
+        mocks["_search_sanmar_product"].assert_not_called()
+
+
 class ShippingBypassTabPoTests(unittest.TestCase):
     def _crm_data(self):
         data = ShippingBypassExistingStockTests()._crm_data()
