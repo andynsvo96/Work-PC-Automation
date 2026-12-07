@@ -408,23 +408,24 @@ function stockIssueDelay(milliseconds) {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 }
 
-function readStockIssueProductSnapshot() {
+function readStockIssueSnapshot(name) {
   return new Promise((resolve, reject) => {
     const id = `${Date.now()}-${Math.random()}`;
+    const responseEvent = `crm-stock-${name}-response`;
     const receive = event => {
       let response;
       try { response = JSON.parse(event.detail); } catch (_) { return; }
       if (response.id !== id) return;
       clearTimeout(timer);
-      document.removeEventListener('crm-stock-products-response', receive);
+      document.removeEventListener(responseEvent, receive);
       if (response.error) reject(new Error(response.error)); else resolve(response.scan);
     };
     const timer = setTimeout(() => {
-      document.removeEventListener('crm-stock-products-response', receive);
-      reject(new Error('Reload CRM Order Assistant and refresh this order to scan stock products.'));
+      document.removeEventListener(responseEvent, receive);
+      reject(new Error('Reload CRM Order Assistant and refresh this order to read the saved order details.'));
     }, 5000);
-    document.addEventListener('crm-stock-products-response', receive);
-    document.dispatchEvent(new CustomEvent('crm-stock-products-request', { detail: id }));
+    document.addEventListener(responseEvent, receive);
+    document.dispatchEvent(new CustomEvent(`crm-stock-${name}-request`, { detail: id }));
   });
 }
 
@@ -851,7 +852,7 @@ function deduplicateStockIssueProducts(products) {
 
 async function scanAllStockIssueProducts(onProgress = () => {}, current = () => true) {
   onProgress('Reading loaded order products…');
-  const loaded = await readStockIssueProductSnapshot();
+  const loaded = await readStockIssueSnapshot("products");
   if (!current()) return [];
   if (loaded !== null) {
     const orderId = `${location.pathname}${location.hash}`.match(/\/order\/(\d{7})\b/)?.[1];
@@ -862,7 +863,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}, current = () => 
           !tabs.some(visible => visible.tabNumber === tab.tab_number && visible.quantity === tab.quantity))) {
       throw new Error('The order tabs or quantities are still updating. Wait for the order to finish loading and try again.');
     }
-    const after = await readStockIssueProductSnapshot();
+    const after = await readStockIssueSnapshot("products");
     if (!current()) return [];
     if (JSON.stringify(after) !== JSON.stringify(loaded)) {
       throw new Error('The order products changed during the scan. Refresh the order and try again.');
@@ -937,21 +938,6 @@ function createStockIssueDialogShell(label) {
   overlay.append(dialog);
   document.body.append(overlay);
   return { overlay, dialog };
-}
-
-function validateStockIssueExtensionDays(value) {
-  const text = String(value ?? "").trim();
-  if (!/^[1-9]\d*$/.test(text)) {
-    return { valid: false, days: null, message: "Extension days must be a positive whole number." };
-  }
-  const days = Number(text);
-  if (!Number.isSafeInteger(days)) {
-    return { valid: false, days: null, message: "Extension days must be a positive whole number." };
-  }
-  if (days > 365) {
-    return { valid: false, days: null, message: "Extension days cannot exceed 365." };
-  }
-  return { valid: true, days, message: "" };
 }
 
 function validateStockIssueSuggestedValues(value, singular) {

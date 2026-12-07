@@ -149,5 +149,16 @@ var CRMOrderScanReader = (() => {
     return { order_id: ctx.orderId, tabs, products };
   }
 
-  return { context, designName, copyrightDesigns, stockProducts, routeOrderId };
+  function stockDueDate() {
+    const { resource, orderId } = context();
+    const value = resource.fulfillmentDate;
+    // Keep the calendar date used by CRM even when Angular holds it as a local Date.
+    const dueDate = value instanceof Date && Number.isFinite(+value)
+      ? [value.getFullYear(), value.getMonth() + 1, value.getDate()]
+        .map((part, index) => String(part).padStart(index === 0 ? 4 : 2, "0")).join("-")
+      : clean(value).match(/^(\d{4}-\d{2}-\d{2})(?:$|T\d{2}:\d{2})/)?.[1] || "";
+    return { order_id: orderId, due_date: dueDate };
+  }
+
+  return { context, designName, copyrightDesigns, stockProducts, stockDueDate, routeOrderId };
 })();

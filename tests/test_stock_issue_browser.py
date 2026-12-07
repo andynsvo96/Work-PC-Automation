@@ -69,18 +69,20 @@ class StockIssueBrowserTests(unittest.TestCase):
         cls.styles = (ROOT / "crm-order-dark-mode-extension/order-qol.css").read_text(encoding="utf-8")
         cls.options = source[source.index("const STOCK_ISSUE_AUTOMATIONS"):source.index("function currentOrderId")]
 
-    def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>"):
+    def show_reachout(self, products=None, swaps=None, body="<p>Stock update</p>", due_date="2026-12-11"):
         self.driver.get((ROOT / "tests/fixtures/stock_issue_crm.html").as_uri())
         self.driver.execute_script("""
             document.body.replaceChildren();
             window.calls = [];
             window.queued = [];
-            const [products, swaps, body, styles] = arguments;
+            const [products, swaps, body, styles, dueDate] = arguments;
+            window.dueDate = dueDate;
             const style = document.createElement("style");
             style.textContent = styles;
             document.head.append(style);
             const currentOrderId = () => "1234567";
             const scanAllStockIssueProducts = async () => products;
+            const readStockIssueSnapshot = async () => ({order_id: "1234567", due_date: window.dueDate});
             window.chrome = { runtime: { sendMessage: async message => {
                 window.calls.push(message);
                 if (message.operation === "scan") return { success: true, pending: true, scan_id: "scan1" };
@@ -99,7 +101,7 @@ class StockIssueBrowserTests(unittest.TestCase):
             function stockIssueCleanText(value) { return String(value || "").trim(); }
         """ + self.reachout + """
             showStockIssueReachout(null, null);
-        """, products or [product()], swaps or [], body, self.styles)
+        """, products or [product()], swaps or [], body, self.styles, due_date)
 
     def issue(self, text):
         label = self.driver.find_element(By.XPATH, f'//legend/label[normalize-space()="{text}"]')
@@ -112,6 +114,63 @@ class StockIssueBrowserTests(unittest.TestCase):
 
     def press(self, text):
         self.driver.find_element(By.XPATH, f'//button[normalize-space()="{text}"]').click()
+
+    def set_stock_delivery(self, section, date):
+        field = section.find_element(By.CSS_SELECTOR, "input[type=date]")
+        self.driver.execute_script("""
+            const [field, date] = arguments;
+            field.value = date;
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+        """, field, date)
+
+    def test_delivery_date_calculates_two_business_days_for_standalone_extension(self):
+        self.show_reachout()
+        extension = self.issue("Extension Required")
+        self.choice(extension, "L").click()
+        self.set_stock_delivery(extension, "2026-12-14")
+        summary = extension.find_element(By.ID, "crm-stock-extension-summary")
+        self.assertEqual(summary.text, "CRM due Dec 11, 2026. Request 2 business days.")
+        self.press("Queue reachout")
+        queued, = self.driver.execute_script("return window.queued")
+        self.assertEqual(queued["data"]["issues"][0]["days"], 2)
+
+    def test_extension_waits_for_a_saved_due_date_and_stock_arrival_that_needs_an_extension(self):
+        self.show_reachout(due_date="")
+        extension = self.issue("Extension Required")
+        self.choice(extension, "L").click()
+        self.set_stock_delivery(extension, "2026-12-14")
+        self.press("Queue reachout")
+        status = self.driver.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-status")
+        self.assertIn("The saved CRM Due Date is unavailable", status.text)
+        self.assertEqual(self.driver.execute_script("return window.queued"), [])
+
+        self.driver.execute_script("window.dueDate = '2026-12-11';")
+        self.set_stock_delivery(extension, "2026-12-10")
+        self.press("Queue reachout")
+        self.assertIn("This stock delivery date does not require an extension", status.text)
+        self.assertEqual(self.driver.execute_script("return window.queued"), [])
+
+    def test_changed_due_date_requires_a_new_combined_preview(self):
+        self.show_reachout()
+        extension = self.issue("Extension Required")
+        self.choice(extension, "L").click()
+        self.set_stock_delivery(extension, "2026-12-14")
+        size = self.issue("Suggest Different Size")
+        self.choice(size, "S").click()
+        size.find_element(By.CSS_SELECTOR, "input[type=text]").send_keys("Medium")
+        self.press("Preview email")
+        first_preview, = self.driver.execute_script("return window.calls")
+        self.assertEqual(first_preview["issues"][0]["days"], 2)
+
+        self.driver.execute_script("window.dueDate = '2026-12-14';")
+        self.press("Queue reachout")
+        self.assertEqual(self.driver.execute_script("return window.queued"), [])
+        self.assertEqual(extension.find_element(By.ID, "crm-stock-extension-summary").text,
+                         "CRM due Dec 14, 2026. Request 1 business day.")
+        self.press("Preview email")
+        self.press("Queue reachout")
+        queued, = self.driver.execute_script("return window.queued")
+        self.assertEqual(queued["data"]["issues"][0]["days"], 1)
 
     def test_bulk_size_toggle_is_per_product_and_respects_assignments(self):
         self.show_reachout([product(), {**product("Navy"), "design_item_ids": ["design-item-2"]}])
@@ -163,7 +222,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertFalse(small[0].is_enabled())
         self.assertTrue(small[1].is_enabled())
         self.choice(extension, "L").click()
-        extension.find_element(By.CSS_SELECTOR, "input[type=number]").send_keys("5")
+        self.set_stock_delivery(extension, "2026-12-17")
         self.assertFalse(self.choice(size, "L").is_enabled())
         self.assertFalse(self.driver.find_element(By.XPATH, '//button[.="Queue reachout"]').is_displayed())
         self.press("Preview email")
@@ -181,6 +240,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         queued, = self.driver.execute_script("return window.queued")
         self.assertEqual(queued["key"], "stock_issue_reachout")
         self.assertEqual(queued["data"]["preview_id"], "reviewed")
+        self.assertEqual(queued["data"]["issues"][0]["days"], 5)
         self.assertEqual([(entry["kind"], entry["products"][0]["affected_sizes"]) for entry in queued["data"]["issues"]],
                          [("extension", ["L"]), ("size", ["S"])])
 
@@ -237,7 +297,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         self.assertFalse(self.choice(extension, "S").is_enabled())
         options[0].click()
         self.choice(extension, "S").click()
-        extension.find_element(By.CSS_SELECTOR, "input[type=number]").send_keys("3")
+        self.set_stock_delivery(extension, "2026-12-15")
         self.press("Preview email")
         self.press("Queue reachout")
         queued, = self.driver.execute_script("return window.queued")
@@ -254,7 +314,7 @@ class StockIssueBrowserTests(unittest.TestCase):
         navy = extension.find_elements(By.CSS_SELECTOR, ".crm-stock-reachout-product")[1]
         small = self.choice(navy, "S")
         small.click()
-        extension.find_element(By.CSS_SELECTOR, "input[type=number]").send_keys("3")
+        self.set_stock_delivery(extension, "2026-12-15")
         swaps = self.issue("Stock Swap")
         excluded, included = WebDriverWait(self.driver, 5).until(
             lambda _: swaps.find_elements(By.CSS_SELECTOR, "input[type=checkbox]"))

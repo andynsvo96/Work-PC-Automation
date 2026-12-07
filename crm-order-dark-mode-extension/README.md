@@ -15,6 +15,21 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Stock Issue delivery date - 1.8.61
+
+On a CRM order, open **Stock Issue > Extension Required**, select the affected
+sizes, and enter the **Estimated stock delivery date**. The dialog reads the
+saved CRM Due Date and shows the requested extension through the first weekday
+after the stock arrives. It skips Saturdays and Sundays. A Friday, December 11
+due date and Monday, December 14 stock arrival request **2 business days**.
+
+The same calculation applies to single and combined reachouts. If the CRM Due
+Date changes after you preview a combined email, review the updated extension
+and preview it again before queueing.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh your open CRM
+orders. The local Automation app can stay running.
+
 ## SanMar delivery estimates and cutoffs - 1.8.60
 
 On SanMar, open **Check inventory and pricing** to see **Est. Delivery** and

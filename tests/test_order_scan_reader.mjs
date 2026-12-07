@@ -39,7 +39,7 @@ function fixture() {
 
 function installPicker(f) {
   vm.runInContext(content.slice(content.indexOf('function stockIssueCleanText'), content.indexOf('function visibleStockIssueElement'))
-    + content.slice(content.indexOf('function readStockIssueProductSnapshot'), content.indexOf('const EXTRA_PRINT_AREAS'))
+    + content.slice(content.indexOf('function readStockIssueSnapshot'), content.indexOf('const EXTRA_PRINT_AREAS'))
     + content.slice(content.indexOf('function deduplicateStockIssueProducts'), content.indexOf('function createStockIssueDialogShell'))
     + `
       function visibleStockIssueDesignTabs() { return [{tabNumber: 1, quantity: 1}, {tabNumber: 2, quantity: 2}]; }
@@ -51,11 +51,26 @@ function installPicker(f) {
 test('loading the reader and bridge does no order reads or network work', () => {
   const f = fixture();
   assert.equal(f.reads(), 0);
-  assert.deepEqual([...f.listeners.keys()], ['crm-stock-products-request']);
+  assert.deepEqual([...f.listeners.keys()], ['crm-stock-products-request', 'crm-stock-due-date-request']);
   f.location.pathname = '/report/stock';
   f.listeners.get('crm-stock-products-request')({ detail: 'request-1' });
   assert.equal(f.reads(), 0);
   assert.equal(f.responses.length, 0);
+});
+
+test('the stock due-date request reads the saved fulfillment date and verifies the order', async () => {
+  const f = fixture();
+  installPicker(f);
+  f.resource.fulfillmentDate = '2026-12-11T00:00:00-05:00';
+  const read = () => vm.runInContext('readStockIssueSnapshot("due-date")', f.context);
+  assert.deepEqual(JSON.parse(JSON.stringify(await read())), { order_id: '1234567', due_date: '2026-12-11' });
+  vm.runInContext('window.angular.element().scope().order.getResource().fulfillmentDate = new Date(2026, 11, 14)', f.context);
+  assert.equal((await read()).due_date, '2026-12-14');
+  f.scope.editMode = true;
+  await assert.rejects(read(), /Save or leave Edit Order/);
+  f.scope.editMode = false;
+  f.resource.id = '7654321';
+  await assert.rejects(read(), /Could not verify the loaded order/);
 });
 
 test('stock reads every active design and only ordered sizes, without merging identities', () => {

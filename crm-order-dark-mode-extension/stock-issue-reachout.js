@@ -18,6 +18,29 @@ function stockReachoutProductName(product) {
   return [product.style, product.color, product.description].join(" ");
 }
 
+function stockReachoutCalendarDay(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return null;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(+date) && date.getUTCFullYear() > 0 && date.toISOString().slice(0, 10) === value ? date : null;
+}
+
+function stockReachoutExtensionDays(dueDate, stockArrival) {
+  const fulfillment = stockReachoutCalendarDay(stockArrival);
+  if (!fulfillment) throw new Error("Enter a valid estimated stock delivery date.");
+  const isWeekday = date => date.getUTCDay() > 0 && date.getUTCDay() < 6;
+  // The order needs through the first business day after stock arrives.
+  do { fulfillment.setUTCDate(fulfillment.getUTCDate() + 1); } while (!isWeekday(fulfillment));
+
+  let days = 0;
+  const date = new Date(dueDate);
+  while (date < fulfillment) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    if (isWeekday(date) && ++days > 365) throw new Error("Extension days cannot exceed 365.");
+  }
+  if (!days) throw new Error("This stock delivery date does not require an extension to the CRM Due Date.");
+  return days;
+}
+
 function showStockIssueReachout(triggerButton, statusButton) {
   const existing = document.getElementById("crm-stock-issue-dialog");
   if (existing) {
@@ -44,6 +67,9 @@ function showStockIssueReachout(triggerButton, statusButton) {
   standaloneSwapInfo.textContent = "The queued task compares the saved order with the original quote and emails the verified swaps.";
   let products;
   let productError = "";
+  let extensionDueDate = "";
+  let extensionDueDateError = "";
+  let dueDateRequest;
   let draft;
   let busy = false;
   let swapsLoading = false;
@@ -65,26 +91,26 @@ function showStockIssueReachout(triggerButton, statusButton) {
     triggerButton?.focus();
   }
 
-  const back = addButton("Back", actions, close);
-  const edit = addButton("Edit selections", actions, () => {
+  function clearDraft() {
     draft = null;
     previewPanel.replaceChildren();
+  }
+
+  const back = addButton("Back", actions, close);
+  const edit = addButton("Edit selections", actions, () => {
+    clearDraft();
     onChange();
     issuesPanel.querySelector("input:checked")?.focus();
   });
   const preview = addButton("Preview email", actions, async () => {
     if (busy || issueCount() < 2 || !validOrder()) return;
-    let issues;
-    try {
-      issues = readSelections();
-    } catch (error) {
-      message.textContent = error.message;
-      return;
-    }
     busy = true;
     message.textContent = "Preparing the email preview…";
     refresh();
     try {
+      await verifyExtensionDueDate();
+      if (!validOrder()) return;
+      const issues = readSelections();
       const response = await bridge("preview", { issues });
       if (!validOrder()) return;
       draft = { issues, preview_id: response.preview_id };
@@ -114,19 +140,13 @@ function showStockIssueReachout(triggerButton, statusButton) {
   const queue = addButton("Queue reachout", actions, async () => {
     if (busy || (!draft && issueCount() !== 1) || !validOrder()) return;
     const standaloneSwap = !draft && sections.get("swap").toggle.checked;
-    let request = draft || {};
-    if (!draft && !standaloneSwap) {
-      try {
-        request = { issues: readSelections() };
-      } catch (error) {
-        message.textContent = error.message;
-        return;
-      }
-    }
     busy = true;
     message.textContent = "Sending this reachout to the Automation queue…";
     refresh();
     try {
+      await verifyExtensionDueDate();
+      if (!validOrder()) return;
+      const request = draft || (standaloneSwap ? {} : { issues: readSelections() });
       const response = await queueManualOrderAutomation(
         standaloneSwap ? swapAutomation : automation, triggerButton, statusButton, "", request,
         { surfacePageErrors: false });
@@ -157,6 +177,33 @@ function showStockIssueReachout(triggerButton, statusButton) {
     refresh();
   }
 
+  function loadExtensionDueDate() {
+    if (!dueDateRequest) {
+      dueDateRequest = readStockIssueSnapshot("due-date").then(snapshot => {
+        const date = snapshot?.order_id === orderId && stockReachoutCalendarDay(snapshot.due_date);
+        if (!date) throw new Error("The saved CRM Due Date is unavailable. Check the order and try again.");
+        extensionDueDate = snapshot.due_date;
+        extensionDueDateError = "";
+      }).catch(error => {
+        extensionDueDate = "";
+        extensionDueDateError = error.message;
+      }).finally(() => { dueDateRequest = null; });
+    }
+    return dueDateRequest;
+  }
+
+  async function verifyExtensionDueDate() {
+    if (!sections.get("extension").toggle.checked) return;
+    const previousDueDate = extensionDueDate;
+    await loadExtensionDueDate();
+    if (!validOrder()) return;
+    if (previousDueDate && previousDueDate !== extensionDueDate) {
+      clearDraft();
+      if (extensionDueDate) throw new Error("The saved CRM Due Date changed. Review the updated extension and try again.");
+    }
+    if (!extensionDueDate) throw new Error(extensionDueDateError);
+  }
+
   function checkbox(text, parent, changed) {
     const label = document.createElement("label");
     const input = document.createElement("input");
@@ -167,16 +214,12 @@ function showStockIssueReachout(triggerButton, statusButton) {
     return input;
   }
 
-  function detailInput(text, parent, days = false) {
+  function detailInput(text, parent, type = "text") {
     const label = document.createElement("label");
     label.className = "crm-stock-reachout-detail";
     const input = document.createElement("input");
-    input.type = days ? "number" : "text";
-    if (days) {
-      input.min = "1";
-      input.max = "365";
-      input.step = "1";
-    } else {
+    input.type = type;
+    if (type === "text") {
       input.maxLength = 500;
       input.autocomplete = "off";
     }
@@ -196,11 +239,18 @@ function showStockIssueReachout(triggerButton, statusButton) {
     }
     if (section.kind !== "item") {
       const label = {
-        extension: "Additional business days",
+        extension: "Estimated stock delivery date",
         color: "Suggested colors (separate alternatives with commas)",
         size: "Suggested sizes (separate alternatives with commas)"
       }[section.kind];
-      section.detail = detailInput(label, body, section.kind === "extension");
+      section.detail = detailInput(label, body, section.kind === "extension" ? "date" : "text");
+      if (section.kind === "extension") {
+        section.summary = document.createElement("p");
+        section.summary.id = "crm-stock-extension-summary";
+        section.summary.setAttribute("aria-live", "polite");
+        section.detail.setAttribute("aria-describedby", section.summary.id);
+        body.append(section.summary);
+      }
     }
     for (const product of products) {
       const group = document.createElement("fieldset");
@@ -306,15 +356,13 @@ function showStockIssueReachout(triggerButton, statusButton) {
       }
       if (!selected.length) throw new Error(label + ". Select at least one affected size.");
       const issue = { kind, products: selected };
-      if (kind !== "item") {
-        const validate = {
-          extension: validateStockIssueExtensionDays,
-          color: validateStockIssueSuggestedColors,
-          size: validateStockIssueSuggestedSizes
-        }[kind];
+      if (kind === "extension") {
+        issue.days = stockReachoutExtensionDays(extensionDueDate, section.detail.value);
+      } else if (kind !== "item") {
+        const validate = { color: validateStockIssueSuggestedColors, size: validateStockIssueSuggestedSizes }[kind];
         const result = validate(section.detail.value);
         if (!result.valid) throw new Error(result.message);
-        const name = { extension: "days", color: "colors", size: "sizes" }[kind];
+        const name = { color: "colors", size: "sizes" }[kind];
         issue[name] = result[name];
       }
       issues.push(issue);
@@ -358,6 +406,20 @@ function showStockIssueReachout(triggerButton, statusButton) {
     }
   }
 
+  const dueDateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+  function extensionSummary(arrival) {
+    if (!extensionDueDate) return extensionDueDateError || "Reading the saved CRM Due Date…";
+    const due = `CRM due ${dueDateFormat.format(new Date(extensionDueDate))}.`;
+    if (!arrival) return due;
+    try {
+      const days = stockReachoutExtensionDays(extensionDueDate, arrival);
+      return `${due} Request ${days} business ${days === 1 ? "day" : "days"}.`;
+    } catch (error) {
+      return `${due} ${error.message}`;
+    }
+  }
+
   function refresh() {
     const reservations = selectedAssignments();
     const selected = issueCount();
@@ -382,6 +444,10 @@ function showStockIssueReachout(triggerButton, statusButton) {
         row.replacement.parentElement.hidden = !hasSelection;
       }
       if (section.detail) section.detail.disabled = busy;
+      if (section.summary && section.toggle.checked) {
+        const summary = extensionSummary(section.detail.value);
+        if (section.summary.textContent !== summary) section.summary.textContent = summary;
+      }
     }
     issuesPanel.hidden = Boolean(draft);
     previewPanel.hidden = !draft;
@@ -406,6 +472,9 @@ function showStockIssueReachout(triggerButton, statusButton) {
         for (const choice of choices(section)) choice.input.checked = false;
       } else if (kind === "swap" && section.swaps.length) {
         selectAvailableSwaps(section);
+      }
+      if (kind === "extension" && section.toggle.checked) {
+        void loadExtensionDueDate().then(() => { if (validOrder()) refresh(); });
       }
       const swap = sections.get("swap");
       if (swap.toggle.checked && issueCount() > 1 && !swap.body.hasChildNodes()) void scanSwaps(swap);

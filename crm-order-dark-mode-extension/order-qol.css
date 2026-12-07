@@ -170,7 +170,8 @@
   .crm-stock-reachout-sizes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
   .crm-stock-reachout label.crm-stock-reachout-detail { display: grid; gap: 4px; margin: 4px 0 9px; }
   .crm-stock-reachout-detail input { width: min(100%, 360px); padding: 5px 8px; }
-  .crm-stock-reachout-detail input[type="number"] { width: 110px; }
+  .crm-stock-reachout-detail input[type="date"] { width: min(100%, 160px); }
+  #crm-stock-extension-summary { margin: 0 0 9px; }
   .crm-stock-reachout-assigned { opacity: .55; cursor: not-allowed; }
   .crm-stock-reachout-status { margin: 10px 0 0; color: inherit; }
   .crm-stock-reachout-status:empty { display: none; }
