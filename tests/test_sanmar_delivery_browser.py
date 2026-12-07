@@ -27,7 +27,8 @@ WAREHOUSES = {
 GRID = '<form id="inventory-grid-form"><table class="inventory-grid"><tbody>' + "".join(
     f'<tr data-testid="inventory-warehouse-row"><th data-testid="inventory-warehouse-title-cell">'
     f'<button type="button" data-testid="inventory-warehouse-show-cutoff-modal-button" '
-    f'data-code="{code}">{name}</button><br>{"<span>(Primary)</span>" if code == "5" else ""}</th>'
+    f'data-code="{code}">{name}</button><br>'
+    + ('<span class="d-inline-block font-size-xs">(Primary)</span>' if code == "5" else "") + '</th>'
     '<td><input type="number" value="7" data-testid="inventory-warehouse-input-cell"></td></tr>'
     for code, name in WAREHOUSES.items()
 ) + '</tbody></table></form>'
@@ -53,10 +54,15 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
         cls.driver = webdriver.Chrome(service=service, options=options)
         cls.addClassCleanup(cls.driver.quit)
         cls.source = (EXTENSION / "sanmar-delivery.js").read_text(encoding="utf-8")
+        cls.styles = (EXTENSION / "sanmar-delivery.css").read_text(encoding="utf-8")
 
     def start(self, instant):
-        self.driver.get("data:text/html;charset=utf-8," + quote("<!doctype html><body><main></main></body>"))
+        page = "<!doctype html><style>.d-inline-block { display: inline-block !important; }</style><body><main></main>"
+        self.driver.get("data:text/html;charset=utf-8," + quote(page))
         self.driver.execute_script("""
+            const style = document.createElement('style');
+            style.textContent = arguments[1];
+            document.head.append(style);
             window.fixtureNow = Date.parse(arguments[0]);
             window.Date = class extends Date {
                 constructor(...args) { super(...(args.length ? args : [window.fixtureNow])); }
@@ -67,7 +73,7 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
                 window.fixtureDelay = delay;
                 return 1;
             };
-        """, instant)
+        """, instant, self.styles)
         self.driver.execute_script(self.source)
         self.assertEqual(self.rows(), {})
         self.replace_drawer()
@@ -95,15 +101,15 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
     def test_baseline_estimates_and_dynamic_drawer(self):
         self.start("2026-12-07T17:59:59Z")
         self.assertEqual(self.rows(), {
-            "5": ["Est. Pickup: Today", "Order By: 1:00 p.m. ET"],
-            "31": ["Est. Delivery: Wed 12/9", "Order By: 4:00 p.m. ET"],
-            "2": ["Est. Delivery: Thu 12/10", "Order By: 4:00 p.m. ET"],
-            "6": ["Est. Delivery: Fri 12/11", "Order By: 4:00 p.m. ET"],
-            "7": ["Est. Delivery: Fri 12/11", "Order By: 4:00 p.m. CT"],
-            "3": ["Est. Delivery: Fri 12/11", "Order By: 4:00 p.m. CT"],
-            "12": ["Est. Delivery: Mon 12/14", "Order By: 4:00 p.m. MST"],
-            "4": ["Est. Delivery: Mon 12/14", "Order By: 3:00 p.m. PT"],
-            "1": ["Est. Delivery: Mon 12/14", "Order By: 3:00 p.m. PT"],
+            "5": ["Est. Pickup: Today", "Order By: 1:00 PM EST"],
+            "31": ["Est. Delivery: Tue 12/8", "Order By: 4:00 PM EST"],
+            "2": ["Est. Delivery: Wed 12/9", "Order By: 4:00 PM EST"],
+            "6": ["Est. Delivery: Thu 12/10", "Order By: 4:00 PM EST"],
+            "7": ["Est. Delivery: Thu 12/10", "Order By: 5:00 PM EST"],
+            "3": ["Est. Delivery: Thu 12/10", "Order By: 5:00 PM EST"],
+            "12": ["Est. Delivery: Fri 12/11", "Order By: 6:00 PM EST"],
+            "4": ["Est. Delivery: Mon 12/14", "Order By: 6:00 PM EST"],
+            "1": ["Est. Delivery: Mon 12/14", "Order By: 6:00 PM EST"],
         })
         self.assertEqual(self.driver.execute_script("return window.fixtureDelay;"), 1000)
         self.replace_drawer()
@@ -113,48 +119,61 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
             let clicks = 0;
             button.onclick = () => clicks++;
             button.click();
-            return [primary.querySelector('span').textContent, primary.querySelectorAll('.crm-sanmar-delivery').length,
-                primary.nextElementSibling.querySelector('input').value, clicks];
-        """), ["(Primary)", 1, "7", 1])
+            const details = primary.querySelectorAll('.crm-sanmar-delivery');
+            const breaks = document.querySelectorAll('th:has(> .crm-sanmar-delivery) > br');
+            return {
+                badgeDisplay: getComputedStyle(primary.querySelector('span.font-size-xs')).display,
+                allBreaksHidden: Array.from(breaks).every(node => getComputedStyle(node).display === 'none'),
+                detailMargin: getComputedStyle(details[0]).marginBlock,
+                detailCount: details.length,
+                quantity: primary.nextElementSibling.querySelector('input').value,
+                clicks,
+            };
+        """), {
+            "badgeDisplay": "none", "allBreaksHidden": True, "detailMargin": "0px",
+            "detailCount": 1, "quantity": "7", "clicks": 1,
+        })
 
     def test_updates_at_cutoffs_and_after_eastern_midnight(self):
         self.start("2026-12-07T17:59:59Z")
         self.assertEqual(self.tick("2026-12-07T18:00:00Z"), 60_000)
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Tue 12/8", "Pickup next business day"])
         self.tick("2026-12-07T21:00:00Z")
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Thu 12/10", "Ships next business day"])
-        self.assertEqual(self.rows()["6"], ["Est. Delivery: Mon 12/14", "Ships next business day"])
-        self.assertEqual(self.rows()["3"][1], "Order By: 4:00 p.m. CT")
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Wed 12/9", "Ships next business day"])
+        self.assertEqual(self.rows()["2"], ["Est. Delivery: Thu 12/10", "Ships next business day"])
+        self.assertEqual(self.rows()["6"], ["Est. Delivery: Fri 12/11", "Ships next business day"])
+        self.assertEqual(self.rows()["3"][1], "Order By: 5:00 PM EST")
         self.tick("2026-12-07T22:00:00Z")
-        self.assertEqual(self.rows()["3"], ["Est. Delivery: Mon 12/14", "Ships next business day"])
-        self.assertEqual(self.rows()["4"][1], "Order By: 3:00 p.m. PT")
+        self.assertEqual(self.rows()["3"], ["Est. Delivery: Fri 12/11", "Ships next business day"])
+        self.assertEqual(self.rows()["4"][1], "Order By: 6:00 PM EST")
         self.tick("2026-12-07T23:00:00Z")
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Mon 12/14", "Ships next business day"])
         self.assertEqual(self.rows()["4"], ["Est. Delivery: Tue 12/15", "Ships next business day"])
         self.tick("2026-12-08T05:00:00Z")
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Thu 12/10", "Order By: 4:00 p.m. ET"])
-        self.assertEqual(self.rows()["5"], ["Est. Pickup: Today", "Order By: 1:00 p.m. ET"])
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Wed 12/9", "Order By: 4:00 PM EST"])
+        self.assertEqual(self.rows()["5"], ["Est. Pickup: Today", "Order By: 1:00 PM EST"])
         self.assertEqual(self.rows()["3"][1], "Ships next business day")
 
     def test_phoenix_stays_on_arizona_time_during_daylight_saving(self):
         self.start("2026-06-08T22:59:59Z")
-        self.assertEqual(self.rows()["12"][1], "Order By: 4:00 p.m. MST")
+        self.assertEqual(self.rows()["12"][1], "Order By: 7:00 PM EDT")
         self.assertEqual(self.rows()["4"][1], "Ships next business day")
         self.tick("2026-06-08T23:00:00Z")
-        self.assertEqual(self.rows()["12"], ["Est. Delivery: Tue 6/16", "Ships next business day"])
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Mon 6/15", "Ships next business day"])
 
     def test_weekends_and_holiday_rollovers(self):
         self.start("2026-05-22T21:00:00Z")
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Tue 5/26", "Pickup next business day"])
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Thu 5/28", "Ships next business day"])
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Wed 5/27", "Ships next business day"])
         self.tick("2026-07-03T14:00:00Z")
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Mon 7/6", "Pickup next business day"])
-        self.tick("2026-12-22T16:00:00Z")
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Thu 12/24", "Order By: 4:00 p.m. ET"])
+        self.tick("2026-12-23T16:00:00Z")
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Thu 12/24", "Order By: 4:00 PM EST"])
         self.tick("2026-12-24T16:00:00Z")
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Mon 12/28", "Pickup next business day"])
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Wed 12/30", "Ships next business day"])
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Tue 12/29", "Ships next business day"])
         self.tick("2026-12-30T16:00:00Z")
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Tue 1/5", "Order By: 4:00 p.m. ET"])
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Mon 1/4", "Order By: 4:00 PM EST"])
         self.tick("2026-12-31T16:00:00Z")
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Mon 1/4", "Pickup next business day"])
-        self.assertEqual(self.rows()["31"], ["Est. Delivery: Wed 1/6", "Ships next business day"])
+        self.assertEqual(self.rows()["31"], ["Est. Delivery: Tue 1/5", "Ships next business day"])

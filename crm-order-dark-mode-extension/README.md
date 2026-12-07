@@ -15,11 +15,12 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
-## SanMar delivery estimates and cutoffs - 1.8.59
+## SanMar delivery estimates and cutoffs - 1.8.60
 
 On SanMar, open **Check inventory and pricing** to see **Est. Delivery** and
 **Order By** under each warehouse. At the warehouse's cutoff, the order moves
 to the next business day and the row shows **Ships next business day**.
+Cutoffs are displayed in Eastern time as EST in winter and EDT in summer.
 Open drawers update at cutoffs and at midnight in each warehouse's time zone.
 
 Robbinsville, NJ shows **Est. Pickup: Today** before **1 p.m. ET** on business
@@ -31,11 +32,11 @@ Day, and New Year's Day when they fall on a weekend. The transit calendar uses
 UPS Ground holiday rules, so packages already in transit can arrive on
 Christmas Eve. [UPS holiday schedule](https://www.ups.com/us/en/support/shipping-support/shipping-services/holiday-shipping-schedule)
 
-The UPS Ground estimates use the route in the December 7, 2026 checkout
-example, treating that date as the same-day shipping baseline. Confirm the
-delivery date for your address at checkout. Jacksonville uses SanMar's
-published 4 p.m. ET cutoff. Phoenix uses 4 p.m. Arizona time year-round, which
-was 3 p.m. Pacific in the December example. [SanMar cutoff times](https://www.sanmar.com/resources/shipping-cutoff-times)
+UPS Ground transit uses the **Estimated ETA** column of the warehouse shipping
+reference. Richmond takes 1 business day, Cincinnati takes 2, Jacksonville,
+Minneapolis, and Dallas take 3, Phoenix takes 4, and Reno and Seattle take 5.
+Confirm the delivery date for your address at checkout. Phoenix's 4 p.m.
+Arizona cutoff is displayed as 6 p.m. EST or 7 p.m. EDT. [SanMar cutoff times](https://www.sanmar.com/resources/shipping-cutoff-times)
 
 Reload CRM Order Assistant at `chrome://extensions`, allow access to
 `www.sanmar.com` if Chrome asks, and refresh open SanMar tabs. The local

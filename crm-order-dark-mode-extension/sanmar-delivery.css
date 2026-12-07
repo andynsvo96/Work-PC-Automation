@@ -1,5 +1,12 @@
+#inventory-grid-form [data-testid="inventory-warehouse-title-cell"]:has(> .crm-sanmar-delivery) > br {
+  display: none;
+}
+
+#inventory-grid-form [data-testid="inventory-warehouse-show-cutoff-modal-button"][data-code="5"] + br + span.font-size-xs {
+  display: none !important;
+}
+
 #inventory-grid-form .crm-sanmar-delivery {
-  margin-block: 0.3rem;
   color: #343a40;
   font-size: 0.7rem;
   font-weight: 500;

@@ -1,29 +1,32 @@
 (() => {
   "use strict";
 
-  function warehouseZone(timeZone, label) {
-    const clock = new Intl.DateTimeFormat("en-US", {
+  function warehouseClock(timeZone) {
+    return new Intl.DateTimeFormat("en-US", {
       timeZone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23",
     });
-    return { clock, label };
   }
 
-  const eastern = warehouseZone("America/New_York", "ET");
-  const central = warehouseZone("America/Chicago", "CT");
-  const arizona = warehouseZone("America/Phoenix", "MST");
-  const pacific = warehouseZone("America/Los_Angeles", "PT");
+  const easternTimeZone = "America/New_York";
+  const eastern = warehouseClock(easternTimeZone);
+  const central = warehouseClock("America/Chicago");
+  const arizona = warehouseClock("America/Phoenix");
+  const pacific = warehouseClock("America/Los_Angeles");
+  const easternCutoffFormat = new Intl.DateTimeFormat("en-US", {
+    timeZone: easternTimeZone, hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
 
-  // SanMar warehouse codes and UPS Ground business days for the Dec 7 checkout route.
+  // UPS Ground business days from the Estimated ETA column of the warehouse shipping reference.
   const warehouses = new Map([
-    ["5", { zone: eastern, cutoffHour: 13, transitDays: 0, pickup: true }], // Robbinsville, NJ
-    ["31", { zone: eastern, cutoffHour: 16, transitDays: 2 }], // Richmond, VA
-    ["2", { zone: eastern, cutoffHour: 16, transitDays: 3 }], // Cincinnati, OH
-    ["6", { zone: eastern, cutoffHour: 16, transitDays: 4 }], // Jacksonville, FL
-    ["7", { zone: central, cutoffHour: 16, transitDays: 4 }], // Minneapolis, MN
-    ["3", { zone: central, cutoffHour: 16, transitDays: 4 }], // Dallas, TX
-    ["12", { zone: arizona, cutoffHour: 16, transitDays: 5 }], // Phoenix, AZ
-    ["4", { zone: pacific, cutoffHour: 15, transitDays: 5 }], // Reno, NV
-    ["1", { zone: pacific, cutoffHour: 15, transitDays: 5 }], // Seattle, WA
+    ["5", { clock: eastern, cutoffHour: 13, transitDays: 0, pickup: true }], // Robbinsville, NJ
+    ["31", { clock: eastern, cutoffHour: 16, transitDays: 1 }], // Richmond, VA
+    ["2", { clock: eastern, cutoffHour: 16, transitDays: 2 }], // Cincinnati, OH
+    ["6", { clock: eastern, cutoffHour: 16, transitDays: 3 }], // Jacksonville, FL
+    ["7", { clock: central, cutoffHour: 16, transitDays: 3 }], // Minneapolis, MN
+    ["3", { clock: central, cutoffHour: 16, transitDays: 3 }], // Dallas, TX
+    ["12", { clock: arizona, cutoffHour: 16, transitDays: 4 }], // Phoenix, AZ
+    ["4", { clock: pacific, cutoffHour: 15, transitDays: 5 }], // Reno, NV
+    ["1", { clock: pacific, cutoffHour: 15, transitDays: 5 }], // Seattle, WA
   ]);
 
   // Use UTC for date-only arithmetic after reading each warehouse's local clock.
@@ -81,9 +84,9 @@
   }
 
   function estimate(warehouse, now) {
-    const { zone, cutoffHour, pickup, transitDays } = warehouse;
+    const { clock, cutoffHour, pickup, transitDays } = warehouse;
     const { year, month, day, hour } = Object.fromEntries(
-      zone.clock.formatToParts(now).map(({ type, value }) => [type, Number(value)]),
+      clock.formatToParts(now).map(({ type, value }) => [type, Number(value)]),
     );
     const today = new Date(Date.UTC(year, month - 1, day));
     const isServiceDay = pickup ? isWarehouseBusinessDay : isShippingDay;
@@ -91,8 +94,13 @@
     const readyDate = sameDay ? today : addBusinessDays(today, 1, isServiceDay);
     const eta = addBusinessDays(readyDate, transitDays, isUpsGroundDeliveryDay);
     const date = pickup && sameDay ? "Today" : dateFormat.format(eta).replace(",", "");
-    const status = sameDay ? `Order By: ${cutoffHour - 12}:00 p.m. ${zone.label}` :
-      pickup ? "Pickup next business day" : "Ships next business day";
+    let status = pickup ? "Pickup next business day" : "Ships next business day";
+    if (sameDay) {
+      const cutoff = new Date(now);
+      // The warehouse zones have whole-hour offsets and their DST changes fall on closed days.
+      cutoff.setUTCHours(cutoff.getUTCHours() + cutoffHour - hour, 0, 0, 0);
+      status = `Order By: ${easternCutoffFormat.format(cutoff)}`;
+    }
     return { date, status, sameDay };
   }
 
