@@ -15,6 +15,25 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Reorder notes for the selected design tab - 1.8.62
+
+In **Edit Order**, select a design tab on the current order, then click a previous
+order number in customer history. The first click adds a line such as
+`Tab 1 is an EXACT reorder of 5419319` to the Art Notes draft. Click the same
+order number again on Tab 1 to replace that line with
+`Tab 1 is a SIMILAR reorder of 5419319`. Further clicks toggle between the two.
+
+Click a previous design's **PO** to include its source tab in the note, such as
+`Tab 1 is an EXACT reorder of 5419319 tab 3`. Each current tab can have several
+reorder lines. The extension preserves other draft text and the artwork approval
+setting. Click **Save Order** when you're ready to save the draft.
+
+In standard view, order numbers and POs still save exact-reorder notes
+automatically with **Artwork Auto Approved?** enabled.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh your open CRM
+order tabs. The local Automation app can stay running.
+
 ## Stock Issue delivery date - 1.8.61
 
 On a CRM order, open **Stock Issue > Extension Required**, select the affected
@@ -145,13 +164,13 @@ The local Automation app can stay running.
 
 ## Exact reorder by design tab - 1.8.49
 
-Click a design's **PO** in customer history to save an exact-reorder Art Note
-that names the old order and design tab, such as
+In standard view, click a design's **PO** in customer history to save an
+exact-reorder Art Note that names the old order and design tab, such as
 `This is an EXACT reorder of 1234501 tab 3.` The extension uses the old
 order's design row order and checks it against CRM's displayed tab count.
 This action uses the [existing exact-reorder save](#exact-reorders-from-customer-history---1841),
-including **Artwork Auto Approved?**. If the editor is already open, the save
-also includes your other edits.
+including **Artwork Auto Approved?**. In **Edit Order**, a PO click updates the
+[current tab's Art Notes draft](#reorder-notes-for-the-selected-design-tab---1862).
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
 order pages. The local Automation app can stay running.
@@ -213,13 +232,14 @@ The extension opens customer history when an order loads with the purple
 customer stats panel. Click an order number under **Related Design Studio
 Orders** to scroll to and highlight that order in the history on the left.
 
-Click an earlier order number in the left panel to append the exact-reorder
-Art Note to the current order, turn on **Artwork Auto Approved?**, and save.
-The extension enters **Edit Order** if needed. If the editor is already open,
-**Save Order** also saves your other changes in that editor. Saved Art Notes
-are preserved. Use Ctrl+click (Cmd+click on Mac) to open a previous order
-normally. If the save needs review, check the current order in CRM and refresh
-the tab before trying again.
+In standard view, click an earlier order number in the left panel to append the
+exact-reorder Art Note to the current order, turn on **Artwork Auto Approved?**,
+and save.
+If the editor is already open, the click updates the
+[current tab's Art Notes draft](#reorder-notes-for-the-selected-design-tab---1862).
+Saved Art Notes are preserved. Use Ctrl+click (Cmd+click on Mac) to open a previous
+order normally. If the save needs review, check the current order in CRM and
+refresh the tab before trying again.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
 order tabs. The local Automation app can stay running.

@@ -211,13 +211,70 @@ class OrderQolBrowserTests(unittest.TestCase):
                          "ARTIST CAN APPROVE WHEN FINISHED. Do not send proof to customer.")
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "artwork-auto-approval .approval-success").is_displayed())
 
-    def test_exact_reorder_preserves_existing_art_draft_and_checked_approval(self):
+    def test_reorder_in_edit_mode_toggles_only_the_draft_until_manual_save(self):
         self.show_reorder("&edit&approved")
-        self.driver.find_element(By.CSS_SELECTOR, "textarea").send_keys("Keep my unsaved Art Note.")
+        field = self.driver.find_element(By.CSS_SELECTOR, "textarea")
+        field.send_keys("Keep my unsaved Art Note.", Keys.ENTER)
         self.history_link().click()
-        self.reorder_status("Saved exact reorder of #1234501")
-        self.assertIn("Keep my unsaved Art Note. This is an EXACT reorder", self.driver.find_element(By.ID, "saved-notes").text)
+        self.reorder_status("Tab 1 is an EXACT reorder of 1234501. Draft updated.")
+        self.assertEqual(field.get_property("value"), "Keep my unsaved Art Note.\nTab 1 is an EXACT reorder of 1234501")
+        self.history_link().click()
+        self.reorder_status("Tab 1 is a SIMILAR reorder of 1234501. Draft updated.")
+        draft = "Keep my unsaved Art Note.\nTab 1 is a SIMILAR reorder of 1234501"
+        self.assertEqual(field.get_property("value"), draft)
+        self.assertEqual(self.driver.execute_script("return resource.addArtNotes;"), draft)
+        self.assertEqual(self.driver.find_element(By.ID, "saved-notes").text, "Keep the existing Art Note.")
+        self.assertEqual(self.driver.execute_script("return [scope.editMode, calls.edits, calls.approvals, calls.saves];"),
+                         [True, 0, 0, 0])
+        self.driver.find_element(By.CSS_SELECTOR, 'button[ng-click="saveOrder();"]').click()
+        WebDriverWait(self.driver, 5).until(lambda d: not d.execute_script("return scope.editMode;"))
         self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 1])
+        self.driver.refresh()
+        self.assertEqual(self.driver.find_element(By.ID, "saved-notes").get_property("textContent"),
+                         f"Keep the existing Art Note.\n{draft}")
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "artwork-auto-approval .approval-success").is_displayed())
+
+    def test_edit_mode_tracks_each_current_tab_and_each_source_order_or_po(self):
+        self.show_reorder("&edit&restricted")
+        link = self.history_link()
+        pos = self.driver.find_elements(By.CSS_SELECTOR, ".research-prior-orders-list-design strong")
+        first_po, third_po = pos[-3], pos[-1]
+        first_tab, second_tab = self.driver.find_elements(By.CSS_SELECTOR, "#order-design-details button")
+        link.click()
+        self.driver.find_element(By.CSS_SELECTOR, '#order-form-prior-orders a[href$="/1234550"]').click()
+        first_po.click()
+        third_po.click()
+        second_tab.click()
+        third_po.click()
+        link.click()
+        first_tab.click()
+        third_po.click()
+        self.reorder_status("Tab 1 is a SIMILAR reorder of 1234501 tab 3. Draft updated.")
+        field = self.driver.find_element(By.CSS_SELECTOR, "textarea")
+        expected = [
+            "Tab 1 is an EXACT reorder of 1234501",
+            "Tab 1 is an EXACT reorder of 1234550",
+            "Tab 1 is an EXACT reorder of 1234501 tab 1",
+            "Tab 1 is a SIMILAR reorder of 1234501 tab 3",
+            "Tab 2 is an EXACT reorder of 1234501 tab 3",
+            "Tab 2 is an EXACT reorder of 1234501",
+        ]
+        self.assertEqual(field.get_property("value").splitlines(), expected)
+        third_po.click()
+        expected[3] = "Tab 1 is an EXACT reorder of 1234501 tab 3"
+        self.assertEqual(field.get_property("value").splitlines(), expected)
+        self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
+
+    def test_edit_mode_requires_a_current_design_and_editable_art_notes(self):
+        self.show_reorder("&edit")
+        link = self.history_link()
+        self.driver.execute_script("scope.activeDesignIndex = -1;")
+        link.click()
+        self.reorder_status("Select a design tab on the current order")
+        self.driver.execute_script("scope.activeDesignIndex = 0; document.querySelector('textarea').readOnly = true;")
+        link.click()
+        self.reorder_status("choose an editable Art Notes option")
+        self.assertEqual(self.driver.execute_script("return [resource.addArtNotes, calls.saves];"), ["", 0])
 
     def test_exact_reorder_from_po_saves_the_clicked_source_tab(self):
         self.show_reorder()
@@ -293,7 +350,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return [calls.edits, calls.approvals, calls.saves];"), [0, 0, 0])
 
     def test_exact_reorder_respects_disabled_approval_and_stops_on_uncertain_save(self):
-        self.show_reorder("&edit&restricted")
+        self.show_reorder("&restricted")
         self.history_link().click()
         self.reorder_status("Artwork Auto Approved checkbox is unavailable")
         self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, "textarea").get_property("value"), "")

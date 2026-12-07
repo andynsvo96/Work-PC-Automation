@@ -20,11 +20,15 @@
     <research-prior-orders-button ng-click="canUseResearchCenter() &amp;&amp; togglePriorOrders();">Orders: 12</research-prior-orders-button>
   </div>
   <div id="content">
-    <div id="order-design-details"><div class="relatedOrders">
-      <strong>Related Design Studio Orders</strong>
-      <a href="/app#/order/1234501" target="_blank"><medium>#1234501</medium></a>
-      <a href="/app#/order/1234502" target="_blank"><medium>#1234502</medium></a>
-    </div></div>
+    <div id="order-design-details">
+      <button type="button" ng-click="onDesignTabSelect(designIndex);">Tab 1</button>
+      <button type="button" ng-click="onDesignTabSelect(designIndex);">Tab 2</button>
+      <div class="relatedOrders">
+        <strong>Related Design Studio Orders</strong>
+        <a href="/app#/order/1234501" target="_blank"><medium>#1234501</medium></a>
+        <a href="/app#/order/1234502" target="_blank"><medium>#1234502</medium></a>
+      </div>
+    </div>
     <div id="order-notes-art-notes">
       <strong>Art Notes</strong>
       <artwork-auto-approval>
@@ -43,8 +47,11 @@
   const params = new URLSearchParams(location.search);
   const saved = JSON.parse(sessionStorage.getItem("reorder-fixture-save") || "null") ||
     { artNotes: "Keep the existing Art Note.", approval: params.has("approved") };
-  const resource = { id: "1234567", artNotes: saved.artNotes, addArtNotes: "" };
-  const scope = { order: { getResource: () => resource }, editMode: params.has("edit"), savingOrder: false, saveOrder };
+  const resource = { id: "1234567", artNotes: saved.artNotes, addArtNotes: "", designs: [{ id: 1 }, { id: 2 }] };
+  const scope = {
+    order: { getResource: () => resource }, activeDesignIndex: 0,
+    editMode: params.has("edit"), savingOrder: false, saveOrder,
+  };
   window.angular = { element: () => ({ scope: () => scope }) };
   window.calls = { history: 0, links: 0, edits: 0, approvals: 0, saves: 0 };
   const stats = document.querySelector("research-prior-orders-button");
@@ -53,6 +60,9 @@
   const note = document.querySelector("textarea");
   const approval = document.querySelector('input[type="checkbox"]');
   const root = document.getElementById("view-orders-index");
+  document.querySelectorAll('#order-design-details button').forEach((tab, index) => {
+    tab.onclick = () => { scope.activeDesignIndex = index; };
+  });
   let approved = saved.approval;
   let statsReady = !params.has("late-stats");
   let statsLoading = false;
@@ -121,7 +131,7 @@
   });
   edit.onclick = () => { calls.edits++; scope.editMode = true; render(); };
   save.onclick = saveOrder;
-  note.oninput = () => { resource.addArtNotes = note.value; };
+  note.oninput = () => { resource.addArtNotes = note.value.trim(); };
   approval.onchange = () => { calls.approvals++; approved = approval.checked; render(); };
 
   function saveOrder() {

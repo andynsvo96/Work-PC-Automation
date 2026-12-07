@@ -181,7 +181,8 @@
         const didCopy = await copied;
         if (state.search === search && !state.saving) {
           const feedback = didCopy ? "Copied to clipboard." : "Clipboard copy failed.";
-          status(state, `Found #${previousId}. ${feedback} Select it in customer history to save an exact reorder.`, "success");
+          const action = view(false)?.scope.editMode ? "draft a reorder note for the selected tab" : "save an exact reorder";
+          status(state, `Found #${previousId}. ${feedback} Select it in customer history to ${action}.`, "success");
         }
         return;
       }
@@ -239,9 +240,58 @@
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function stageReorder(ctx, draft, note, needsNote, autoApprove) {
+  function editableArtNote(ctx) {
     const inputs = [...ctx.root.querySelectorAll(`${artSelector} ${addNoteField}`)].filter(visible);
-    const input = inputs.length === 1 && enabled(inputs[0]) && !inputs[0].readOnly ? inputs[0] : null;
+    return inputs.length === 1 && enabled(inputs[0]) && !inputs[0].readOnly ? inputs[0] : null;
+  }
+
+  function draftReorder(ctx, { id, tabNumber: sourceTab }) {
+    const { scope, resource, state } = ctx;
+    state.search = null;
+    try {
+      checkEditor(ctx);
+      if (busy(ctx)) throw Error("CRM is busy. Wait for the current action to finish.");
+      const index = scope.activeDesignIndex;
+      const design = Number.isInteger(index) && resource.designs?.[index];
+      if (!design || String(design.crudAction).toLowerCase() === "d") {
+        throw Error("Select a design tab on the current order before drafting a reorder note.");
+      }
+      const input = editableArtNote(ctx);
+      const draft = input?.value;
+      const modelDraft = String(resource.addArtNotes || "");
+      // Angular trims the ends of textarea input before updating the model.
+      if (!input || (draft !== modelDraft && draft.trim() !== modelDraft)) {
+        throw Error("Review the Art Notes draft and choose an editable Art Notes option.");
+      }
+
+      const source = sourceTab ? `${id} tab ${sourceTab}` : id;
+      const exact = `Tab ${index + 1} is an EXACT reorder of ${source}`;
+      const similar = `Tab ${index + 1} is a SIMILAR reorder of ${source}`;
+      const lines = draft.split("\n");
+      const existing = lines.findIndex(line => line === exact || line === similar);
+      const note = lines[existing] === exact ? similar : exact;
+      let next;
+      if (existing >= 0) {
+        lines[existing] = note;
+        next = lines.join("\n");
+      } else {
+        const separator = draft && !draft.endsWith("\n") ? "\n" : "";
+        next = `${draft}${separator}${note}`;
+      }
+      setNote(input, next);
+      const updatedDraft = String(resource.addArtNotes || "");
+      if (input.value !== next || (updatedDraft !== next && updatedDraft !== next.trim())) {
+        if (input.isConnected && input.value === next) setNote(input, draft);
+        throw Error("CRM did not accept the Art Notes draft.");
+      }
+      status(state, `${note}. Draft updated. Click Save Order when ready.`, "success");
+    } catch (error) {
+      status(state, error.message, "review");
+    }
+  }
+
+  function stageReorder(ctx, draft, note, needsNote, autoApprove) {
+    const input = editableArtNote(ctx);
     const checkbox = ctx.root.querySelector(`${approvalSelector} input[type="checkbox"][ng-model$=".artworkAutoApproval"]`);
     const needsApproval = autoApprove && !approved(ctx);
     const save = nativeButton(ctx, "saveOrder");
@@ -286,10 +336,6 @@
       : `This is a SIMILAR reorder of ${id}\n${methodChange}`;
     const hasNote = (text, expected = note) =>
       (autoApprove ? clean(text) : text.split(/\r?\n/).map(clean).join("\n")).includes(expected);
-    if (state.needsReview) {
-      status(state, "Review the previous Save Order in CRM and refresh this tab before trying again.", "review");
-      return;
-    }
     state.saving = true;
     state.search = null;
     let submitted = false;
@@ -382,7 +428,15 @@
     if (related) {
       const copied = copyOrderNumber(source.id);
       if (!ctx.state.saving) void findInHistory(ctx, control, source.id, copied);
-    } else if (!ctx.state.saving) void saveReorder(ctx, source, printMethod);
+    } else if (!ctx.state.saving) {
+      if (ctx.state.needsReview) {
+        status(ctx.state, "Review the previous Save Order in CRM and refresh this tab before trying again.", "review");
+      } else if (ctx.scope.editMode && !printMethod) {
+        draftReorder(ctx, source);
+      } else {
+        void saveReorder(ctx, source, printMethod);
+      }
+    }
   }, true);
 
   window.__crmOrderReorderIsSaving = () => Boolean(current?.saving);
