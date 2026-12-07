@@ -17,7 +17,7 @@
     );
   }
 
-  if (!styles || (!onOrderPage() && !appRoute.test(location.pathname))) return;
+  if (!styles) return;
 
   function supplierStyle(productId, productName) {
     const exactId = productId.toUpperCase();
@@ -58,10 +58,22 @@
       || productId;
   }
 
-  function makeLink(label, base, style) {
+  function supplierSearch(productId, productName) {
+    const style = supplierStyle(productId, productName);
+    return {
+      style,
+      ss: "https://www.ssactivewear.com/ps/?q=" + encodeURIComponent(style),
+      sanmar: "https://www.sanmar.com/search?text=" + encodeURIComponent(style),
+    };
+  }
+
+  globalThis.CRMVendorStockSearch = supplierSearch;
+  if (!onOrderPage() && !appRoute.test(location.pathname)) return;
+
+  function makeLink(label, href) {
     const link = document.createElement("a");
     link.textContent = label;
-    link.href = base + encodeURIComponent(style);
+    link.href = href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     return link;
@@ -95,14 +107,20 @@
       return;
     }
 
-    const style = supplierStyle(...product);
-    if (existing?.style === style && existing.group.previousElementSibling === original) return;
+    const {style, ss, sanmar} = supplierSearch(...product);
+    if (existing?.group.previousElementSibling === original) {
+      if (existing.style !== style) {
+        existing.group.firstElementChild.href = ss;
+        existing.group.lastElementChild.href = sanmar;
+        existing.style = style;
+      }
+      return;
+    }
     existing?.group.remove();
     const group = document.createElement("span");
     group.setAttribute("data-crm-vendor-stock-links", "");
     group.append(
-      makeLink("S&S", "https://www.ssactivewear.com/ps/?q=", style), " / ",
-      makeLink("Sanmar", "https://www.sanmar.com/search?text=", style)
+      makeLink("S&S", ss), " / ", makeLink("Sanmar", sanmar)
     );
     // Keep Angular's native ng-href binding as the source for future renders.
     original.setAttribute("data-crm-native-stock-link", "");

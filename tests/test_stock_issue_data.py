@@ -1,10 +1,13 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+
+from openpyxl import load_workbook
 
 import server
 import stock_issue_data as stock
@@ -172,3 +175,65 @@ class StockIssueDataTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertEqual(response.get_json()["rows"][0]["reachout_count"], 1)
+
+    def test_scans_merge_sizes_without_adding_reachouts(self):
+        stamp = "2026-12-06T20:00:00+00:00"
+        legacy = self.root / stock.HISTORY_FILENAME
+        legacy.write_text(json.dumps({"version": 1, "reachouts": {}}), encoding="utf-8")
+        neon_pink = affected("ST350", "Neon Pink", ["S"], stock.CRM_SCAN_SUGGESTION)
+        self.assertEqual(stock.record_scan(self.root, "5758933", [neon_pink, neon_pink], stamp), 1)
+        self.assertEqual(stock.record_scan(self.root, "5758933", [{**neon_pink, "sizes": ["Small"]}], stamp), 0)
+        row, = stock.load_rows(self.root)
+        self.assertEqual((row["solution"], row["suggestion"], row["reachout_count"]), ("", stock.CRM_SCAN_SUGGESTION, 0))
+        self.assertEqual(row["scans"], [{"order_id": "5758933", "sizes": ["S"], "scanned_at": stamp}])
+        self.add("1234567", "Suggest different color", stamp, affected("ST350", "Neon Pink", ["L"]))
+        row, = stock.load_rows(self.root)
+        self.assertEqual(row["sizes"], ["L", "S"])
+        self.assertEqual(row["reachout_count"], 1)
+        self.assertEqual(row["last_reached_at"], stamp)
+        self.assertEqual(row["reachouts"][0]["order_id"], "1234567")
+
+    def test_export_includes_the_entire_table_as_excel_values(self):
+        stamp = "2026-12-06T20:00:00+00:00"
+        self.add("1234567", "Suggest different color", stamp,
+                 affected("00123", sizes=["M"], suggestion="=1+1"))
+        stock.record_scan(self.root, "5758933", [affected("ST350", "Neon Pink", ["S"], stock.CRM_SCAN_SUGGESTION)], stamp)
+        url = "/api/stock-issue-data/export"
+        with (patch.object(server, "STATE_DIR", str(self.root)), patch.object(server, "APP_PIN_REQUIRED", True),
+              patch.object(server, "app_security_config", object()),
+              patch.dict(server.app.config, {"SECRET_KEY": "test-fixture-session-key"})):
+            client = server.app.test_client()
+            self.assertEqual(client.get(url).status_code, 401)
+            with client.session_transaction() as session:
+                session["app_authenticated"] = True
+            response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn("stock-issue-data.xlsx", response.headers["Content-Disposition"])
+        with BytesIO(response.data) as file:
+            sheet = load_workbook(file).active
+            self.assertEqual(sheet.title, "Stock Issue Data")
+            self.assertEqual(sheet.auto_filter.ref, "A1:H3")
+            self.assertEqual(sheet.freeze_panes, "A2")
+            self.assertEqual((sheet["A2"].value, sheet["F2"].value, sheet["F2"].data_type), ("00123", "=1+1", "s"))
+            self.assertEqual((sheet["A3"].value, sheet["D3"].value, sheet["E3"].value, sheet["F3"].value, sheet["G3"].value),
+                             ("ST350", "S", None, stock.CRM_SCAN_SUGGESTION, 0))
+
+    def test_scan_endpoint_requires_csrf_and_queues_one_restorable_batch(self):
+        url = "/api/stock-issue-data/scan"
+        with (patch.object(server, "APP_PIN_REQUIRED", True), patch.object(server, "app_security_config", object()),
+              patch.dict(server.app.config, {"SECRET_KEY": "test-fixture-session-key"}),
+              patch.object(server, "_automation_version_block_reason", return_value=None),
+              patch.object(server, "automation_queue_tasks", []), patch.object(server, "_ensure_automation_queue_worker"),
+              patch.object(server, "_persist_automation_queue_locked", return_value=True), patch.object(server, "log_automation_event")):
+            client = server.app.test_client()
+            self.assertEqual(client.post(url).status_code, 401)
+            with client.session_transaction() as session:
+                session.update(app_authenticated=True, csrf_token="test-token")
+            self.assertEqual(client.post(url).status_code, 403)
+            first = client.post(url, headers={"X-CSRF-Token": "test-token"})
+            second = client.post(url, headers={"X-CSRF-Token": "test-token"})
+            self.assertEqual((first.status_code, second.status_code), (202, 202))
+            self.assertEqual(first.json["queue_task"]["id"], second.json["queue_task"]["id"])
+            task, = server.automation_queue_tasks
+            self.assertIs(server._restore_automation_queue_callables(task)[0].func, server.run_crm_stock_issue_scan_queued)

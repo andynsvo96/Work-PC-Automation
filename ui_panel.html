@@ -9,6 +9,8 @@
 <meta name='viewport' content='width=device-width, initial-scale=1'>
 <link rel='stylesheet' href='/static/salesforce-template-editor.css'>
 <script src='/static/salesforce-template-editor.js' defer></script>
+<script src='/assets/vendor-stock-styles.js' defer></script>
+<script src='/assets/vendor-stock-links.js' defer></script>
 <script>
 (() => {
   const key = 'automation.ui.theme';
@@ -807,6 +809,13 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .rough-activity{display:grid;gap:9px}.rough-activity-row{display:grid;grid-template-columns:9px minmax(0,1fr) auto;gap:9px;align-items:start;padding-bottom:9px;border-bottom:1px solid var(--rough-divider)}.rough-activity-row:last-child{padding-bottom:0;border-bottom:0}.rough-activity-dot{width:8px;height:8px;margin-top:4px;border-radius:50%;background:#22c55e}.rough-activity-dot.blue{background:#3b82f6}.rough-activity-title{font-size:11px;font-weight:700}.rough-activity-note,.rough-activity-time{color:var(--rough-muted);font-size:9px}
 .workspace-nav{width:max-content;max-width:100%;margin:0 0 16px;padding:5px;border-color:var(--rough-border);border-radius:10px;background:var(--rough-shell)}
 .workspace-nav-btn{min-height:30px;padding:7px 11px;border-radius:7px;font-size:11px}.workspace-nav-btn.active{background:var(--rough-card-alt)!important;border-color:transparent!important;color:var(--rough-text)!important}
+.processing-nav-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.processing-nav-row .workspace-nav{min-width:0;margin-bottom:0}
+.stock-issue-nav-actions,.stock-issue-report-heading{display:flex;align-items:center;gap:6px}
+.stock-issue-report-heading{flex-wrap:wrap;gap:10px}
+.stock-issue-supplier{padding:4px 8px;border:1px solid var(--rough-border);border-radius:6px;color:var(--rough-text);font-size:12px;text-decoration:none}
+.stock-issue-supplier:hover{background:var(--rough-card-alt);text-decoration:underline}
+@media (max-width:700px){.processing-nav-row{flex-wrap:wrap}.processing-nav-row .workspace-nav{margin-inline:0}#stockIssueExport{margin-inline-start:auto}}
 .stock-issue-nav{position:relative;margin-inline-start:12px}
 .stock-issue-nav::before{content:'';position:absolute;inset-block:4px;inset-inline-start:-10px;width:1px;background:var(--rough-border)}
 .stock-issue-table{min-width:700px}
@@ -819,7 +828,7 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 .stock-issue-table tr[onclick]:hover,.stock-issue-table tr[onclick]:focus-within{background:var(--rough-card-alt)}
 .stock-issue-table .stock-issue-link{text-decoration:underline;font-weight:700}
 .stock-issue-table td,.stock-issue-report-group td{overflow-wrap:anywhere}
-#stockIssueDataStatus:not(:empty){margin-bottom:10px}
+#stockIssueDataStatus:not(:empty),#stockIssueScanStatus:not(:empty){margin-bottom:10px}
 #stockIssueReport{width:min(840px,calc(100% - 32px));max-width:none;padding:0;border:0;border-radius:14px;background:var(--rough-card);color:var(--rough-text)}
 .stock-issue-report-shell{display:flex;flex-direction:column;max-height:calc(100dvh - 48px);margin:0;box-sizing:border-box}
 .stock-issue-report-body{overflow:auto}
@@ -1122,12 +1131,18 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     <div><h2>Processing</h2><p>Build, run, and monitor CRM automation workflows.</p></div>
     <div class='page-heading-actions'><span class='rough-pill gray' id='processingPageState'>Idle</span><button class='secondary tiny' type='button' onclick="showProcessingSection('reports')">Open full history</button></div>
   </div>
-  <nav class='workspace-nav' aria-label='Processing sections'>
-    <button class='workspace-nav-btn active' type='button' data-processing-target='run' onclick="showProcessingSection('run')">Run automation</button>
-    <button class='workspace-nav-btn' type='button' data-processing-target='reports' onclick="showProcessingSection('reports')">Main run history</button>
-    <button class='workspace-nav-btn' type='button' data-processing-target='tools' onclick="showProcessingSection('tools')">Tool details</button>
-    <button class='workspace-nav-btn stock-issue-nav' type='button' data-processing-target='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
-  </nav>
+  <div class='processing-nav-row'>
+    <nav class='workspace-nav' aria-label='Processing sections'>
+      <button class='workspace-nav-btn active' type='button' data-processing-target='run' onclick="showProcessingSection('run')">Run automation</button>
+      <button class='workspace-nav-btn' type='button' data-processing-target='reports' onclick="showProcessingSection('reports')">Main run history</button>
+      <button class='workspace-nav-btn' type='button' data-processing-target='tools' onclick="showProcessingSection('tools')">Tool details</button>
+      <div class='stock-issue-nav-actions'>
+        <button class='workspace-nav-btn stock-issue-nav' type='button' data-processing-target='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
+        <button class='tiny' type='button' id='stockIssueScan' onclick='startStockIssueScan()' hidden>SCAN</button>
+      </div>
+    </nav>
+    <button class='tiny' type='button' id='stockIssueExport' onclick='exportStockIssueData()' hidden>Export</button>
+  </div>
 
   <section class='workspace-section active' data-processing-section='run'>
   <div class='status rough-status' id='processingStatusBox' role='status' aria-live='polite'>Automate Processing status loading...</div>
@@ -1414,6 +1429,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <button class='secondary tiny' type='button' id='stockIssueRefresh' onclick='loadStockIssueData()'>Refresh</button>
       </div>
       <div class='muted' id='stockIssueDataStatus' role='status'></div>
+      <div class='muted' id='stockIssueScanStatus' role='status'></div>
       <div class='tbl-wrap'>
         <table class='tbl stock-issue-table'>
           <thead><tr>
@@ -1436,7 +1452,11 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
   <div class='card rough-card stock-issue-report-shell'>
     <div class='rough-card-head'>
       <div>
-        <h2 id='stockIssueReportTitle'>Reachout Report</h2>
+        <div class='stock-issue-report-heading'>
+          <h2 id='stockIssueReportTitle'>Reachout Report</h2>
+          <a id='stockIssueSearchSS' class='stock-issue-supplier' target='_blank' rel='noopener noreferrer'>S&amp;S</a>
+          <a id='stockIssueSearchSanmar' class='stock-issue-supplier' target='_blank' rel='noopener noreferrer'>SanMar</a>
+        </div>
         <p class='rough-card-sub' id='stockIssueReportSummary'></p>
       </div>
       <form method='dialog'><button class='secondary tiny' type='submit' autofocus>Close</button></form>
@@ -2101,6 +2121,8 @@ let activeProcessingSection = 'run';
 let stockIssueRows = [];
 let stockIssueSortColumn = 'last_reached_at';
 let stockIssueSortDirection = 'descending';
+let stockIssueScanSubmitting = false;
+let stockIssueActiveScan = null;
 let activeSystemSection = 'overview';
 let queueVisible = false;
 let queuePayload = null;
@@ -3613,6 +3635,7 @@ async function loadQueue(showBusy = false) {
   try {
     const d = await api('/api/queue');
     renderQueue(d);
+    syncStockIssueScan(Array.isArray(d.tasks) ? d.tasks : []);
     return d;
   } catch (e) {
     if (summary) summary.textContent = 'Queue load failed: ' + e.message;
@@ -4860,7 +4883,69 @@ function showProcessingSection(sectionName) {
   document.querySelectorAll('[data-processing-target]').forEach((button) => {
     button.classList.toggle('active', button.dataset.processingTarget === normalized);
   });
-  if (normalized === 'stock-issues') loadStockIssueData();
+  const showStockIssues = normalized === 'stock-issues';
+  document.getElementById('stockIssueScan').hidden = !showStockIssues;
+  document.getElementById('stockIssueExport').hidden = !showStockIssues;
+  if (showStockIssues) loadStockIssueData();
+}
+
+function syncStockIssueScan(tasks) {
+  if (stockIssueScanSubmitting) return;
+  const scans = tasks.filter(task => task.task_type === 'crm.stock_issue_scan');
+  const active = scans.find(task => ['queued', 'running'].includes(task.status));
+  const finished = scans.find(task => task.id === stockIssueActiveScan && task !== active);
+  const latest = active || finished || scans.reduce((newest, task) =>
+    !newest || task.activated_at > newest.activated_at ? task : newest, null);
+  const status = document.getElementById('stockIssueScanStatus');
+  if (latest) {
+    const message = latest.status === 'queued' ? 'Scan waiting in the automation queue.'
+      : latest.status === 'canceled' ? 'Stock issue scan canceled.'
+      : latest.result_context?.report?.message || latest.message;
+    status.textContent = message;
+  }
+  document.getElementById('stockIssueScan').disabled = Boolean(active);
+  stockIssueActiveScan = active?.id || null;
+  if (finished && activeProcessingSection === 'stock-issues') loadStockIssueData();
+}
+
+async function startStockIssueScan() {
+  const button = document.getElementById('stockIssueScan');
+  const status = document.getElementById('stockIssueScanStatus');
+  stockIssueScanSubmitting = true;
+  button.disabled = true;
+  try {
+    const result = await api('/api/stock-issue-data/scan', {method: 'POST'});
+    stockIssueScanSubmitting = false;
+    syncStockIssueScan([result.queue_task]);
+  } catch (error) {
+    status.textContent = error.message || 'Could not queue the stock issue scan.';
+    button.disabled = false;
+  } finally {
+    stockIssueScanSubmitting = false;
+  }
+}
+
+async function exportStockIssueData() {
+  const button = document.getElementById('stockIssueExport');
+  const status = document.getElementById('stockIssueDataStatus');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/stock-issue-data/export', {cache: 'no-store'});
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.message || 'Could not export Stock Issue Data.');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'stock-issue-data.xlsx';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadStockIssueData() {
@@ -4895,7 +4980,7 @@ function stockIssueSortRows(rows, column, direction) {
   const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
   const compare = (left, right) => {
     if (column === 'reachout_count') return left.reachout_count - right.reachout_count;
-    if (column === 'last_reached_at') return Date.parse(left.last_reached_at) - Date.parse(right.last_reached_at);
+    if (column === 'last_reached_at') return (Date.parse(left.last_reached_at) || 0) - (Date.parse(right.last_reached_at) || 0);
     if (column === 'sizes') return collator.compare(left.sizes.join(', '), right.sizes.join(', '));
     return collator.compare(left[column], right[column]);
   };
@@ -4922,7 +5007,7 @@ function renderStockIssueData() {
       + '<td>' + esc(row.description) + '</td><td>' + esc(row.color) + '</td><td>' + esc(row.sizes.join(', ')) + '</td>'
       + '<td>' + esc(row.solution) + '</td><td>' + esc(row.suggestion) + '</td><td>' + esc(row.reachout_count) + '</td>'
       + '<td>' + esc(fmtDateTime(row.last_reached_at)) + '</td></tr>';
-  }).join('') || '<tr><td colspan="8" class="muted">No confirmed stock issue reachouts yet.</td></tr>';
+  }).join('') || '<tr><td colspan="8" class="muted">No stock issues recorded yet.</td></tr>';
 }
 
 function openStockIssueReport(index) {
@@ -4930,19 +5015,24 @@ function openStockIssueReport(index) {
   if (!row) return;
   const dialog = document.getElementById('stockIssueReport');
   const count = row.reachout_count + (row.reachout_count === 1 ? ' reachout' : ' reachouts');
+  const scans = row.scans || [];
+  const scanned = scans.length ? `${scans.length} scanned ${scans.length === 1 ? 'order' : 'orders'}` : '';
   document.getElementById('stockIssueReportSummary').textContent =
-    [row.style, row.description, row.color, count].join(' · ');
-  document.getElementById('stockIssueReportBody').innerHTML = stockIssueReportHtml(row.reachouts);
+    [row.style, row.description, row.color, count, scanned].filter(Boolean).join(' · ');
+  const supplierLinks = CRMVendorStockSearch(row.style, row.description);
+  document.getElementById('stockIssueSearchSS').href = supplierLinks.ss;
+  document.getElementById('stockIssueSearchSanmar').href = supplierLinks.sanmar;
+  document.getElementById('stockIssueReportBody').innerHTML = stockIssueReportHtml(row.reachouts, scans);
   dialog.showModal();
 }
 
-function stockIssueReportHtml(reachouts) {
+function stockIssueReportHtml(reachouts, scans = []) {
   const groups = new Map();
   for (const reachout of reachouts) {
     if (!groups.has(reachout.solution)) groups.set(reachout.solution, []);
     groups.get(reachout.solution).push(reachout);
   }
-  return Array.from(groups, ([solution, entries]) => {
+  const reachoutSections = Array.from(groups, ([solution, entries]) => {
     const rows = entries.map((entry) => {
       const suggestions = entry.details.map((detail) => {
         const sizes = entry.details.length > 1 && detail.sizes.length ? detail.sizes.join(', ') + ' · ' : '';
@@ -4957,6 +5047,13 @@ function stockIssueReportHtml(reachouts) {
       + '<th scope="col">Affected sizes</th><th scope="col">Suggestion</th></tr></thead><tbody>' + rows
       + '</tbody></table></div></section>';
   }).join('');
+  if (!scans.length) return reachoutSections;
+  const scannedRows = scans.map(entry => '<tr><td>' + esc(fmtDateTime(entry.scanned_at))
+    + '</td><td>' + crmOrderLinkHtml(entry.order_id) + '</td><td>' + esc(entry.sizes.join(', ')) + '</td></tr>').join('');
+  return reachoutSections + '<section class="stock-issue-report-group"><h4>Scanned from the CRM list (' + scans.length + ')</h4>'
+    + '<div class="tbl-wrap"><table class="tbl" aria-label="Scanned CRM orders">'
+    + '<thead><tr><th scope="col">Scanned</th><th scope="col">CRM order</th>'
+    + '<th scope="col">Affected sizes</th></tr></thead><tbody>' + scannedRows + '</tbody></table></div></section>';
 }
 
 function showSystemSection(sectionName) {

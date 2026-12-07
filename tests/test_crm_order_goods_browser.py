@@ -6,10 +6,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Thread
 from unittest import mock
 
+from flask import Flask, request
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
+from werkzeug.serving import make_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +25,8 @@ import crm_order_goods_native as native  # noqa: E402
 import crm_order_goods_only as only  # noqa: E402
 import crm_push_back as push_back  # noqa: E402
 import crm_push_back_813 as report_813  # noqa: E402
+import crm_stock_issue_scan as scan  # noqa: E402
+from stock_issue_data import load_rows  # noqa: E402
 
 
 class StockOrderingBrowserTests(unittest.TestCase):
@@ -66,6 +71,69 @@ class StockOrderingBrowserTests(unittest.TestCase):
         self.assertEqual(len(tabs), 4)
         self.assertIn("View Proofs", tabs[1]["label"])
         self.assertEqual(tabs[2]["label"], tabs[3]["label"])
+
+    def test_stock_issue_scan_follows_report_pages_and_reads_automated_notes(self):
+        app = Flask(__name__)
+        requests = []
+        order_pages = []
+        order_html = (ROOT / "tests/fixtures/crm_order_goods_tabs.html").read_text(encoding="utf-8")
+
+        @app.get("/report/967")
+        def report_page():
+            if not request.args:
+                return '<form><input name="salesNotes"><input name="_token" value="fixture-token"></form>'
+            requests.append(request.args.to_dict(flat=False))
+            page_two = request.args.get("page") == "2"
+            second = '<tr><td><a href="/app#/order/5000002">Lite</a></td></tr>' if page_two else ''
+            next_page = '' if page_two else '<ul class="pagination"><li><a href="?page=2" rel="next">Next</a></li></ul>'
+            return ('<table id="report-table"><tbody><tr data-id="5758933"><td><a href="/order/5758933">Order</a></td></tr>'
+                    '<tr class="image-preview"><td><a href="/order/5000003">Preview</a></td></tr>'
+                    f'{second}</tbody></table>{next_page}')
+
+        @app.get("/order/<order_id>")
+        def order_page(order_id):
+            order_pages.append(order_id)
+            return order_html + f"""
+              <script>resource.id = '{order_id}'; orderScope.copyOrder = () => {{}};</script>
+              <div id="order-notes-sales-notes">
+                <a href="#" ng-click="toggleAutomatedSalesNotes(true)">Automated Notes ({2 if order_id == '5758933' else 0})</a>
+                <div hidden ng-bind-html="automatedSalesNotes">
+                  {''.join('<div class="notes-envelope"><div class="notes-user">Auto Ordering <span class="notes-date">Dec 06, 2026 @ 03:40 PM</span></div><div class="notes-body">Unable to order stock for H-Fixture - The following products do not have available inventory: ST350 - Neon Pink - S</div></div>' for _ in range(2))}
+                </div>
+              </div>
+              <script>
+                Object.assign(resource.designs[0].designItems[0], {{style: 'ST350', colorName: 'Neon Pink', label: 'Performance Tee'}});
+                const toggle = document.querySelector('#order-notes-sales-notes a');
+                toggle.onclick = event => {{
+                  event.preventDefault();
+                  const notes = toggle.nextElementSibling;
+                  notes.hidden = !notes.hidden;
+                  toggle.textContent = notes.hidden ? 'Automated Notes (2)' : 'Sales Notes';
+                }};
+              </script>"""
+
+        with make_server("127.0.0.1", 0, app) as fixture_server, tempfile.TemporaryDirectory() as state:
+            thread = Thread(target=fixture_server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with (mock.patch.object(scan, "REPORT_URL", f"http://127.0.0.1:{fixture_server.server_port}/report/967"),
+                      mock.patch.object(scan, "write_status_payload")):
+                    success, message, result = scan.scan_orders(self.driver, state)
+            finally:
+                fixture_server.shutdown()
+                thread.join()
+            self.assertTrue(success, message)
+            self.assertEqual(order_pages, ["5758933", "5000002"])
+            self.assertEqual(result["added_count"], 1)
+            for query in requests:
+                self.assertEqual(query["salesNotes"], ["do not have available inventory"])
+                self.assertEqual(query["vendorName[]"], ["", "Mach 6 Manufacturing"])
+                self.assertEqual(query["_token"], ["fixture-token"])
+            self.assertEqual(len(requests), 2)
+            row, = load_rows(state)
+            self.assertEqual((row["style"], row["color"], row["sizes"], row["description"]),
+                             ("ST350", "Neon Pink", ["S"], "Performance Tee"))
+            self.assertEqual(row["scans"][0]["order_id"], "5758933")
 
     def test_ordering_only_submits_without_refreshing_or_reading_error_messages(self):
         self.driver.execute_script("""

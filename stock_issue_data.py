@@ -1,4 +1,4 @@
-"""Local history of stock affected by confirmed customer outreach."""
+"""Local history of stock affected by confirmed outreach and CRM shortages."""
 
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ from runtime_paths import write_json_atomically
 EMAIL_CONFIRMATION_DIRECTORY = "extra_print_email_confirmations"
 REACHOUT_RECEIPT_FIELD = "stock_issue_reachout"
 HISTORY_FILENAME = "stock_issue_data.json"
+CRM_SCAN_SUGGESTION = "Scanned from the CRM list"
 
 
 def _text(value):
@@ -147,9 +148,10 @@ def _read_history(path):
     try:
         history = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"version": 1, "reachouts": {}}
+        return {"version": 1, "reachouts": {}, "scans": {}}
     if (not isinstance(history, dict) or history.get("version") != 1
-            or not isinstance(history.get("reachouts"), dict)):
+            or not isinstance(history.get("reachouts"), dict)
+            or not isinstance(history.setdefault("scans", {}), dict)):
         raise ValueError("Invalid Stock Issue Data format")
     return history
 
@@ -162,6 +164,35 @@ def record_reachout(state_dir, receipt_name, reachout):
         if receipt_name not in history["reachouts"]:
             history["reachouts"][receipt_name] = reachout
             write_json_atomically(path, history)
+
+
+def record_scan(state_dir, order_id, items, scanned_at):
+    """Keep one scan entry per order, style and color, adding newly found sizes."""
+    if not items:
+        return 0
+    path = Path(state_dir) / HISTORY_FILENAME
+    with _history_lock(path):
+        history = _read_history(path)
+        scans = history["scans"].setdefault(order_id, [])
+        by_stock = {_stock_key(item): item for item in scans}
+        added_sizes = 0
+        for item in items:
+            key = _stock_key(item)
+            if key not in by_stock:
+                entry = {**item, "sizes": [], "scanned_at": scanned_at}
+                by_stock[key] = entry
+                scans.append(entry)
+            entry = by_stock[key]
+            sizes = {_size_key(size): size for size in entry["sizes"]}
+            original_count = len(sizes)
+            for size in item["sizes"]:
+                sizes.setdefault(_size_key(size), size)
+            if len(sizes) > original_count:
+                added_sizes += len(sizes) - original_count
+                entry.update(sizes=list(sizes.values()), scanned_at=scanned_at)
+        if added_sizes:
+            write_json_atomically(path, history)
+        return added_sizes
 
 
 def load_rows(state_dir):
@@ -186,7 +217,7 @@ def load_rows(state_dir):
                     reachouts[receipt_path.name] = reachout
         if len(reachouts) != initial_count:
             write_json_atomically(path, history)
-    return _group_rows(reachouts.values())
+    return _group_rows(reachouts.values(), history["scans"])
 
 
 def _add_sizes(target, sizes):
@@ -194,17 +225,24 @@ def _add_sizes(target, sizes):
         target.setdefault(size.casefold(), size)
 
 
-def _group_rows(reachouts):
+def _group_rows(reachouts, scans):
     rows = {}
+
+    def row_for(item):
+        row = rows.setdefault(_stock_key(item), {
+            "style": item["style"], "description": item["description"], "color": item["color"],
+            "sizes": {}, "solutions": set(), "suggestions": {}, "reachouts": [], "scans": [],
+        })
+        if not row["description"]:
+            row["description"] = item["description"]
+        return row
+
     for reachout in sorted(reachouts, key=lambda event: event["confirmed_at"], reverse=True):
         order = {key: reachout[key] for key in ("order_id", "confirmed_at")}
         by_stock = {}
         for item in reachout["items"]:
-            key = (item["style"].casefold(), item["color"].casefold())
-            row = rows.setdefault(key, {
-                "style": item["style"], "description": item["description"], "color": item["color"],
-                "sizes": {}, "solutions": set(), "suggestions": {}, "reachouts": [],
-            })
+            key = _stock_key(item)
+            row = row_for(item)
             _add_sizes(row["sizes"], item["sizes"])
             solution = item.get("solution", reachout["solution"])
             row["solutions"].add(solution)
@@ -225,14 +263,23 @@ def _group_rows(reachouts):
             solution = next(iter(solutions)) if len(solutions) == 1 else reachout["solution"]
             rows[key]["reachouts"].append({**order, "solution": solution, "sizes": list(sizes.values()), "details": details})
 
+    for order_id, items in scans.items():
+        for item in items:
+            row = row_for(item)
+            known_sizes = {_size_key(size) for size in row["sizes"].values()}
+            _add_sizes(row["sizes"], (size for size in item["sizes"] if _size_key(size) not in known_sizes))
+            row["suggestions"][CRM_SCAN_SUGGESTION.casefold()] = CRM_SCAN_SUGGESTION
+            row["scans"].append({"order_id": order_id, "scanned_at": item["scanned_at"], "sizes": item["sizes"]})
+
     for row in rows.values():
         solutions = row.pop("solutions")
         suggestions = row.pop("suggestions")
         row.update(
             sizes=list(row["sizes"].values()),
-            solution=next(iter(solutions)) if len(solutions) == 1 else "Varies",
+            solution="Varies" if len(solutions) > 1 else next(iter(solutions), ""),
             suggestion=next(iter(suggestions.values())) if len(suggestions) == 1 else "Varies",
             reachout_count=len(row["reachouts"]),
-            last_reached_at=row["reachouts"][0]["confirmed_at"],
+            last_reached_at=row["reachouts"][0]["confirmed_at"] if row["reachouts"] else "",
         )
+        row["scans"].sort(key=lambda entry: entry["scanned_at"], reverse=True)
     return list(rows.values())

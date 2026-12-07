@@ -35,7 +35,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from flask import Flask, Response, g, jsonify, redirect, request, session, url_for
+from flask import Flask, Response, g, jsonify, redirect, request, send_file, send_from_directory, session, url_for
 import pystray
 from PIL import Image, ImageDraw
 
@@ -153,6 +153,7 @@ CRM_PRODUCT_SEPARATOR_SCRIPT = os.path.join(WORKERS_DIR, "crm_product_separator.
 CRM_ORDER_GOODS_SCRIPT = os.path.join(WORKERS_DIR, "crm_order_goods.py")
 CRM_SHIPPING_BYPASSER_SCRIPT = os.path.join(WORKERS_DIR, "crm_shipping_bypasser.py")
 CRM_REORDER_SCRIPT = os.path.join(WORKERS_DIR, "crm_reorder.py")
+CRM_STOCK_ISSUE_SCAN_SCRIPT = os.path.join(WORKERS_DIR, "crm_stock_issue_scan.py")
 CRM_PUSH_BACK_SCRIPT = os.path.join(WORKERS_DIR, "crm_push_back.py")
 CRM_AUTO_SPLITTER_SCRIPT = os.path.join(WORKERS_DIR, "crm_auto_splitter.py")
 CRM_ORDER_ACTION_SCRIPT = os.path.join(WORKERS_DIR, "crm_copyright_cancel.py")
@@ -2279,6 +2280,8 @@ def _automation_queue_result_context(task, ok, message):
     elif task_type == "crm.reorder":
         arguments = (task or {}).get("task_arguments") or {}
         order_details = [_crm_reorder_order_result(arguments.get("order_id", ""), ok, message, result_payload)]
+    elif task_type == "crm.stock_issue_scan":
+        order_details = result_payload.get("order_details") or []
     if result_payload or order_details:
         return {
             **existing,
@@ -2555,6 +2558,7 @@ def _restore_automation_queue_callables(task):
         "crm.shipping_bypasser": (run_crm_shipping_bypasser_run_queued, get_crm_shipping_bypasser_status_payload),
         "crm.reorder": (run_crm_reorder_order_queued, get_crm_reorder_status_payload),
         "crm.reorder_batch": (run_crm_reorder_batch_queued, get_crm_reorder_status_payload),
+        "crm.stock_issue_scan": (run_crm_stock_issue_scan_queued, None),
         "crm.push_back": (run_crm_push_back_run_queued, get_crm_push_back_status_payload),
         "crm.auto_splitter": (run_crm_auto_splitter_run_queued, get_crm_auto_splitter_status_payload),
         "crm.processing": (run_crm_processing_run_queued, get_crm_processing_status_payload),
@@ -14152,6 +14156,26 @@ def _run_crm_reorder_worker(order_id, dry_run=False):
     return ok, message, payload
 
 
+def run_crm_stock_issue_scan_queued():
+    if not crm_lock.acquire(blocking=False):
+        return False, "CRM is busy. Start the scan again when the current job finishes."
+    try:
+        with automation_queue_condition:
+            task_id = automation_queue_current_task_id
+            task = next(task for task in automation_queue_tasks if task["id"] == task_id)
+            stem = f"stock_issue_scan_{task_id}"
+            result_path = result_file(f"{stem}.json")
+            status_path = result_file(f"{stem}.status.json")
+            task["worker_status_file"] = status_path
+        return _run_script(
+            CRM_STOCK_ISSUE_SCAN_SCRIPT, [], "CRMStockIssueScan", timeout=3600, require_result=True,
+            result_path=result_path, status_path=status_path, task_id=task_id,
+            env_overrides={"AUTOMATION_RESULT_FILE": result_path},
+        )
+    finally:
+        crm_lock.release()
+
+
 def run_crm_reorder_batch_queued(order_ids, dry_run=False, previous_results=None):
     try:
         order_ids = normalize_custom_crm_order_ids(order_ids)
@@ -15135,6 +15159,40 @@ def api_stock_issue_data():
     except (OSError, ValueError) as exc:
         logger.warning("Could not load Stock Issue Data: %s", exc)
         return jsonify({"success": False, "message": "Could not load Stock Issue Data. Refresh to try again."}), 503
+
+
+@app.post("/api/stock-issue-data/scan")
+def api_stock_issue_scan():
+    with automation_queue_condition:
+        active = next((task for task in automation_queue_tasks
+                       if task.get("task_type") == "crm.stock_issue_scan" and task["status"] in {"queued", "running"}), None)
+        if active:
+            return jsonify({"success": True, "queue_task": _automation_queue_task_payload(active)}), 202
+        ok, message, task = enqueue_automation(
+            "Stock Issue Scan", "CRM", run_crm_stock_issue_scan_queued,
+            details="CRM report 967", task_type="crm.stock_issue_scan",
+        )
+    return jsonify({"success": ok, "message": message, "queue_task": task}), 202 if ok else 409
+
+
+@app.get("/api/stock-issue-data/export")
+def api_stock_issue_export():
+    from stock_issue_export import build_workbook
+
+    try:
+        rows = stock_issue_data.load_rows(STATE_DIR)
+        response = send_file(build_workbook(rows), as_attachment=True, download_name="stock-issue-data.xlsx",
+                             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not export Stock Issue Data: %s", exc)
+        return jsonify({"success": False, "message": "Could not export Stock Issue Data. Try again."}), 503
+
+
+@app.get('/assets/<any("vendor-stock-styles.js","vendor-stock-links.js"):filename>')
+def vendor_stock_asset(filename):
+    return send_from_directory(os.path.join(SCRIPT_DIR, "crm-order-dark-mode-extension"), filename)
 
 
 @app.route("/api/queue/<task_id>/cancel", methods=["POST"])
