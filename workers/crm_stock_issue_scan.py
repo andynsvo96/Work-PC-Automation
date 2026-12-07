@@ -1,5 +1,6 @@
 """Read stock shortages from the filtered CRM report's Automated Notes."""
 
+from argparse import ArgumentParser
 from datetime import datetime, timezone
 from os import environ
 from pathlib import Path
@@ -164,9 +165,11 @@ def _needs_review(order_id, message):
             "status": "Needs review", "message": message}
 
 
-def scan_orders(driver, state_dir):
-    write_status_payload(AUTOMATION, "Opening CRM report 967.", stage="loading_report")
-    orders = report_orders(driver)
+def scan_orders(driver, state_dir, order_ids=None):
+    orders = order_ids
+    if orders is None:
+        write_status_payload(AUTOMATION, "Opening CRM report 967.", stage="loading_report")
+        orders = report_orders(driver)
     scanned, added = 0, 0
     failures = []
     report = urlsplit(REPORT_URL)
@@ -201,11 +204,17 @@ def scan_orders(driver, state_dir):
 
 
 def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("order_ids", nargs="*", help="Retry these seven-digit CRM orders directly.")
+    args = parser.parse_args()
+    if any(not re.fullmatch(r"[0-9]{7}", order_id) for order_id in args.order_ids):
+        parser.error("Order IDs must contain exactly seven digits.")
+    order_ids = list(dict.fromkeys(args.order_ids)) or None
     driver = None
     try:
         driver = _build_crm_session_driver(PROFILE_PATH, headless_mode=environ.get("AUTOMATION_HEADLESS") != "0",
                                            profile_label=AUTOMATION)
-        success, message, details = scan_orders(driver, STATE_DIR)
+        success, message, details = scan_orders(driver, STATE_DIR, order_ids)
     except (OSError, RuntimeError, ValueError, WebDriverException) as error:
         success, details = False, {}
         message = f"CRM stock issue scan stopped while reading the report or saving results ({type(error).__name__})."

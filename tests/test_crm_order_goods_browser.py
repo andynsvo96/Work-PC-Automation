@@ -95,7 +95,7 @@ class StockOrderingBrowserTests(unittest.TestCase):
         @app.get("/order/<order_id>")
         def order_page(order_id):
             order_pages.append(order_id)
-            if order_id in {'5000004', '5000005'}:
+            if order_id == '5000004' or (order_id == '5000005' and order_pages.count(order_id) == 1):
                 notes = 'Unrendered Automated Notes' if order_id == '5000005' else ''
                 return order_html + f"""
                   <script>
@@ -116,7 +116,7 @@ class StockOrderingBrowserTests(unittest.TestCase):
               <script>resource.id = '{order_id}'; orderScope.copyOrder = () => {{}};</script>
               <div id="order-notes-sales-notes">
                 <div hidden ng-bind-html="automatedSalesNotes"></div>
-                <a href="#" ng-click="toggleAutomatedSalesNotes(true)">Automated Notes ({2 if order_id == '5758933' else 0})</a>
+                <a href="#" ng-click="toggleAutomatedSalesNotes(true)">Automated Notes ({0 if order_id == '5000002' else 2})</a>
                 <div hidden ng-bind-html="automatedSalesNotes">
                   {''.join('<div class="notes-envelope"><div class="notes-user">Auto Ordering <span class="notes-date">Dec 06, 2026 @ 03:40 PM</span></div><div class="notes-body">Unable to order stock for H-Fixture - The following products do not have available inventory: ST350 - Neon Pink - S</div></div>' for _ in range(2))}
                 </div>
@@ -139,17 +139,20 @@ class StockOrderingBrowserTests(unittest.TestCase):
                 with (mock.patch.object(scan, "REPORT_URL", f"http://127.0.0.1:{fixture_server.server_port}/report/967"),
                       mock.patch.object(scan, "write_status_payload")):
                     success, message, result = scan.scan_orders(self.driver, state)
+                    retry_ok, retry_message, retry_result = scan.scan_orders(self.driver, state, ["5000005"])
             finally:
                 fixture_server.shutdown()
                 thread.join()
             self.assertFalse(success, message)
-            self.assertEqual(order_pages, ["5758933", "5000002", "5000004", "5000005"])
+            self.assertEqual(order_pages, ["5758933", "5000002", "5000004", "5000005", "5000005"])
             self.assertEqual(result["scanned_count"], 3)
             self.assertEqual(result["added_count"], 1)
             self.assertEqual(result["order_details"], [{
                 "order_id": "5000005", "function_label": "Stock Issue Scan", "success": False,
                 "status": "Needs review", "message": "Sales Notes > Automated Notes could not be read on the loaded CRM order.",
             }])
+            self.assertTrue(retry_ok, retry_message)
+            self.assertEqual(retry_result, {"order_details": [], "scanned_count": 1, "added_count": 1})
             for query in requests:
                 self.assertEqual(query["salesNotes"], ["do not have available inventory"])
                 self.assertEqual(query["vendorName[]"], ["", "Mach 6 Manufacturing"])
@@ -158,7 +161,7 @@ class StockOrderingBrowserTests(unittest.TestCase):
             row, = load_rows(state)
             self.assertEqual((row["style"], row["color"], row["sizes"], row["description"]),
                              ("ST350", "Neon Pink", ["S"], "Performance Tee"))
-            self.assertEqual(row["scans"][0]["order_id"], "5758933")
+            self.assertEqual({entry["order_id"] for entry in row["scans"]}, {"5758933", "5000005"})
 
     def test_ordering_only_submits_without_refreshing_or_reading_error_messages(self):
         self.driver.execute_script("""

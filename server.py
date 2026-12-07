@@ -2167,6 +2167,16 @@ def _stock_issue_extension_failure_message(result_payload, fallback="", workflow
 def _automation_queue_result_context(task, ok, message):
     existing = dict((task or {}).get("result_context") or {})
     task_type = str((task or {}).get("task_type") or "")
+    if task_type == "crm.stock_issue_scan":
+        result = task.get("worker_result_payload") or {}
+        report = {
+            "success": bool(ok), "message": str(message),
+            "order_details": [dict(row) for row in (result.get("order_details") or []) if isinstance(row, dict)],
+        }
+        for key in ("scanned_count", "added_count"):
+            if key in result:
+                report[key] = result[key]
+        return {**existing, "retrying": False, "retry_completed": bool(existing.get("retrying")), "report": report}
     if (task.get("worker_result_payload") or {}).get("canceled_before_start"):
         return {**existing, "report": {"success": False, "message": str(message)}}
     if task_type == "crm.reorder_batch":
@@ -2280,8 +2290,6 @@ def _automation_queue_result_context(task, ok, message):
     elif task_type == "crm.reorder":
         arguments = (task or {}).get("task_arguments") or {}
         order_details = [_crm_reorder_order_result(arguments.get("order_id", ""), ok, message, result_payload)]
-    elif task_type == "crm.stock_issue_scan":
-        order_details = result_payload.get("order_details") or []
     if result_payload or order_details:
         return {
             **existing,
@@ -2699,6 +2707,8 @@ def _automation_queue_task_is_retryable_order(task):
         return callable(task.get("fn"))
     if str(task.get("queue_mode") or "normal").strip().lower() != "normal":
         return False
+    if task_type == "crm.stock_issue_scan":
+        return True
     if task_type == "crm.processing":
         context = task.get("result_context") if isinstance(task.get("result_context"), dict) else {}
         return bool(_crm_processing_retry_plan(context.get("report")))
@@ -3365,6 +3375,7 @@ def retry_automation_queue_task(task_id):
             return False, task["restore_error"]
         if task.get("queue_mode") == "routine":
             return False, "Review the previous run before adding a new routine."
+        before_retry = dict(task)
         existing_context = dict(task.get("result_context") or {})
         retry_count = max(0, int(_safe_float(existing_context.get("retry_count"), 0))) + 1
         if task.get("task_type") == "crm.reorder_batch":
@@ -3418,6 +3429,20 @@ def retry_automation_queue_task(task_id):
             }
             if str(task.get("task_type") or "").strip().lower().startswith("communications."):
                 success_message = f"Retry {retry_count} queued for {task.get('label') or 'the communication task'}."
+            elif task.get("task_type") == "crm.stock_issue_scan":
+                if _active_stock_issue_scan_locked():
+                    return False, "A Stock Issue Scan is already waiting or running."
+                report = existing_context.get("report") or {}
+                failed_ids = dict.fromkeys(
+                    str(row["order_id"]) for row in (report.get("order_details") or [])
+                    if isinstance(row, dict) and row.get("success") is False
+                    and re.fullmatch(r"[0-9]{7}", str(row.get("order_id") or ""))
+                )
+                order_ids = list(failed_ids) or (task.get("task_arguments") or {}).get("order_ids")
+                arguments = {"order_ids": order_ids} if order_ids else {}
+                task["task_arguments"] = arguments
+                task["fn"] = partial(run_crm_stock_issue_scan_queued, **arguments)
+                success_message = f"Retry {retry_count} queued in the same Stock Issue Scan entry."
             else:
                 success_message = (
                     f"Retry {retry_count} queued for {task.get('label') or 'the order task'}; "
@@ -3441,6 +3466,8 @@ def retry_automation_queue_task(task_id):
         task["activated_at"] = _automation_queue_now_iso()
         task["result_context"] = retry_context
         if not _persist_automation_queue_locked():
+            task.clear()
+            task.update(before_retry)
             return False, automation_queue_persistence_error
         automation_queue_condition.notify_all()
     return True, success_message
@@ -14156,7 +14183,12 @@ def _run_crm_reorder_worker(order_id, dry_run=False):
     return ok, message, payload
 
 
-def run_crm_stock_issue_scan_queued():
+def _active_stock_issue_scan_locked():
+    return next((task for task in automation_queue_tasks
+                 if task.get("task_type") == "crm.stock_issue_scan" and task["status"] in {"queued", "running"}), None)
+
+
+def run_crm_stock_issue_scan_queued(order_ids=None):
     if not crm_lock.acquire(blocking=False):
         return False, "CRM is busy. Start the scan again when the current job finishes."
     try:
@@ -14164,11 +14196,14 @@ def run_crm_stock_issue_scan_queued():
             task_id = automation_queue_current_task_id
             task = next(task for task in automation_queue_tasks if task["id"] == task_id)
             stem = f"stock_issue_scan_{task_id}"
+            retry_count = (task.get("result_context") or {}).get("retry_count")
+            if retry_count:
+                stem += f"_retry_{retry_count}"
             result_path = result_file(f"{stem}.json")
             status_path = result_file(f"{stem}.status.json")
             task["worker_status_file"] = status_path
         return _run_script(
-            CRM_STOCK_ISSUE_SCAN_SCRIPT, [], "CRMStockIssueScan", timeout=3600, require_result=True,
+            CRM_STOCK_ISSUE_SCAN_SCRIPT, order_ids or [], "CRMStockIssueScan", timeout=3600, require_result=True,
             result_path=result_path, status_path=status_path, task_id=task_id,
             env_overrides={"AUTOMATION_RESULT_FILE": result_path},
         )
@@ -15164,8 +15199,7 @@ def api_stock_issue_data():
 @app.post("/api/stock-issue-data/scan")
 def api_stock_issue_scan():
     with automation_queue_condition:
-        active = next((task for task in automation_queue_tasks
-                       if task.get("task_type") == "crm.stock_issue_scan" and task["status"] in {"queued", "running"}), None)
+        active = _active_stock_issue_scan_locked()
         if active:
             return jsonify({"success": True, "queue_task": _automation_queue_task_payload(active)}), 202
         ok, message, task = enqueue_automation(

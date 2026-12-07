@@ -148,10 +148,13 @@ test('stock issue scan reports show their saved counts and any order that needs 
 
   task.status = 'failed';
   task.success = false;
+  task.retryable = true;
   const report = task.result_context.report;
   report.message = 'Scanned 3 of 4 CRM orders. Added 1 affected size entry. 1 order needs review.';
   report.order_details = [{ order_id: '5000005', function_label: 'Stock Issue Scan', success: false,
     status: 'Needs review', message: 'Sales Notes > Automated Notes could not be read on the loaded CRM order.' }];
+  context.renderQueue({ tasks: [task] });
+  assert.match(elements.queueList.innerHTML, /retryAutomationQueueTask\('stock-scan', this\).*?>Retry<\/button>/);
   context.openQueueTaskReport(task.id);
   assert.equal(elements.queueTaskReportDialogSummary.textContent, report.message);
   assert.match(elements.queueTaskReportDialogBody.innerHTML, /href="https:\/\/crm2.legacy.printfly.com\/order\/5000005"/);

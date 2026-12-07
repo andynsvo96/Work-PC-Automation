@@ -407,6 +407,12 @@ orders read and affected sizes added, along with the reason each order needs
 review. The next scan loads the worker fix. Refresh the dashboard to load the
 updated report.
 
+Click **Retry** on a failed or canceled Stock Issue Scan in the Queue. Retry
+reuses the same entry and reads the orders marked **Needs review**. If the scan
+stopped before it recorded which orders need review, Retry runs the original
+report with the same filters. Previously recorded affected sizes are counted
+once. Restart the app and refresh the dashboard to load Retry.
+
 Click **Export** to download the entire summary table as `stock-issue-data.xlsx`.
 Both buttons appear while **Stock Issue Data** is selected.
 

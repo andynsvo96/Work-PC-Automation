@@ -120,6 +120,39 @@ class QueuePersistenceTests(unittest.TestCase):
         self.assertTrue(server.cancel_all_automation_queue_tasks()[0])
         self.assertEqual(self.restart()[0]["status"], "canceled")
 
+    def test_scan_retry_restores_failed_order_scope_and_reuses_it_after_an_interruption(self):
+        task = self.enqueue("Stock Issue Scan", task_type="crm.stock_issue_scan", task_arguments={})
+        task.update(status="failed", result_context={"report": {"order_details": [
+            {"order_id": "5000003", "success": False},
+        ]}})
+        server._persist_automation_queue_locked()
+        task, = self.restart()
+        self.assertTrue(server.retry_automation_queue_task(task["id"])[0])
+        task, = self.restart()
+        self.assertEqual(task["task_arguments"], {"order_ids": ["5000003"]})
+
+        task.update(status="running", started_at=datetime.now().isoformat())
+        server._persist_automation_queue_locked()
+        task, = self.restart()
+        self.assertEqual(task["status"], "failed")
+        self.assertTrue(server.retry_automation_queue_task(task["id"])[0])
+        task, = self.restart()
+        self.assertEqual(task["task_arguments"], {"order_ids": ["5000003"]})
+        with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run:
+            self.run_once()
+        self.assertEqual(run.call_args.args[:2], (server.CRM_STOCK_ISSUE_SCAN_SCRIPT, ["5000003"]))
+        self.assertTrue(run.call_args.kwargs["result_path"].endswith(f"stock_issue_scan_{task['id']}_retry_2.json"))
+
+    def test_scan_canceled_before_start_retries_the_original_report(self):
+        task = self.enqueue("Stock Issue Scan", task_type="crm.stock_issue_scan", task_arguments={})
+        self.assertTrue(server.cancel_automation_queue_task(task["id"])[0])
+        self.assertTrue(server.retry_automation_queue_task(task["id"])[0])
+        task, = self.restart()
+        self.assertEqual(task["task_arguments"], {})
+        with mock.patch.object(server, "_run_script", return_value=(True, "Done", {})) as run:
+            self.run_once()
+        self.assertEqual(run.call_args.args[:2], (server.CRM_STOCK_ISSUE_SCAN_SCRIPT, []))
+
     def test_schedules_repeat_timing_and_run_history_survive(self):
         due = (datetime.now() + timedelta(hours=2)).isoformat()
         scheduled = self.enqueue("Scheduled", queue_mode="scheduled", scheduled_for=due)

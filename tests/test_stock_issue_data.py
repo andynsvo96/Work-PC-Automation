@@ -248,3 +248,33 @@ class StockIssueDataTests(unittest.TestCase):
             self.assertEqual(first.json["queue_task"]["id"], second.json["queue_task"]["id"])
             task, = server.automation_queue_tasks
             self.assertIs(server._restore_automation_queue_callables(task)[0].func, server.run_crm_stock_issue_scan_queued)
+            task.update(status="failed", result_context={"report": {"order_details": [
+                {"order_id": "5000001", "success": True},
+                {"order_id": "5000002", "success": False},
+                {"order_id": "5000002", "success": False},
+                {"order_id": "5000003", "success": False},
+            ]}})
+            retry_url = f"/api/queue/{task['id']}/retry"
+            self.assertTrue(server._automation_queue_task_payload(task)["retryable"])
+            self.assertEqual(client.post(retry_url).status_code, 403)
+            headers = {"X-CSRF-Token": "test-token"}
+            other = client.post(url, headers=headers).json["queue_task"]
+            self.assertEqual(client.post(retry_url, headers=headers).status_code, 400)
+            self.assertEqual(task["status"], "failed")
+            self.assertTrue(server.cancel_automation_queue_task(other["id"])[0])
+            self.assertEqual(client.post(retry_url, headers=headers).status_code, 200)
+            self.assertEqual(task["status"], "queued")
+            self.assertEqual(task["task_arguments"], {"order_ids": ["5000002", "5000003"]})
+            self.assertEqual(client.post(url, headers=headers).json["queue_task"]["id"], task["id"])
+
+    def test_scan_completion_persists_counts_for_initial_runs_and_retries(self):
+        task = {"task_type": "crm.stock_issue_scan", "worker_result_payload": {
+            "scanned_count": 0, "added_count": 0, "order_details": [],
+        }}
+        for retrying in (False, True):
+            with self.subTest(retrying=retrying):
+                task["result_context"] = {"retrying": retrying}
+                context = server._automation_queue_result_context(task, True, "Scanned 0 of 0 CRM orders.")
+                self.assertEqual(context["retry_completed"], retrying)
+                self.assertEqual(context["report"]["scanned_count"], 0)
+                self.assertEqual(context["report"]["added_count"], 0)

@@ -3605,7 +3605,8 @@ function renderQueue(payload) {
     const taskReport = resultContext.report && typeof resultContext.report === 'object' ? resultContext.report : {};
     const taskReportRows = Array.isArray(taskReport.order_details) ? taskReport.order_details : [];
     const isReorder = ['crm.reorder', 'crm.reorder_batch'].includes(task.task_type);
-    const hasStockIssueScanReport = task.task_type === 'crm.stock_issue_scan' && Number.isInteger(taskReport.scanned_count);
+    const isStockIssueScan = task.task_type === 'crm.stock_issue_scan';
+    const hasStockIssueScanReport = isStockIssueScan && Number.isInteger(taskReport.scanned_count);
     const hasProcessingReport = task.task_type === 'crm.processing'
       && (status === 'completed' || (['failed', 'canceled', 'idle'].includes(status) && Array.isArray(taskReport.step_results)));
     const hasOrderNotices = taskReportRows.some((row) => row?.outcome === 'absolute_latest_date_skipped' || (Array.isArray(row?.stock_issues) && row.stock_issues.length));
@@ -3644,8 +3645,10 @@ function renderQueue(payload) {
     const msg = messageText ? ` | ${messageText}` : '';
     const canExpand = isRoutine || task.queue_mode === 'repeat';
     const expanded = canExpand && queueExpandedTaskId === task.id;
+    const retryTitle = isStockIssueScan ? 'Retry this Stock Issue Scan in the same queue entry'
+      : 'Retry this unfinished task; completed CRM actions will be detected and skipped';
     const retryControl = canRetry
-      ? `<button class='secondary tiny' title='Retry this unfinished task; completed CRM actions will be detected and skipped' onclick="retryAutomationQueueTask('${esc(task.id || '')}', this)">Retry</button>`
+      ? `<button class='secondary tiny' title='${retryTitle}' onclick="retryAutomationQueueTask('${esc(task.id || '')}', this)">Retry</button>`
       : '';
     const cancelLabel = isRoutine ? 'Cancel this Routine run' : 'Cancel task';
     const cancelControl = canCancel
@@ -3705,7 +3708,10 @@ async function retryAutomationQueueTask(taskId, button) {
   const task = tasks.find((row) => String(row && row.id || '') === String(taskId || '')) || {};
   const mainAutomation = String(task.task_type || '').trim().toLowerCase() === 'crm.processing';
   const reorderBatch = task.task_type === 'crm.reorder_batch';
-  const confirmed = window.confirm(mainAutomation
+  const stockIssueScan = task.task_type === 'crm.stock_issue_scan';
+  const confirmed = window.confirm(stockIssueScan
+      ? 'Retry the Stock Issue Scan in this same queue entry? The scan uses the orders marked Needs review when they are available.'
+      : mainAutomation
       ? `Retry ${task.label || 'Main Automation'} in this same queue entry? Only the automation/order combinations recorded with errors will run again.`
       : reorderBatch
         ? `Retry ${task.label || 'Reorder Stock'} in this same queue entry? Successful orders will be skipped; only unfinished orders will run with their saved purchase receipts.`
@@ -3716,12 +3722,12 @@ async function retryAutomationQueueTask(taskId, button) {
     button.disabled = true;
     button.textContent = 'Queuing Retry...';
   }
-  setStatus('Queuing the unfinished order task for retry.');
+  setStatus(stockIssueScan ? 'Queuing the Stock Issue Scan for retry.' : 'Queuing the unfinished order task for retry.');
   try {
     const d = await api(`/api/queue/${encodeURIComponent(taskId)}/retry`, {
       method: 'POST',
     });
-    setStatus(d.message || 'Unfinished order task queued for retry.');
+    setStatus(d.message || (stockIssueScan ? 'Stock Issue Scan queued for retry.' : 'Unfinished order task queued for retry.'));
     await loadQueue(false);
   } catch (error) {
     if (button) {
@@ -3781,6 +3787,9 @@ function openQueueTaskReport(taskId) {
   title.innerHTML = crmOrderTextHtml(isReorder ? `${task.label || 'Reorder Stock'} — Orders` : isRetryReport ? `${task.label || 'Automation'} Retry Report` : `${task.label || 'Automation'} Report`);
   const failureCount = allRows.filter((row) => !Boolean(row && row.success)).length;
   const stockIssueCount = allRows.filter(hasStockIssue).length;
+  const emptyReportMessage = isStockIssueScan
+    ? (task.success === true ? 'No orders need review.' : 'No order results were recorded for this attempt.')
+    : 'No failed orders were recorded for this task.';
   summary.textContent = isReorder || isStockIssueScan ? String(report.message || task.message || '') : isRetryReport
     ? `${allRows.length} original order result${allRows.length === 1 ? '' : 's'} retained; ${failureCount} currently failed.`
     : `${failureCount} failed order${failureCount === 1 ? '' : 's'} in this session.${stockIssueCount ? ` ${stockIssueCount} with stock issues.` : ''}`;
@@ -3794,7 +3803,7 @@ function openQueueTaskReport(taskId) {
         const confirmations = isReorder ? reorderConfirmationLinksHtml(row) : '';
         return `<tr><td>${crmOrderLinkHtml(orderId)}</td><td>${crmOrderTextHtml(automation)}</td><td class='${statusClass}'>${esc(status)}</td><td>${crmOrderTextHtml(message)}${confirmations}</td></tr>`;
       }).join('')
-    : `<tr><td colspan='4' class='muted'>${isStockIssueScan ? 'No orders need review.' : 'No failed orders were recorded for this task.'}</td></tr>`;
+    : `<tr><td colspan='4' class='muted'>${emptyReportMessage}</td></tr>`;
   if (!dialog.open && typeof dialog.showModal === 'function') dialog.showModal();
 }
 
