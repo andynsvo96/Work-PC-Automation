@@ -16,8 +16,9 @@ from crm_shipping_bypasser import _po_from_tab_label
 NOTES_TOGGLE = "#order-notes-sales-notes a[ng-click*='toggleAutomatedSalesNotes']"
 NOTES_SCRIPT = r"""
 const panel = document.querySelector('#order-notes-sales-notes');
-const notes = panel?.querySelector('[ng-bind-html*="automatedSalesNotes"]');
-if (!notes?.getClientRects().length || getComputedStyle(notes).visibility !== 'visible') return null;
+const notes = Array.from(panel?.querySelectorAll('[ng-bind-html*="automatedSalesNotes"]') || []).find(node =>
+  node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+if (!notes) return null;
 return Array.from(notes.querySelectorAll('.notes-envelope'), card => ({
   author: (card.querySelector('.notes-user')?.firstChild?.textContent || '').trim(),
   date: (card.querySelector('.notes-date')?.textContent || '').trim(),
@@ -53,13 +54,17 @@ def _visible_toggle(driver, text):
                  if link.is_displayed() and link.text.lower().startswith(text)), None)
 
 
-def read_notes(driver):
+def read_notes(driver, *, confirmed_empty=None):
     def loaded(page):
         cards = page.execute_script(NOTES_SCRIPT)
         if cards:
             return cards, None
         link = _visible_toggle(page, "automated notes")
-        return (None, link) if link is not None else False
+        if link is not None:
+            return None, link
+        if confirmed_empty is not None and confirmed_empty(page):
+            return [], None
+        return False
 
     cards, link = WebDriverWait(driver, 8).until(loaded)
     if link is None:

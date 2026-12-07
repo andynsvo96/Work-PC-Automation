@@ -74,6 +74,13 @@ return (r.designs || []).filter(active).flatMap(design => (design.designItems ||
     product.ourLabel || product.label || product.description || '']);
 }));
 """
+NO_AUTOMATED_NOTES = r"""
+if (String(r.id) !== arguments[0] || r.automatedSalesNotes || s.editMode || s.savingOrder) return false;
+const sales = document.querySelector('#order-notes-sales-notes [ng-if*="isViewingAutomatedSalesNotes() === false"]');
+// CRM omits the toggle when its Automated Notes field is empty.
+return !!sales?.getClientRects().length && Array.from(sales.childNodes).some(node =>
+  node.nodeType === Node.COMMENT_NODE && node.nodeValue.trim() === 'ngIf: order.getResource().automatedSalesNotes');
+"""
 
 
 def _open_crm_page(driver, url, label, *, token=False):
@@ -152,6 +159,11 @@ def shortages(cards, products):
     return items, unreadable
 
 
+def _needs_review(order_id, message):
+    return {"order_id": order_id, "function_label": AUTOMATION, "success": False,
+            "status": "Needs review", "message": message}
+
+
 def scan_orders(driver, state_dir):
     write_status_payload(AUTOMATION, "Opening CRM report 967.", stage="loading_report")
     orders = report_orders(driver)
@@ -161,27 +173,30 @@ def scan_orders(driver, state_dir):
     for index, order_id in enumerate(orders):
         write_status_payload(AUTOMATION, f"Reading Automated Notes for order {order_id}.", stage="reading_notes",
                              order_id=order_id, current=index, total=len(orders))
+        failure_message = "The CRM order page could not be opened."
         try:
             order_url = f"{report.scheme}://{report.netloc}/order/{order_id}"
             _open_crm_page(driver, order_url, f"CRM order {order_id}")
+            failure_message = "The CRM order did not finish loading or its identity could not be verified."
             _wait_for_order_scope(driver, order_id)
-            cards = read_notes(driver)
+            failure_message = "Sales Notes > Automated Notes could not be read on the loaded CRM order."
+            cards = read_notes(driver, confirmed_empty=lambda page: _order_scope(page, NO_AUTOMATED_NOTES, order_id))
+            failure_message = "The CRM order or its products could not be verified after reading Automated Notes."
             products = _order_scope(driver, PRODUCTS, order_id)
             if products is None:
                 raise ValueError("The CRM order identity changed.")
         except (SplitterError, RuntimeError, ValueError, WebDriverException):
-            failures.append({"order_id": order_id, "success": False, "status": "Needs review",
-                             "message": "CRM order or Automated Notes could not be read."})
+            failures.append(_needs_review(order_id, failure_message))
             continue
         items, unreadable = shortages(cards, products)
         added += record_scan(state_dir, order_id, items, datetime.now(timezone.utc).isoformat())
         scanned += 1
         if unreadable:
-            failures.append({"order_id": order_id, "success": False, "status": "Needs review",
-                             "message": "One or more shortages in Automated Notes could not be parsed."})
-    message = f"Scanned {scanned} of {len(orders)} CRM orders. Added {added} affected size entries."
+            failures.append(_needs_review(order_id, "One or more shortages in Automated Notes could not be parsed."))
+    entries = "entry" if added == 1 else "entries"
+    message = f"Scanned {scanned} of {len(orders)} CRM orders. Added {added} affected size {entries}."
     if failures:
-        message += f" Review {len(failures)} orders in the queue report."
+        message += " 1 order needs review." if len(failures) == 1 else f" {len(failures)} orders need review."
     return not failures, message, {"order_details": failures, "scanned_count": scanned, "added_count": added}
 
 

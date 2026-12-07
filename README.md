@@ -401,8 +401,11 @@ Click **SCAN** to queue a read of the Mach 6 stock-shortage list in CRM report
 shortages appear with the suggestion **Scanned from the CRM list** and a blank
 solution. Repeated notes and scans add each order, style, color, and size once.
 The Reachout Report links each scanned order. Scans leave the email count and
-last reachout date intact. If any order needs review, the Queue report identifies
-it and the verified shortages already saved remain available.
+last reachout date intact. Orders with no Automated Notes count as scanned after
+CRM confirms the notes are empty. **Queue > View Report** shows the number of
+orders read and affected sizes added, along with the reason each order needs
+review. The next scan loads the worker fix. Refresh the dashboard to load the
+updated report.
 
 Click **Export** to download the entire summary table as `stock-issue-data.xlsx`.
 Both buttons appear while **Stock Issue Data** is selected.

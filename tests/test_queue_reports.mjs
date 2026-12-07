@@ -132,6 +132,32 @@ test('a failed Rush queue row keeps the Stock Unlocker error in its report', () 
   assert.match(elements.crmProcessingErrorsDialogBody.innerHTML, /targeted locked-orders report/);
 });
 
+test('stock issue scan reports show their saved counts and any order that needs review', () => {
+  const task = {
+    id: 'stock-scan', task_type: 'crm.stock_issue_scan', label: 'Stock Issue Scan', status: 'completed',
+    success: true, result_context: {report: {
+      scanned_count: 3, added_count: 1, message: 'Scanned 3 of 3 CRM orders. Added 1 affected size entry.', order_details: [],
+    }},
+  };
+  const { context, elements } = dashboard([task]);
+  context.renderQueue({ tasks: [task] });
+  assert.match(elements.queueList.innerHTML, /openQueueTaskReport\('stock-scan'\).*?>View Report<\/button>/);
+  context.openQueueTaskReport(task.id);
+  assert.equal(elements.queueTaskReportDialogSummary.textContent, task.result_context.report.message);
+  assert.match(elements.queueTaskReportDialogBody.innerHTML, /No orders need review/);
+
+  task.status = 'failed';
+  task.success = false;
+  const report = task.result_context.report;
+  report.message = 'Scanned 3 of 4 CRM orders. Added 1 affected size entry. 1 order needs review.';
+  report.order_details = [{ order_id: '5000005', function_label: 'Stock Issue Scan', success: false,
+    status: 'Needs review', message: 'Sales Notes > Automated Notes could not be read on the loaded CRM order.' }];
+  context.openQueueTaskReport(task.id);
+  assert.equal(elements.queueTaskReportDialogSummary.textContent, report.message);
+  assert.match(elements.queueTaskReportDialogBody.innerHTML, /href="https:\/\/crm2.legacy.printfly.com\/order\/5000005"/);
+  assert.match(elements.queueTaskReportDialogBody.innerHTML, /Stock Issue Scan.*Needs review.*Automated Notes could not be read/);
+});
+
 test('failed repeat history shows the queue label and retains successful messages', () => {
   const task = mainTask({ status: 'idle', queue_mode: 'repeat', run_history: [
     { success: false, message: 'Held another order for Product Separator review.' },
