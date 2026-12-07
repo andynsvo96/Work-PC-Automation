@@ -17,7 +17,7 @@
   }
 
   function readRule(host, key, value) {
-    if (!value || !["field", "section"].includes(value.kind) || typeof value.label !== "string"
+    if (!value || !["field", "section", "control"].includes(value.kind) || typeof value.label !== "string"
         || !/^[\p{L}\p{N}][\p{L}\p{N} &'’()./?%:_–-]{0,119}$/u.test(value.label)) return null;
     return key === visibilityKey(host, value.kind, value.label) ? value : null;
   }

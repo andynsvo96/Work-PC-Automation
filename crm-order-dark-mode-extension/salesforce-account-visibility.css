@@ -20,6 +20,14 @@
 
   .crm-salesforce-section-hide:hover { background: #fee2e2; }
   .crm-salesforce-section-hide:focus-visible { outline: 2px solid #b91c1c; outline-offset: 2px; }
+
+  .slds-tabs_card:has(> .crm-salesforce-tabset-hide) { position: relative; }
+  .crm-salesforce-tabset-hide {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-end: 12px;
+    z-index: 1;
+  }
 }
 
 @media print {
