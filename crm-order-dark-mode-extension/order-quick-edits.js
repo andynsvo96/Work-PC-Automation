@@ -92,15 +92,15 @@
     wrapper.className = "crm-order-artwork-quick-edits";
     wrapper.setAttribute("role", "group");
     wrapper.setAttribute("aria-label", "Artwork instructions");
-    const control = { panel, wrapper, values: {}, inputs: {} };
+    const control = { panel, wrapper, inputs: {} };
     for (const [name, title] of Object.entries(editor.artworkFields)) {
       const label = document.createElement("label");
       const input = document.createElement("input");
       input.type = "checkbox";
-      input.addEventListener("change", event => {
-        const checked = input.checked;
-        input.checked = control.values[name];
-        if (event.isTrusted) void apply(row, name, checked);
+      input.addEventListener("click", event => {
+        // Keep the displayed value tied to CRM until the native save completes.
+        event.preventDefault();
+        if (event.isTrusted) void apply(row, name, input.checked);
       });
       label.append(input, title);
       wrapper.append(label);
@@ -119,7 +119,6 @@
       control = createArtworkControl(row, state.panel);
       artworkControls.set(row, control);
     }
-    control.values = state.values;
     for (const [name, input] of Object.entries(control.inputs)) {
       const available = Object.hasOwn(state.values, name);
       const disabled = !available || applying || state.disabled;
