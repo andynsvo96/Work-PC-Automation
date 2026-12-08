@@ -1,4 +1,4 @@
-// MAIN world, so a button can target the native Angular area that rendered it.
+// MAIN world, so the shortcuts can use the native Angular order controls.
 (() => {
   "use strict";
   const editor = CRMAllOrdersPage;
@@ -7,6 +7,8 @@
   const artworkControls = new Map();
   let openMenu;
   let status;
+  let approvalCheckbox;
+  let salesReviewedButton;
   let applying = false;
   let queued = false;
   let sequence = 0;
@@ -25,7 +27,7 @@
     node.dataset.tone = tone;
   }
 
-  async function apply(row, action, checked) {
+  async function apply(run, message = "Applying Quick Edit…") {
     if (applying) return;
     applying = true;
     closeMenu(true);
@@ -35,9 +37,9 @@
     node.className = "crm-order-quick-status";
     node.setAttribute("role", "status");
     document.querySelector("#view-orders-index")?.append(node);
-    setStatus(node, "Applying Quick Edit…", "working");
+    setStatus(node, message, "working");
     try {
-      setStatus(node, await editor.quickEdit(row, action, checked), "success");
+      setStatus(node, await run(), "success");
     } catch (error) {
       setStatus(node, error.message, "review");
     } finally {
@@ -68,7 +70,7 @@
       button.type = "button";
       button.textContent = label;
       button.addEventListener("click", event => {
-        if (event.isTrusted) void apply(row, action);
+        if (event.isTrusted) void apply(() => editor.quickEdit(row, action));
       });
       menu.append(button);
       buttons[action] = button;
@@ -101,7 +103,7 @@
       input.addEventListener("click", event => {
         // Keep the displayed value tied to CRM until the native save completes.
         event.preventDefault();
-        if (event.isTrusted) void apply(row, name, input.checked);
+        if (event.isTrusted) void apply(() => editor.quickEdit(row, name, input.checked));
       });
       label.append(input, title);
       wrapper.append(label);
@@ -131,8 +133,58 @@
     return true;
   }
 
+  function syncArtworkApproval() {
+    const state = editor.artworkApprovalControl();
+    if (!state) {
+      approvalCheckbox?.remove();
+      return;
+    }
+    if (!approvalCheckbox) {
+      approvalCheckbox = document.createElement("input");
+      approvalCheckbox.type = "checkbox";
+      approvalCheckbox.className = "crm-order-artwork-approval";
+      approvalCheckbox.setAttribute("aria-label", "Artwork Auto Approved");
+      approvalCheckbox.setAttribute("data-crm-order-menu-control", "");
+      approvalCheckbox.addEventListener("click", event => {
+        event.preventDefault();
+        if (event.isTrusted) void apply(() => editor.quickEdit(null, "artworkApproval", approvalCheckbox.checked),
+          "Saving artwork approval…");
+      });
+    }
+    if (state.anchor.previousElementSibling !== approvalCheckbox) state.anchor.before(approvalCheckbox);
+    const disabled = applying || state.disabled;
+    if (approvalCheckbox.disabled !== disabled) approvalCheckbox.disabled = disabled;
+    approvalCheckbox.checked = state.checked;
+  }
+
+  function syncSalesReviewed() {
+    const state = editor.salesReviewedControl();
+    if (!state) {
+      salesReviewedButton?.remove();
+      return;
+    }
+    if (!salesReviewedButton) {
+      salesReviewedButton = document.createElement("button");
+      salesReviewedButton.type = "button";
+      salesReviewedButton.className = "btn btn-primary crm-order-sales-reviewed";
+      salesReviewedButton.textContent = "✓";
+      salesReviewedButton.title = "Apply Sales Reviewed";
+      salesReviewedButton.setAttribute("aria-label", salesReviewedButton.title);
+      salesReviewedButton.setAttribute("data-crm-order-menu-control", "");
+      salesReviewedButton.addEventListener("click", event => {
+        if (event.isTrusted) void apply(() => editor.applySalesReviewed(salesReviewedButton.nextElementSibling),
+          "Applying Sales Reviewed…");
+      });
+    }
+    if (state.toggle.previousElementSibling !== salesReviewedButton) state.toggle.before(salesReviewedButton);
+    const disabled = applying || state.disabled;
+    if (salesReviewedButton.disabled !== disabled) salesReviewedButton.disabled = disabled;
+  }
+
   function sync() {
     queued = false;
+    syncArtworkApproval();
+    syncSalesReviewed();
     const next = new Map();
     const artworkRows = new Set();
     for (const row of document.querySelectorAll(editor.quickEditRowSelector)) {

@@ -15,6 +15,9 @@ var CRMAllOrdersPage = (() => {
   const artworkFields = { halftones: "Halftones", flatten: "Flatten" };
   const artworkPanelSelector = ":scope > .panel > .printarea";
   const artworkEditRow = '[ng-show="editMode && !transfersOnly"]';
+  const approvalSelector = "#order-notes-art-notes artwork-auto-approval .auto-artwork-approval";
+  const statusSelector = '#order-info-panel [orders-status-apply="order"] #status-menu-inputs';
+  const salesReviewed = "sales reviewed";
   const dialogSelector = '.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .modal-content, .ngdialog-content';
   const errorSelector = '.alert-danger, .alert-error, .toast-error, .validation-summary-errors, .field-validation-error, .has-error .help-block';
   const errorText = /^(?:error\b|validation (?:error|failed)\b|(?:unable|failed) to save\b|(?:cannot|could not) save\b|save failed\b)/i;
@@ -29,6 +32,7 @@ var CRMAllOrdersPage = (() => {
   });
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const quickEditsToReview = new Set();
+  const statusToReview = new Set();
   let session = null;
   let writing = false;
 
@@ -60,6 +64,7 @@ var CRMAllOrdersPage = (() => {
   }
   const busy = ctx => Boolean(ctx.scope.saving || ctx.scope.savingOrder || ctx.scope.fileUploading || helper(ctx.scope, "isGettingShippingMethods")?.());
   const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
+  const enabled = node => !node.matches(':disabled, [disabled], [aria-disabled="true"]');
   const hasDialog = () => [...document.querySelectorAll(dialogSelector)].some(visible);
   function nativeButton(name) {
     const found = [...document.querySelectorAll("button, a, input[type=button], input[type=submit]")]
@@ -279,6 +284,11 @@ var CRMAllOrdersPage = (() => {
     }
     return errors;
   }
+  function checkQuickActionFeedback(before, action) {
+    if (hasDialog() || [...saveErrors()].some(([node, message]) => before.get(node) !== message)) {
+      throw Error(`CRM showed a dialog or error after ${action}.`);
+    }
+  }
   function checkSaveErrors() {
     const errors = saveErrors();
     for (const [node, message] of errors) {
@@ -467,6 +477,30 @@ var CRMAllOrdersPage = (() => {
     }
   }
 
+  function artworkApproval() {
+    const panels = [...document.querySelectorAll(approvalSelector)].filter(visible);
+    if (panels.length !== 1) return null;
+    const panel = panels[0];
+    const inputs = panel.querySelectorAll('input[type="checkbox"][ng-model$=".artworkAutoApproval"]');
+    const labels = [...panel.querySelectorAll(":scope > div > strong[ng-show]")].filter(visible);
+    const label = labels.length === 1 && model.clean(labels[0].textContent);
+    if (inputs.length !== 1 || (label !== "YES" && label !== "NO")) return null;
+    return { input: inputs[0], checked: label === "YES" };
+  }
+
+  function verifyArtworkApproval(checked) {
+    const approval = artworkApproval();
+    if (approval?.checked !== checked) {
+      throw Error(`CRM did not confirm Artwork Auto Approved as ${checked ? "YES" : "NO"}.`);
+    }
+    return approval.input;
+  }
+
+  function editAvailable() {
+    const buttons = [...document.querySelectorAll('[ng-click="editModeOn();"]')].filter(visible);
+    return buttons.length === 1 && enabled(buttons[0]);
+  }
+
   function checkQuickEdit(ctx) {
     if (busy(ctx) || ctx.scope.UIBlocked || window.__crmOrderReorderIsSaving?.() ||
         sessionStorage.getItem(`crm-order-process-active:${ctx.orderId}`) ||
@@ -487,10 +521,12 @@ var CRMAllOrdersPage = (() => {
 
   async function quickEdit(row, action, checked) {
     if (writing) throw Error("A native order action is already in progress.");
+    const approval = action === "artworkApproval";
     const artwork = Object.hasOwn(artworkFields, action);
-    const selection = artwork ? artworkQuickEditTarget(row) : quickEditTarget(row);
-    if (!selection || (artwork && (typeof checked !== "boolean" || !Object.hasOwn(selection.values, action)))) {
-      throw Error("The selected print area or Quick Edit option changed.");
+    const selection = approval ? artworkApprovalTarget() : artwork ? artworkQuickEditTarget(row) : quickEditTarget(row);
+    if (!selection || ((approval || artwork) && typeof checked !== "boolean") ||
+        (artwork && !Object.hasOwn(selection.values, action))) {
+      throw Error("The selected Quick Edit is no longer available.");
     }
     let { ctx, design, area } = selection;
     const { orderId } = ctx;
@@ -499,10 +535,12 @@ var CRMAllOrdersPage = (() => {
     writing = true;
     let submitted = false;
     let restore;
+    let approvalChanged = false;
     try {
       const planFor = () => model.planQuickEdit(createModel(ctx), design, area, action, ctx.statics);
-      let plan = artwork ? null : planFor();
-      if (artwork ? selection.values[action] === checked : !plan.affectedTabs.length) {
+      let plan = artwork || approval ? null : planFor();
+      if (approval && selection.checked === checked) return "Artwork approval is already up to date.";
+      if (artwork ? selection.values[action] === checked : plan && !plan.affectedTabs.length) {
         return artwork ? `${artworkFields[action]} is already ${checked ? "checked" : "unchecked"}.` :
           "This preset is already applied to the design.";
       }
@@ -520,14 +558,24 @@ var CRMAllOrdersPage = (() => {
         if (serialize(expected(ctx, notes, histories(ctx.resource))) !== original) {
           throw Error("Order details changed while opening Edit Order. Review this order.");
         }
-        design = sameEditorItem(ctx.resource.designs, design);
-        area = sameEditorItem(design.printAreas, area);
-        if (artwork) verifyArtwork(area, selection.values);
-        else plan = planFor();
+        if (!approval) {
+          design = sameEditorItem(ctx.resource.designs, design);
+          area = sameEditorItem(design.printAreas, area);
+          if (artwork) verifyArtwork(area, selection.values);
+          else plan = planFor();
+        }
       }
       const originalNotes = serialize(savedNoteFields(ctx.resource));
       restore = checkpoint(ctx.resource);
-      if (artwork) applyArtwork(design, area, action, checked);
+      if (approval) {
+        nativeButton("saveOrder");
+        const input = verifyArtworkApproval(selection.checked);
+        if (!visible(input) || !enabled(input) || input.checked !== selection.checked) {
+          throw Error("CRM's native Artwork Auto Approved checkbox is unavailable in Edit Order.");
+        }
+        approvalChanged = true;
+        input.click();
+      } else if (artwork) applyArtwork(design, area, action, checked);
       else applyPrintAreas(ctx, plan);
       const latest = context(orderId);
       if (latest?.resource !== ctx.resource || !latest.scope.editMode) throw Error("The CRM editor changed. Review this order.");
@@ -536,8 +584,9 @@ var CRMAllOrdersPage = (() => {
       checkQuickEdit(latest);
       assertNoDrafts(latest);
       const target = expected(latest, notes, before);
-      if (artwork) {
-        verifyArtwork(area, artworkTarget);
+      if (approval || artwork) {
+        if (approval) verifyArtworkApproval(checked);
+        else verifyArtwork(area, artworkTarget);
         if (serialize(target) !== original) throw Error("Order details changed while applying the artwork option. Review this order.");
       }
       const save = nativeButton("saveOrder");
@@ -545,12 +594,14 @@ var CRMAllOrdersPage = (() => {
       submitted = true;
       save.click();
       const saved = await stable(orderId, value => {
-        if (hasDialog() || [...saveErrors()].some(([node, message]) => earlierErrors.get(node) !== message)) {
-          throw Error("CRM showed a dialog or error after Save Order.");
-        }
+        checkQuickActionFeedback(earlierErrors, "Save Order");
         return !value.scope.editMode && !value.scope.UIBlocked && !busy(value);
       });
       verify(saved, target);
+      if (approval) {
+        verifyArtworkApproval(checked);
+        return `Artwork Auto Approved saved as ${checked ? "YES" : "NO"}.`;
+      }
       if (artwork) {
         const savedDesign = sameEditorItem(saved.resource.designs, design);
         verifyArtwork(sameEditorItem(savedDesign.printAreas, area), artworkTarget);
@@ -563,9 +614,78 @@ var CRMAllOrdersPage = (() => {
       }
       const latest = context(orderId);
       if (restore && latest?.resource === ctx.resource && latest.scope.editMode && !busy(latest)) {
+        const input = approvalChanged && artworkApproval()?.input;
+        if (input && visible(input) && enabled(input) && input.checked !== selection.checked) input.click();
         angularRun(latest, restore);
       }
       throw error;
+    } finally {
+      writing = false;
+    }
+  }
+
+  function artworkApprovalTarget() {
+    const ctx = context();
+    if (!ctx || ctx.scope.editMode || !editAvailable()) return null;
+    const approval = artworkApproval();
+    return approval && enabled(approval.input) ? { ctx, ...approval } : null;
+  }
+
+  function salesReviewedTarget() {
+    const ctx = context();
+    if (!ctx || ctx.scope.editMode) return null;
+    const menus = [...document.querySelectorAll(statusSelector)].filter(visible);
+    if (menus.length !== 1) return null;
+    const menu = menus[0];
+    const toggle = menu.querySelector(":scope > .input-group-btn > button.dropdown-toggle");
+    const input = menu.querySelector(':scope > input[ng-model="orderStatusName"]');
+    const apply = menu.querySelector('button[ng-click="updateOrderStatus();"]');
+    const options = [...menu.querySelectorAll(':scope > .input-group-btn > ul > li > [ng-click="updateOrderStatusName(status.name)"]')]
+      .filter(option => model.key(option.textContent) === salesReviewed);
+    if (!toggle || !visible(toggle.parentElement) || !input || !apply || options.length !== 1) return null;
+    const scope = window.angular.element(menu.closest("[orders-status-apply]")).isolateScope?.();
+    const disabled = busy(ctx) || ctx.scope.UIBlocked || scope?.orderStatusSaving || scope?.form?.orderStatusSaving ||
+      !enabled(input) || !enabled(toggle) || !enabled(options[0]);
+    return { ctx, toggle, input, apply, option: options[0], disabled: Boolean(disabled) };
+  }
+
+  const isSalesReviewed = status => model.key(status?.statusName || status?.name) === salesReviewed;
+
+  async function applySalesReviewed(toggle) {
+    if (writing) throw Error("A native order action is already in progress.");
+    const target = salesReviewedTarget();
+    if (!target || target.toggle !== toggle || target.disabled) throw Error("CRM's Sales Reviewed action is unavailable.");
+    const { ctx, input, apply, option } = target;
+    const { orderId } = ctx;
+    if (statusToReview.has(orderId)) throw Error("Review the saved CRM status and refresh this tab before trying again.");
+    checkQuickEdit(ctx);
+    assertNoDrafts(ctx);
+    const before = ctx.resource.orderStatuses;
+    if (!Array.isArray(before)) throw Error("CRM's saved order statuses are unavailable.");
+    if (isSalesReviewed(before[0])) return "Sales Reviewed is already applied.";
+    const previousCount = before.filter(isSalesReviewed).length;
+    writing = true;
+    let submitted = false;
+    try {
+      option.click();
+      const latest = context(orderId);
+      if (latest?.resource !== ctx.resource || latest.scope.editMode || !visible(apply) || !enabled(apply) ||
+          model.key(input.value) !== salesReviewed) throw Error("CRM did not select Sales Reviewed.");
+      checkQuickEdit(latest);
+      const earlierErrors = saveErrors();
+      submitted = true;
+      apply.click();
+      await stable(orderId, value => {
+        checkQuickActionFeedback(earlierErrors, "Apply");
+        const statuses = value.resource.orderStatuses;
+        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value) &&
+          Array.isArray(statuses) && statuses.filter(isSalesReviewed).length > previousCount;
+      });
+      return "Sales Reviewed applied.";
+    } catch (error) {
+      if (!submitted) throw error;
+      statusToReview.add(orderId);
+      throw Error(`${error.message} Review the saved CRM status before trying again.`);
     } finally {
       writing = false;
     }
@@ -691,15 +811,24 @@ var CRMAllOrdersPage = (() => {
   }
   return {
     quickEdit,
+    applySalesReviewed,
+    salesReviewedControl() {
+      const target = salesReviewedTarget();
+      return target && { toggle: target.toggle, disabled: target.disabled || writing };
+    },
+    artworkApprovalControl() {
+      const target = artworkApprovalTarget();
+      if (!target) return null;
+      const { ctx, input, checked } = target;
+      return { anchor: input.parentElement, checked, disabled: writing || busy(ctx) || ctx.scope.UIBlocked };
+    },
     quickEditRowSelector,
     quickEditLocation: row => quickEditTarget(row)?.location,
     artworkQuickEditState(row) {
       const target = artworkQuickEditTarget(row);
       if (!target) return null;
       const { ctx, anchor, values } = target;
-      const editable = [...document.querySelectorAll('[ng-click="editModeOn();"]')]
-        .some(button => visible(button) && !button.matches(':disabled, [aria-disabled="true"]'));
-      return editable ? { anchor, values, disabled: busy(ctx) || ctx.scope.UIBlocked } : null;
+      return editAvailable() ? { anchor, values, disabled: busy(ctx) || ctx.scope.UIBlocked } : null;
     },
     artworkFields,
     ownsEditor(orderId) {

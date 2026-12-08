@@ -92,6 +92,22 @@
   }
   #view-orders-index .crm-order-artwork-quick-edits label[hidden] { display: none !important; }
   #view-orders-index .crm-order-artwork-quick-edits input { margin: 0; }
+  #order-notes-art-notes .crm-order-artwork-approval {
+    margin: 0 0 0 4px;
+    vertical-align: middle;
+  }
+  html #view-orders-index #status-menu-inputs .crm-order-sales-reviewed {
+    margin: 0 !important;
+    background-color: #58d36d !important;
+    border-color: #349d4b !important;
+    color: #000 !important;
+    -webkit-text-fill-color: #000 !important;
+    font-weight: 700;
+  }
+  html #view-orders-index #status-menu-inputs .crm-order-sales-reviewed:hover:not(:disabled) {
+    background-color: #81e490 !important;
+  }
+  #status-menu-inputs .crm-order-sales-reviewed + .dropdown-toggle { display: none !important; }
   .crm-edit-previews { clear: both; margin: 22px 0; padding: 16px; box-sizing: border-box; background: #f4f5f7; color: #263244; }
   .crm-edit-previews h4 { text-align: center; margin: 0 0 7px; font-size: 19px; }
   .crm-edit-previews-caption { text-align: center; color: #536276; }
@@ -194,7 +210,7 @@
   }
 }
 @media print {
-  .crm-order-artwork-quick-edits { display: none !important; }
+  .crm-order-artwork-quick-edits, .crm-order-artwork-approval, .crm-order-sales-reviewed { display: none !important; }
   .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
   #crm-stock-issue-dialog { display: none !important; }
 }

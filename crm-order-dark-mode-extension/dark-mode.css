@@ -417,7 +417,7 @@
     box-shadow: none !important;
   }
 
-  /* Keep the selected status field distinct, while leaving its arrow button black. */
+  /* Keep the selected status field distinct. */
   html.crm-order-dark-mode #status-menu-inputs > input.form-control {
     background-color: #4a4a50 !important;
     border-color: #666 !important;
