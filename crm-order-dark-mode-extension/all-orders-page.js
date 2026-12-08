@@ -595,7 +595,8 @@ var CRMAllOrdersPage = (() => {
       save.click();
       const saved = await stable(orderId, value => {
         checkQuickActionFeedback(earlierErrors, "Save Order");
-        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value);
+        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value) &&
+          (!approval || Boolean(artworkApproval()));
       });
       verify(saved, target);
       if (approval) {
@@ -631,6 +632,12 @@ var CRMAllOrdersPage = (() => {
     return approval && enabled(approval.input) ? { ctx, ...approval } : null;
   }
 
+  function statusSaving(menu) {
+    const directive = menu?.closest("[orders-status-apply]");
+    const scope = directive && window.angular.element(directive).isolateScope?.();
+    return Boolean(scope?.orderStatusSaving || scope?.form?.orderStatusSaving);
+  }
+
   function salesReviewedTarget() {
     const ctx = context();
     if (!ctx || ctx.scope.editMode) return null;
@@ -643,8 +650,7 @@ var CRMAllOrdersPage = (() => {
     const options = [...menu.querySelectorAll(':scope > .input-group-btn > ul > li > [ng-click="updateOrderStatusName(status.name)"]')]
       .filter(option => model.key(option.textContent) === salesReviewed);
     if (!toggle || !visible(toggle.parentElement) || !input || !apply || options.length !== 1) return null;
-    const scope = window.angular.element(menu.closest("[orders-status-apply]")).isolateScope?.();
-    const disabled = busy(ctx) || ctx.scope.UIBlocked || scope?.orderStatusSaving || scope?.form?.orderStatusSaving ||
+    const disabled = busy(ctx) || ctx.scope.UIBlocked || statusSaving(menu) ||
       !enabled(input) || !enabled(toggle) || !enabled(options[0]);
     return { ctx, toggle, input, apply, option: options[0], disabled: Boolean(disabled) };
   }
@@ -670,7 +676,7 @@ var CRMAllOrdersPage = (() => {
       option.click();
       const latest = context(orderId);
       if (latest?.resource !== ctx.resource || latest.scope.editMode || !visible(apply) || !enabled(apply) ||
-          model.key(input.value) !== salesReviewed) throw Error("CRM did not select Sales Reviewed.");
+          !visible(input) || model.key(input.value) !== salesReviewed) throw Error("CRM did not select Sales Reviewed.");
       checkQuickEdit(latest);
       const earlierErrors = saveErrors();
       submitted = true;
@@ -678,7 +684,7 @@ var CRMAllOrdersPage = (() => {
       await stable(orderId, value => {
         checkQuickActionFeedback(earlierErrors, "Apply");
         const statuses = value.resource.orderStatuses;
-        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value) &&
+        return !value.scope.editMode && !value.scope.UIBlocked && !busy(value) && !statusSaving(document.querySelector(statusSelector)) &&
           Array.isArray(statuses) && statuses.filter(isSalesReviewed).length > previousCount;
       });
       return "Sales Reviewed applied.";
