@@ -15,6 +15,21 @@ After extension updates, reload the extension at `chrome://extensions` and refre
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Artwork approval and Sales Reviewed shortcuts - 1.8.65
+
+In the order view, check or uncheck **Artwork Auto Approved?** beside **YES**
+or **NO** under **Art Notes**. The checkbox reflects the saved setting. The
+extension uses CRM's native **Edit Order** and **Save Order** to save the change
+and verify the result.
+
+The green **✓** beside the status field applies **Sales Reviewed** in one click.
+To apply a different status, type it in the status field, choose the suggestion,
+and click **Apply**. If CRM asks for review after either shortcut, check the
+order before trying again.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order
+tabs. The local Automation app can stay running.
+
 ## Artwork Quick Edits - 1.8.64
 
 In the order view, use **Halftones** or **Flatten** below the print-area notes.

@@ -543,6 +543,86 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.quick_status("Review the previous Save Order")
         self.assertEqual(self.driver.execute_script("return fixtureQuickSaves;"), 1)
 
+    def test_order_artwork_approval_checkbox_saves_both_values_and_preserves_notes(self):
+        self.show("/order/1234567?quick-edits=order-shortcuts-approval")
+        self.driver.execute_script("resource.artNotes = 'Keep the existing Art Note.';")
+        selector = (By.CSS_SELECTOR, "#order-notes-art-notes .crm-order-artwork-approval")
+        checkbox = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(*selector))
+        self.assertFalse(checkbox.is_selected())
+        for checked in (True, False):
+            checkbox.click()
+            self.quick_status(f"Artwork Auto Approved saved as {'YES' if checked else 'NO'}.")
+            checkbox = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(*selector))
+            self.assertEqual(checkbox.is_selected(), checked)
+            self.assertEqual(self.driver.execute_script(
+                "return JSON.parse(sessionStorage.getItem(quickEditStorage)).artworkAutoApproval;"), checked)
+        self.assertEqual(self.driver.execute_script("return [fixtureEditOpens, fixtureQuickSaves, fixtureApprovalClicks];"),
+                         [2, 2, [True, False]])
+        self.driver.refresh()
+        self.inject()
+        checkbox = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(*selector))
+        self.assertFalse(checkbox.is_selected())
+        self.assertEqual(self.driver.execute_script("return resource.artNotes;"), "Keep the existing Art Note.")
+        self.driver.execute_script("orderScope.fixtureApprovalLocked = true; renderFixture();")
+        WebDriverWait(self.driver, 5).until_not(lambda d: d.find_elements(*selector))
+        self.edit()
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "artwork-auto-approval input").is_enabled())
+        self.assertEqual(self.driver.find_elements(*selector), [])
+
+    def test_order_artwork_approval_save_checks_the_value_and_blocks_an_uncertain_retry(self):
+        self.show("/order/1234567?quick-edits=order-shortcuts-approval-rejected")
+        self.driver.execute_script("orderScope.fixtureTransformSave = saved => { saved.artworkAutoApproval = false; };")
+        selector = (By.CSS_SELECTOR, ".crm-order-artwork-approval")
+        WebDriverWait(self.driver, 5).until(lambda d: d.find_element(*selector)).click()
+        self.quick_status("CRM did not confirm Artwork Auto Approved as YES.")
+        checkbox = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(*selector))
+        self.assertFalse(checkbox.is_selected())
+        checkbox.click()
+        self.quick_status("Review the previous Save Order")
+        self.assertEqual(self.driver.execute_script("return [fixtureQuickSaves, fixtureApprovalClicks];"), [1, [True]])
+
+    def test_sales_reviewed_replaces_only_the_arrow_and_applies_the_exact_status_once(self):
+        self.show("/order/1234567?quick-edits=order-shortcuts-status")
+        selector = (By.CSS_SELECTOR, ".crm-order-sales-reviewed")
+        wait = WebDriverWait(self.driver, 5)
+        button = wait.until(lambda d: d.find_element(*selector))
+        self.assertEqual(button.text, "✓")
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#status-menu-inputs .dropdown-toggle").is_displayed())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#status-menu-inputs .status-apply-btn").is_displayed())
+        for dark in (False, True):
+            self.driver.execute_script("document.documentElement.classList.toggle('crm-order-dark-mode', arguments[0]);", dark)
+            self.assertIn(button.value_of_css_property("background-color"), ("rgb(88, 211, 109)", "rgba(88, 211, 109, 1)"))
+            self.assertIn(button.value_of_css_property("color"), ("rgb(0, 0, 0)", "rgba(0, 0, 0, 1)"))
+        field = self.driver.find_element(By.CSS_SELECTOR, '#status-menu-inputs input[ng-model="orderStatusName"]')
+        field.send_keys("cancel")
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#status-menu-inputs [typeahead-popup] li").is_displayed())
+        button.click()
+        self.quick_status("Sales Reviewed applied.")
+        wait.until(lambda d: d.find_element(*selector).is_enabled())
+        button.click()
+        self.quick_status("Sales Reviewed is already applied.")
+        self.assertEqual(self.driver.execute_script("return [fixtureStatusesApplied, window.fixtureEditOpens, queueCalls];"),
+                         [["Sales Reviewed"], None, []])
+        self.driver.refresh()
+        self.inject()
+        self.assertEqual(self.driver.execute_script("return resource.orderStatuses[0].statusName;"), "Sales Reviewed")
+        wait.until(lambda d: d.find_element(*selector))
+        self.edit()
+        wait.until_not(lambda d: d.find_elements(*selector))
+
+    def test_sales_reviewed_leaves_a_crm_dialog_open_and_blocks_an_uncertain_retry(self):
+        self.show("/order/1234567?quick-edits=order-shortcuts-status-error")
+        self.driver.execute_script("orderScope.fixtureStatusError = true;")
+        button = WebDriverWait(self.driver, 5).until(lambda d: d.find_element(By.CSS_SELECTOR, ".crm-order-sales-reviewed"))
+        button.click()
+        self.quick_status("Review the saved CRM status before trying again.")
+        dialog = self.driver.find_element(By.CSS_SELECTOR, "#status-menu-inputs [role=alertdialog]")
+        self.assertTrue(dialog.is_displayed())
+        self.driver.execute_script("arguments[0].remove();", dialog)
+        button.click()
+        self.quick_status("Review the saved CRM status and refresh this tab")
+        self.assertEqual(self.driver.execute_script("return fixtureStatusesApplied;"), ["Sales Reviewed"])
+
     def open_hidden_sections_popup(self):
         self.driver.switch_to.default_content()
         self.driver.execute_script("""

@@ -54,6 +54,12 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 
 ## CRM Order Assistant and Newer Workflows
 
+- **Artwork approval and Sales Reviewed:** In **1.8.65**, use the **Artwork Auto
+  Approved?** checkbox under **Art Notes** to save the setting from order view.
+  Click the green **✓** beside the status field to apply **Sales Reviewed**.
+  Reload the extension at `chrome://extensions` and refresh open CRM order tabs.
+  See the [extension guide](crm-order-dark-mode-extension/README.md#artwork-approval-and-sales-reviewed-shortcuts---1865).
+
 - **Artwork Quick Edits:** In **1.8.64**, check or uncheck **Halftones** or
   **Flatten** below the print-area notes in the CRM order view. The extension
   saves the change through **Edit Order**. Reload
