@@ -308,7 +308,74 @@ function renderArtworkFields(panel, area) {
     panel.append(wrapper);
   }
 }
+function mountOrderShortcuts() {
+  document.querySelector("#order-notes-art-notes").insertAdjacentHTML("beforeend", `
+    <artwork-auto-approval>
+      <div class="auto-artwork-approval"><div>
+        <strong>Artwork Auto Approved?:</strong>
+        <strong class="approval-success" ng-show="approval">YES</strong>
+        <strong ng-show="!approval">NO</strong>
+        <div ng-show="editMode && canApprove" style="display:inline">
+          <input type="checkbox" ng-model="ArtworkAutoApprovalController.ArtworkAutoApprovalService.artworkAutoApproval">
+        </div>
+      </div></div>
+    </artwork-auto-approval>`);
+  document.querySelector("#main-header").insertAdjacentHTML("beforeend", `
+    <div id="order-info-panel"><div orders-status-apply="order"><div id="status-menu-inputs">
+      <input ng-model="orderStatusName" typeahead="status.name for status in orderStatusList">
+      <ul typeahead-popup hidden><li>Cancel Order</li></ul>
+      <div class="input-group-btn" style="display:inline-block">
+        <button type="button" class="btn btn-primary dropdown-toggle">⌄</button>
+        <ul class="dropdown-menu ng-hide">
+          <li><div ng-click="updateOrderStatusName(status.name)">Cancel Order</div></li>
+          <li><div class="reviewed" ng-click="updateOrderStatusName(status.name)">Sales Reviewed</div></li>
+        </ul>
+      </div>
+      <button type="button" class="btn btn-primary status-apply-btn" ng-click="updateOrderStatus();" disabled>apply</button>
+    </div></div></div>`);
+  resource.orderStatuses ??= [{statusName: "Unreviewed DesignStudio Order"}];
+  const input = document.querySelector('#status-menu-inputs input');
+  const apply = document.querySelector(".status-apply-btn");
+  const typeahead = document.querySelector("[typeahead-popup]");
+  const checkbox = document.querySelector("artwork-auto-approval input");
+  let selected = "";
+  function selectStatus(option) {
+    selected = input.value = option.textContent;
+    typeahead.hidden = true;
+    apply.disabled = false;
+  }
+  document.querySelectorAll('#status-menu-inputs [ng-click="updateOrderStatusName(status.name)"], [typeahead-popup] li')
+    .forEach(option => { option.onclick = () => selectStatus(option); });
+  input.oninput = () => { typeahead.hidden = !input.value.toLowerCase().startsWith("cancel"); };
+  apply.onclick = () => {
+    (window.fixtureStatusesApplied ??= []).push(selected);
+    if (orderScope.fixtureStatusError) {
+      apply.insertAdjacentHTML("afterend", '<div role="alertdialog">Unable to apply status</div>');
+    } else {
+      resource.orderStatuses.unshift({statusName: selected});
+      sessionStorage.setItem(quickEditStorage, JSON.stringify(resource));
+    }
+    selected = input.value = "";
+    apply.disabled = true;
+  };
+  checkbox.onclick = () => {
+    (window.fixtureApprovalClicks ??= []).push(checkbox.checked);
+    resource.artworkAutoApproval = checkbox.checked;
+    renderFixture();
+  };
+}
+
 function renderFixture() {
+  const approval = document.querySelector("artwork-auto-approval");
+  if (approval) {
+    const checkbox = approval.querySelector("input");
+    checkbox.checked = resource.artworkAutoApproval === true;
+    checkbox.disabled = Boolean(orderScope.fixtureApprovalLocked);
+    checkbox.parentElement.classList.toggle("ng-hide", !orderScope.editMode);
+    approval.querySelector('[ng-show="approval"]').classList.toggle("ng-hide", !checkbox.checked);
+    approval.querySelector('[ng-show="!approval"]').classList.toggle("ng-hide", checkbox.checked);
+    document.querySelector('#order-info-panel [orders-status-apply]').classList.toggle("ng-hide", orderScope.editMode);
+  }
   document.querySelector('.edit-btn').classList.toggle('ng-hide', orderScope.editMode);
   document.querySelector('#main-header .edit-mode-on').classList.toggle('ng-hide', !orderScope.editMode);
   document.querySelectorAll('#order-notes [ng-show="editMode"]').forEach(node => node.classList.toggle('ng-hide', !orderScope.editMode));
@@ -436,5 +503,6 @@ function renderFixture() {
 }
 document.querySelector('.edit-btn').onclick = () => orderScope.editModeOn();
 document.querySelector('.save-btn').onclick = () => orderScope.saveOrder();
+if (quickEditKey?.startsWith("order-shortcuts")) mountOrderShortcuts();
 renderFixture();
 </script></html>
