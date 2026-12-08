@@ -59,7 +59,7 @@
     },
     {
       "matches": ["https://crm2.legacy.printfly.com/*"],
-      "js": ["order-sections.js", "stock-issue-reachout.js", "content.js", "element-picker.js", "order-element-picker.js"],
+      "js": ["order-sections.js", "stock-issue-reachout.js", "consolidate-review-model.js", "consolidate-review-dialog.js", "content.js", "element-picker.js", "order-element-picker.js"],
       "css": ["dark-mode.css", "order-qol.css", "element-picker.css"],
       "run_at": "document_start",
       "all_frames": true

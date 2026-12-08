@@ -61,7 +61,7 @@ document.addEventListener("click", (event) => {
 const MANUAL_ORDER_AUTOMATIONS = [
   { key: "address_validator", label: "Address Validator" },
   { key: "product_separator", label: "Product Separator" },
-  { key: "auto_splitter", label: "Auto Splitter" },
+  { key: "splitter_consolidator", label: "Splitter/Consildator" },
   { key: "order_goods", label: "Order Goods" },
   { key: "shipping_bypasser", label: "Shipping Bypasser" },
   { key: "push_back", label: "Push Back" },
@@ -138,7 +138,7 @@ function refreshOrderAfterProcessorCompletion(runtime) {
   if (!runtime || runtime.queued || runtime.running || runtime.lastSuccess === null || runtime.lastSuccess === undefined) return;
   const orderId = currentOrderId();
   const hasPendingInput = () => [...pendingOrderAutomationRequests].some(key => key.startsWith(`${orderId}:`))
-    || document.querySelector('[data-crm-order-process-trigger="true"][aria-expanded="true"]');
+    || document.querySelector('[data-crm-order-process-trigger="true"][aria-expanded="true"], #crm-splitter-choice[open]');
   if (hasPendingInput()) return;
   const completedAt = String(runtime.completedAt || "");
   if (!orderId || !completedAt || String(runtime.orderId || "") !== orderId) return;
@@ -191,6 +191,9 @@ function renderOrderProcessorStatus(button, response) {
   if (!button || !runtime || runtime.runKind !== "manual"
       || (runtime.orderId && runtime.orderId !== currentOrderId())) return false;
   const message = String(runtime.lastMessage || "");
+  const reviewId = "crm-consolidate-review-draft";
+  const previousReview = document.getElementById(reviewId);
+  if (!runtime.draftAvailable) previousReview?.remove();
   button.title = message || "Choose one automation to run for this order only.";
   if (runtime.queued) {
     button.textContent = "Manual Process: Queued";
@@ -204,6 +207,28 @@ function renderOrderProcessorStatus(button, response) {
   }
   button.textContent = runtime.lastSuccess === false ? "Manual Process: Review" : "Manual Process";
   setOrderProcessorResult(button, message, runtime.lastSuccess === false ? "error" : "success");
+  if (runtime.currentStep === "auto_consolidate") {
+    sessionStorage.removeItem(`crm-order-process-active:${runtime.orderId}`);
+    if (runtime.draftAvailable && previousReview?.dataset.taskId !== runtime.taskId) {
+      previousReview?.remove();
+      const review = document.createElement("button");
+      review.id = reviewId;
+      review.type = "button";
+      review.dataset.taskId = runtime.taskId;
+      review.dataset.orderId = runtime.orderId;
+      review.textContent = "Review roster";
+      review.addEventListener("click", async () => {
+        review.disabled = true;
+        try { await openAutoConsolidateReview(runtime.orderId, runtime.taskId); }
+        catch (error) {
+          if (currentOrderId() === runtime.orderId) setOrderProcessorResult(button, error.message, "error");
+        } finally { review.disabled = false; }
+      });
+      const anchor = document.getElementById("crm-order-automation-result") || button;
+      anchor.insertAdjacentElement("afterend", review);
+    }
+    return false;
+  }
   refreshOrderAfterProcessorCompletion(runtime);
   return false;
 }
@@ -1494,6 +1519,46 @@ function createOrderProcessMenuControl({ controlId, buttonId, label, title, colo
   return control;
 }
 
+function showSplitterChoice(title, triggerButton, statusButton) {
+  const orderId = currentOrderId();
+  if (!orderId || document.getElementById("crm-splitter-choice")) return;
+  const dialog = document.createElement("dialog");
+  dialog.id = "crm-splitter-choice";
+  dialog.dataset.orderId = orderId;
+  dialog.setAttribute("aria-labelledby", "crm-splitter-choice-title");
+  const heading = document.createElement("h2");
+  heading.id = "crm-splitter-choice-title";
+  heading.textContent = title;
+  dialog.append(heading);
+  for (const [key, label, taskLabel] of [
+    ["auto_splitter", "Splitter", "Auto Splitter"],
+    ["auto_consolidate", "Consolidator", "Auto-Consolidate draft"]
+  ]) {
+    const choice = document.createElement("button");
+    choice.type = "button";
+    choice.textContent = label;
+    choice.dataset.crmOrderAutomation = key;
+    choice.disabled = pendingOrderAutomationRequests.has(`${orderId}:${key}`);
+    choice.addEventListener("click", () => {
+      if (!dialog.open) return;
+      dialog.close();
+      if (triggerButton.isConnected && currentOrderId() === orderId) {
+        void queueManualOrderAutomation({ key, label: taskLabel }, triggerButton, statusButton);
+      }
+    });
+    dialog.append(choice);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.autofocus = true;
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.append(cancel);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function ensureManualOrderProcessorControl(anchor) {
   let control = document.getElementById("crm-order-manual-process-control");
   if (!control) {
@@ -1502,6 +1567,10 @@ function ensureManualOrderProcessorControl(anchor) {
       title: "Choose one automation to run for this order only.", color: "#475569", border: "#334155",
       automations: MANUAL_ORDER_AUTOMATIONS, needsConfirmation: false,
       onSelect: (automation, triggerButton, statusButton) => {
+        if (automation.key === "splitter_consolidator") {
+          showSplitterChoice(automation.label, triggerButton, statusButton);
+          return;
+        }
         if (automation.key === "sleeve_prints") {
           showSleevePrintsDialog(automation, triggerButton, statusButton);
           return;
@@ -1561,15 +1630,22 @@ function ensureSingleOrderSheetScannerControls() {
 
 function ensureOrderProcessorControls() {
   if (!document.body) return;
+  const consolidateDialog = document.getElementById("crm-consolidate-review");
+  if (consolidateDialog && consolidateDialog.dataset.orderId !== currentOrderId()) consolidateDialog.close();
+  const consolidateReview = document.getElementById("crm-consolidate-review-draft");
+  if (consolidateReview && consolidateReview.dataset.orderId !== currentOrderId()) consolidateReview.remove();
   const stockDialog = document.getElementById("crm-stock-issue-dialog");
   if (stockDialog?.dataset.orderId && stockDialog.dataset.orderId !== currentOrderId()) stockDialog.remove();
   const sendInvoiceButton = isOrderDocument() ? findSendInvoiceButton() : null;
+  const splitterChoice = document.getElementById("crm-splitter-choice");
+  if (splitterChoice?.open && (!sendInvoiceButton || splitterChoice.dataset.orderId !== currentOrderId())) splitterChoice.close();
   if (!sendInvoiceButton) {
     document.getElementById("crm-order-manual-process-control")?.remove();
     document.getElementById("crm-order-cancel-control")?.remove();
     document.getElementById("crm-order-reachout-control")?.remove();
     document.getElementById("crm-order-stock-issue-control")?.remove();
     document.getElementById("crm-order-automation-result")?.remove();
+    document.getElementById("crm-consolidate-review-draft")?.remove();
     stopOrderProcessorPolling();
     return;
   }

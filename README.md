@@ -52,6 +52,30 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 - Failed Queue entries and repeat runs show **Failure detected**. Open the task's report for the recorded error details. Refresh the dashboard to load the change.
 - **Queue run reports:** **View Report** replaces **View Errors**. Finished Main automation entries open the full run report with tool/order/error totals, duration, per-tool outcomes, and linked order-specific errors, including successful runs and the last finished run of an idle repeating task. Selected tools that did not start are marked **Not run** in the report and the latest run summary. Each report uses that queue entry's saved results. The report dialog fits the window height and scrolls only its report body, keeping the title and Close button visible. Reorder Stock retains **View orders** and its purchase confirmations; retry reports retain their recovery details. Refresh the dashboard to load this change; no app restart or extension reload is needed.
 
+## Auto-Consolidate draft
+
+On the open CRM order, select **Manual Process > Splitter/Consildator**, then
+choose **Consolidator**. The **Splitter** choice queues Auto Splitter. The draft
+worker opens a separate Chrome profile and reads **Send Invoice > View Invoice**.
+Sign in to CRM if prompted. The worker checks each design's piece count and
+subtotal against CRM.
+
+Select the name lettering on the first Design Studio proof. The worker reads
+**Edit Your Text** and tries the corresponding position on designs with the
+same garment and print areas. If it needs another selection, it pauses on that
+proof. Tabs with several garments and unreadable names need manual entry.
+
+Open **Review roster** on the order page to check each exact name beside its
+source design, color, size, and price. Confirm every garment to view or copy the
+approved roster as JSON. **Combined quantities and prices** shows the proposed
+totals for one tab, with separate rows for garment colors, sizes, print areas,
+and unit prices.
+The per-run draft is also saved under `runtime/results/`. For a command-line draft,
+run `python -m workers.crm_auto_consolidate ORDER_ID --read-names`.
+
+Restart the Automation app, reload CRM Order Assistant at `chrome://extensions`,
+and refresh the order page.
+
 ## CRM Order Assistant and Newer Workflows
 
 - **Artwork approval and Sales Reviewed:** In **1.8.65**, use the **Artwork Auto

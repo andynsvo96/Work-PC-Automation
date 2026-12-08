@@ -548,6 +548,32 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
         self.assertEqual(enqueue.call_args.kwargs["task_arguments"]["order_target"], "4917538")
         self.assertFalse(enqueue.call_args.kwargs["task_arguments"]["dry_run"])
 
+    def test_auto_consolidate_queues_one_order_and_scopes_draft_to_its_task(self):
+        endpoint = "/api/extension/bridge/process-order"
+        local = {"headers": {"Origin": self.ORIGIN}, "environ_overrides": {"REMOTE_ADDR": "127.0.0.1"}}
+        with mock.patch("server.enqueue_automation", return_value=(True, "Draft queued.", {"id": "draft-3"})) as enqueue:
+            response = self.client.post(f"{endpoint}/manual",
+                                        json={"order_id": "4917538", "automation": "auto_consolidate"}, **local)
+        self.assertEqual(response.status_code, 202)
+        queued = enqueue.call_args.kwargs
+        self.assertEqual(queued["task_type"], "crm.auto_consolidate")
+        self.assertEqual(queued["task_arguments"], {"order_id": "4917538"})
+        draft = [{"design_number": "1", "name_suggestion": "Fixture Name"}]
+        task = {"id": "draft-3", "status": "completed", "success": True, **queued}
+        task["worker_result_payload"] = {"order_id": "4917538", "report": draft}
+        task["result_context"] = server._automation_queue_result_context(task, True, "Ready for review.")
+        self.assertEqual(task["result_context"]["consolidation_draft"], draft)
+        with mock.patch("server.automation_queue_tasks", [task]):
+            for query, expected in [
+                ("order_id=4917538", None),
+                ("order_id=4917538&task_id=wrong", None),
+                ("order_id=4917539&task_id=draft-3", None),
+                ("order_id=4917538&task_id=draft-3", draft),
+            ]:
+                with self.subTest(query=query):
+                    response = self.client.get(f"{endpoint}/status?{query}", **local)
+                    self.assertEqual(response.get_json()["runtime"].get("consolidationDraft"), expected)
+
     def test_stock_issue_extension_queues_structured_single_order_request(self):
         products = [
             {

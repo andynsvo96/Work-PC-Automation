@@ -2223,6 +2223,16 @@ def _automation_queue_result_context(task, ok, message):
     result_payload = runtime.get("payload") if isinstance(runtime.get("payload"), dict) else {}
     if not result_payload and isinstance(status_payload, dict):
         result_payload = status_payload
+    if task_type == "crm.auto_consolidate":
+        # Keep the draft with its own queue entry so reopening an order never
+        # reads another order's roster from the last worker result.
+        rows = result_payload.get("report")
+        order_id = _automation_queue_order_id(task)
+        draft = rows if ok and order_id and result_payload.get("order_id") == order_id and isinstance(rows, list) else []
+        return {
+            "consolidation_draft": draft,
+            "report": {"success": bool(ok), "message": str(message), "order_details": []},
+        }
     if task_type in {"crm.stock_issue_extension", "crm.stock_issue_color", "crm.stock_issue_size"} and result_payload:
         suggestion_type = "color" if task_type == "crm.stock_issue_color" else "size" if task_type == "crm.stock_issue_size" else ""
         process_key = f"stock_issue_{suggestion_type}" if suggestion_type else "stock_issue_extension"
@@ -2489,6 +2499,7 @@ def _automation_runtime_display_message(task_type, ok, message, payload=None):
 _RETRYABLE_SINGLE_ORDER_TASK_TYPES = frozenset(
     {
         "crm.address_validator",
+        "crm.auto_consolidate",
         "crm.auto_splitter",
         "crm.extension_order",
         "crm.order_goods",
@@ -12122,6 +12133,11 @@ def get_crm_extension_order_status_payload(order_id=None, task_id=None):
                                lastSuccess=task.get("success"), lastMessage=live.get("message") or task.get("message") or "",
                                currentStep=descriptor["automation_key"], taskId=task["id"],
                                attempt=task.get("run_count", 0), workerSlot=task.get("worker_slot"))
+                if descriptor["automation_key"] == "auto_consolidate" and task.get("status") == "completed":
+                    draft = (task.get("result_context") or {}).get("consolidation_draft")
+                    runtime["draftAvailable"] = bool(draft)
+                    if task_id and draft:
+                        runtime["consolidationDraft"] = draft
             return {"success": True, "queued": runtime["queued"], "running": runtime["running"], "runtime": runtime}
     runtime = _crm_extension_order_runtime_snapshot()
     if runtime.get("runKind") == "manual" and runtime.get("currentStep") == "stock_swap":
@@ -12685,7 +12701,41 @@ def queue_crm_extension_order_run(order_id, shipping_too_expensive=False):
 # These are intentionally limited to operations that can safely target the
 # single order currently open in CRM.  The extension must never use this
 # bridge to start a report-wide batch automation.
+def run_crm_auto_consolidate_draft_queued(order_id):
+    if not crm_lock.acquire(blocking=False):
+        return False, "A CRM automation run is already in progress.", {}
+    try:
+        attempt_id = uuid.uuid4().hex
+        path = result_file(f"crm_consolidate_{order_id}_{attempt_id}.json")
+        status_path = result_file(f"crm_consolidate_status_{attempt_id}.json")
+        with automation_queue_lock:
+            task_id = automation_queue_current_task_id
+            for task in automation_queue_tasks:
+                if task.get("id") == task_id:
+                    task["worker_status_file"] = status_path
+                    break
+        return _run_script(
+            os.path.join(WORKERS_DIR, "crm_auto_consolidate.py"),
+            [order_id, "--read-names", "--result-file", path],
+            "CRMAutoConsolidate",
+            timeout=3600,
+            require_result=True,
+            result_path=path,
+            status_path=status_path,
+            task_id=task_id,
+        )
+    finally:
+        crm_lock.release()
+
+
 CRM_EXTENSION_MANUAL_ORDER_AUTOMATIONS = {
+    "auto_consolidate": {
+        "label": "Auto-Consolidate draft",
+        "task_type": "crm.auto_consolidate",
+        "status_fn": get_crm_extension_order_status_payload,
+        "task_arguments": lambda order_id, _reason="": {"order_id": order_id},
+        "runner": lambda order_id, _reason="": run_crm_auto_consolidate_draft_queued(order_id),
+    },
     "address_validator": {
         "label": "Address Validator",
         "task_type": "crm.address_validator",
@@ -13299,7 +13349,7 @@ def run_crm_extension_manual_order_run_queued(order_id, automation_key, reason="
                     "lastMessage": str(message),
                     "lastSuccess": bool(ok),
                     "steps": [_crm_extension_order_stage(automation_key, label, ok, message)],
-                    "payload": result_payload if isinstance(result_payload, dict) else {},
+                    "payload": result_payload if automation_key != "auto_consolidate" and isinstance(result_payload, dict) else {},
                 }
             )
         with automation_queue_lock:

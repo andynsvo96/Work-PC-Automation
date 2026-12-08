@@ -214,3 +214,54 @@
   .crm-edit-previews, .crm-order-all-control, .crm-order-all-result, .crm-order-section-hide,
   #crm-stock-issue-dialog { display: none !important; }
 }
+#crm-consolidate-review,
+#crm-splitter-choice {
+    max-height: calc(100vh - 32px);
+    padding: 20px;
+    border: 1px solid #9aa8b7;
+    border-radius: 8px;
+    background: Canvas;
+    color: CanvasText;
+    font: 14px system-ui, sans-serif;
+}
+
+#crm-consolidate-review {
+    width: min(820px, calc(100% - 32px));
+}
+
+#crm-splitter-choice {
+    width: min(360px, calc(100% - 32px));
+}
+
+#crm-consolidate-review::backdrop,
+#crm-splitter-choice::backdrop {
+    background: rgba(15, 23, 42, .5);
+}
+
+#crm-consolidate-review table {
+    width: 100%;
+    margin-bottom: 12px;
+}
+
+#crm-consolidate-review th,
+#crm-consolidate-review td {
+    padding: 6px;
+    border-bottom: 1px solid #9aa8b7;
+}
+
+#crm-consolidate-review textarea {
+    width: 100%;
+    min-width: 120px;
+    color: FieldText;
+    background: Field;
+    resize: vertical;
+}
+
+#crm-consolidate-review button,
+#crm-splitter-choice button {
+    margin: 0 8px 6px 0;
+}
+
+#crm-consolidate-review-draft {
+    margin-left: 8px;
+}

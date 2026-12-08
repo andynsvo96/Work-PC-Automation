@@ -7,7 +7,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
@@ -90,7 +90,8 @@ class OrderQolBrowserTests(unittest.TestCase):
         for name in ("all-tabs.css", "order-qol.css", "dark-mode.css", "element-picker.css"):
             self.driver.execute_script("const style = document.createElement('style'); style.textContent = arguments[0]; document.head.append(style);",
                                        (EXTENSION / name).read_text(encoding="utf-8"))
-        scripts = (["order-sections.js", "stock-issue-reachout.js", "content.js", "element-picker.js", "order-element-picker.js"] if automation else []) + [
+        scripts = (["order-sections.js", "stock-issue-reachout.js", "consolidate-review-model.js",
+                    "consolidate-review-dialog.js", "content.js", "element-picker.js", "order-element-picker.js"] if automation else []) + [
             "all-tabs-model.js", "all-tabs.js", "order-all-batch.js", "order-all.js", "order-edit-previews.js",
             "all-orders-page.js", "order-quick-edits.js",
         ]
@@ -935,6 +936,113 @@ class OrderQolBrowserTests(unittest.TestCase):
                          [("product_separator", "1234567", ""), ("copyright_reachout", "1234567", "Protected artwork")])
         self.assertTrue(all(button.is_enabled() for button in self.driver.find_elements(By.CSS_SELECTOR, '[data-crm-order-process-trigger="true"]')))
         self.assertEqual(self.driver.execute_script("return nativeCalls;"), [])
+
+    def test_splitter_consolidator_cancels_or_queues_splitter(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 6)
+        manual = wait.until(lambda d: d.find_element(By.ID, "crm-order-manual-process-button"))
+        manual.click()
+        menu_item = self.driver.find_element(By.CSS_SELECTOR, '[data-crm-order-automation="splitter_consolidator"]')
+        self.assertEqual(menu_item.text, "Splitter/Consildator")
+        menu_item.click()
+        dialog = self.driver.find_element(By.ID, "crm-splitter-choice")
+        self.assertEqual(self.driver.execute_script("return queueCalls;"), [])
+        dialog.find_element(By.XPATH, './/button[text()="Cancel"]').click()
+        wait.until(lambda d: not d.find_elements(By.ID, "crm-splitter-choice"))
+        self.assertEqual(self.driver.execute_script("return queueCalls;"), [])
+
+        manual.click()
+        menu_item.click()
+        self.driver.find_element(By.CSS_SELECTOR, '#crm-splitter-choice [data-crm-order-automation="auto_splitter"]').click()
+        wait.until(lambda d: d.execute_script("return queueCalls.length;") == 1)
+        call = self.driver.execute_script("return queueCalls[0];")
+        self.assertEqual((call["automation"], call["orderId"]), ("auto_splitter", "1234567"))
+
+    def test_auto_consolidate_reviews_exact_names_without_reloading_or_editing_crm(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 6)
+        manual = wait.until(lambda d: d.find_element(By.ID, "crm-order-manual-process-button"))
+        manual.click()
+        self.driver.find_element(By.CSS_SELECTOR, '[data-crm-order-automation="splitter_consolidator"]').click()
+        self.assertEqual(self.driver.execute_script("return queueCalls;"), [])
+        self.driver.find_element(By.CSS_SELECTOR, '#crm-splitter-choice [data-crm-order-automation="auto_consolidate"]').click()
+        wait.until(lambda d: d.execute_script("return queueCalls.length;") == 1)
+        call = self.driver.execute_script("return queueCalls[0];")
+        self.assertEqual((call["automation"], call["orderId"]), ("auto_consolidate", "1234567"))
+        self.driver.execute_script("""
+          fixtureRuntime = {...fixtureRuntime, queued: false, lastSuccess: true,
+            currentStep: 'auto_consolidate', completedAt: new Date().toISOString(),
+            taskId: 'consolidate-fixture', draftAvailable: true, consolidationDraft: [
+              {design_number:'1', order_design_id:'101', item_description:'Jacket',
+               color:'Navy', size:'2XL', quantity:1, unit_price:'10.50',
+               studio_url:'https://www.rushordertees.com/design/?design=111',
+               name_suggestion:'Sam', review_status:'name_unconfirmed'},
+              {design_number:'2', order_design_id:'102', item_description:'Jacket',
+               color:'Green', size:'2XL', quantity:1, unit_price:'10.50',
+               studio_url:'https://www.rushordertees.com/design/?design=112',
+               name_suggestion:null, review_status:'name_needed'}
+            ]};
+        """)
+        wait.until(lambda d: d.find_element(By.ID, "crm-consolidate-review-draft")).click()
+        dialog = wait.until(lambda d: d.find_element(By.ID, "crm-consolidate-review"))
+        show = dialog.find_element(By.XPATH, './/button[text()="Show confirmed roster"]')
+        copy = dialog.find_element(By.XPATH, './/button[text()="Copy roster"]')
+        names = dialog.find_elements(By.CSS_SELECTOR, "form tbody textarea")
+        checks = dialog.find_elements(By.CSS_SELECTOR, 'input[type="checkbox"]')
+        self.assertEqual(names[0].get_attribute("value"), "Sam")
+        self.assertFalse(checks[1].is_enabled())
+        checks[0].click()
+        self.assertFalse(show.is_enabled())
+        self.assertFalse(copy.is_enabled())
+        names[1].send_keys("Sam")
+        checks[1].click()
+        show.click()
+        roster = self.driver.execute_script(
+            "return JSON.parse(document.querySelector('textarea[aria-label=\"Confirmed roster\"]').value);"
+        )
+        self.assertEqual([(row["name"], row["color"], row["size"]) for row in roster],
+                         [("Sam", "Navy", "2XL"), ("Sam", "Green", "2XL")])
+        self.driver.execute_script("""
+          Object.defineProperty(navigator, 'clipboard', {
+            configurable: true, value: {writeText: async text => { window.copiedRoster = JSON.parse(text); }}
+          });
+        """)
+        copy.click()
+        self.assertEqual(wait.until(lambda d: d.execute_script("return window.copiedRoster || null;")), roster)
+        dialog.find_element(By.CSS_SELECTOR, "details summary").click()
+        quantities = dialog.find_elements(By.CSS_SELECTOR, "details tbody tr")
+        self.assertEqual([[cell.text for cell in row.find_elements(By.TAG_NAME, "td")][1:5] for row in quantities],
+                         [["Navy", "2XL", "1", "$10.50"], ["Green", "2XL", "1", "$10.50"]])
+        self.assertEqual(self.driver.execute_script("return nativeCalls;"), [])
+        self.assertIsNone(self.driver.execute_script("return sessionStorage.getItem('crm-order-process-active:1234567');"))
+
+    def test_auto_consolidate_selects_matching_artwork_position_and_respects_overlays(self):
+        from workers.crm_auto_consolidate import SELECTED_TEXT_SCRIPT
+        from workers.crm_studio_text_target import MATCH_REFERENCE, RECORD_REFERENCE, select_reference_position
+
+        def studio(width):
+            markup = f"""<canvas width="{width}" height="{width}"></canvas><section hidden>
+              <h2>Edit Your Text</h2><textarea placeholder="Begin Typing...">Example  Name</textarea>
+              </section><script>
+              document.querySelector('canvas').onclick = () => document.querySelector('section').hidden = false;
+              </script>"""
+            self.driver.get("data:text/html;charset=utf-8," + quote(markup))
+
+        studio(300)
+        self.driver.execute_script(RECORD_REFERENCE)
+        self.driver.find_element(By.TAG_NAME, "canvas").click()
+        reference = self.driver.execute_script("return window.__crmConsolidateTarget;")
+        self.assertEqual(reference["tag"], "canvas")
+
+        studio(400)
+        self.assertTrue(select_reference_position(self.driver, reference, lambda browser: True))
+        self.assertEqual(self.driver.execute_script(SELECTED_TEXT_SCRIPT), "Example  Name")
+        self.driver.execute_script("""
+            const overlay = document.createElement('div');
+            Object.assign(overlay.style, {position:'fixed', inset:0});
+            document.body.append(overlay);
+        """)
+        self.assertIsNone(self.driver.execute_script(MATCH_REFERENCE, reference))
 
     def test_sending_one_automation_leaves_other_actions_available_and_blocks_double_clicks(self):
         self.show()

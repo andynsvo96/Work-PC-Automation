@@ -13,6 +13,19 @@ Preferences are stored locally in that Chrome profile and survive extension relo
 
 After extension updates, reload the extension at `chrome://extensions` and refresh open CRM order/list and Salesforce pages. Updates that also change the local Automation app require an app restart as noted below.
 
+### Auto-Consolidate draft
+
+From a saved CRM order, open **Manual Process > Splitter/Consildator**. Choose
+**Splitter** to queue Auto Splitter or **Consolidator** to prepare a roster draft.
+For a roster draft, select the personalization lettering in the worker's first Design Studio
+proof. The worker reads the actual text field and uses that position on
+comparable designs. Once the scan finishes, **Review roster** shows each
+garment's source design, size, color, price, and editable name. Confirm the
+names to view or copy the confirmed roster as JSON.
+
+Restart the local Automation app, reload the extension at `chrome://extensions`,
+and refresh the order page to load the draft and review controls.
+
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
 ## Artwork approval and Sales Reviewed shortcuts - 1.8.65
@@ -1636,7 +1649,7 @@ extension permission is needed. QGT spreadsheet support is unchanged.
 
 The extension checks `http://127.0.0.1:5123/api/extension/bridge/status` when its popup opens, so it can confirm the local Automation app is running. It never asks for, reads, or stores the Automation app PIN. The control bridge accepts only loopback Chrome-extension requests.
 
-The **Manual Process** menu beside **Send Invoice** lets you choose one automation for the open order: Address Validator, Product Separator, Auto Splitter, Order Goods, Shipping Bypasser, Push Back, or Extra Print Areas. Cancel, Reachout, and Stock Issue provide their own workflow menus. Each request targets only the current order and enters the local Automation queue, waiting for any active task. The order page shows queued, working, and review status beside Manual Process and refreshes after a task started from that page completes.
+The **Manual Process** menu beside **Send Invoice** provides **Address Validator**, **Product Separator**, **Splitter/Consildator**, **Order Goods**, **Shipping Bypasser**, **Push Back**, and **Extra Print Areas** for the open order. Cancel, Reachout, and Stock Issue provide their own workflow menus. Each request targets only the current order and enters the local Automation queue, waiting for any active task. The order page shows queued, working, and review status beside Manual Process and refreshes after tasks that change the order.
 
 Selecting **Shipping Bypasser** from **Manual Process** is an explicit approval to use SanMar stock without the normal 10-piece per-size safety buffer. It still stops when SanMar has fewer units than the order requires. List-driven Shipping Bypasser runs retain the 10-piece buffer.
 
