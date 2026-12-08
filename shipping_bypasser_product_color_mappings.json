@@ -770,6 +770,11 @@
           "sanmar_color_id": "Kaffa Coffee"
         }
       ]
+    },
+    {
+      "crm_product_id": "258R",
+      "sanmar_product_id": "258",
+      "colors": []
     }
   ]
 }
