@@ -91,8 +91,35 @@ var CRMOrderScanReader = (() => {
     return rows.length && rows.every(Boolean) ? rows : null;
   }
 
-  function stockProducts() {
-    const ctx = context();
+  function orderedStockTabs(resource) {
+    const inventories = new Map();
+    for (const node of document.querySelectorAll("#order-design-details [order-inventory]")) {
+      try {
+        let owner = window.angular.element(node).isolateScope?.();
+        if (!owner) {
+          const control = node.querySelector('button[ng-click="orderGoods(provider);"]') || node;
+          let scope = window.angular.element(control).scope();
+          for (let hops = 0; scope && hops < 12; scope = scope.$parent, hops++) {
+            if (Object.hasOwn(scope, "orderGoods") && typeof scope.orderGoods === "function") {
+              owner = scope;
+              break;
+            }
+          }
+        }
+        const design = owner?.design?.();
+        if (!design || owner.order?.()?.getResource?.() !== resource) continue;
+        const automatic = owner.providers?.filter(provider => provider?.id === null) || [];
+        const [provider] = automatic;
+        const ordered = automatic.length === 1 && Number(owner.itemCount) > 0 &&
+          (provider.goodsPreviouslyOrdered === true || provider.stockOrdered === true ||
+            (provider.allStockOrdered === true && !provider.forceDisplay));
+        inventories.set(design, !inventories.has(design) && ordered);
+      } catch (_) { /* An unreadable inventory scope cannot confirm purchased stock. */ }
+    }
+    return resource.designs.flatMap((design, index) => inventories.get(design) === true ? [index + 1] : []);
+  }
+
+  function stockProductDetails(ctx) {
     const products = [];
     const ids = new Set();
     const tabs = [];
@@ -146,7 +173,13 @@ var CRMOrderScanReader = (() => {
       tabs.push({ tab_number: tabNumber, quantity: tabQuantity });
     }
     if (!tabs.length) throw new Error("No available design tabs were found on this order.");
-    return { order_id: ctx.orderId, tabs, products };
+    return { tabs, products };
+  }
+
+  function stockProducts() {
+    const ctx = context();
+    const orderedTabs = orderedStockTabs(ctx.resource);
+    return { order_id: ctx.orderId, ordered_tabs: orderedTabs, ...(stockProductDetails(ctx) || { products: null }) };
   }
 
   function stockDueDate() {

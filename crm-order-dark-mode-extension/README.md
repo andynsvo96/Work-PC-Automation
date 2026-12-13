@@ -1539,7 +1539,13 @@ refresh open CRM orders to load the new preview.
 **Stock Issue** opens a popup on the current order. Check any combination of
 **Extension Required**, **Suggest Different Color**, **Suggest Different Size**,
 **Suggest Different Item**, and **Stock Swap**. Select the affected order sizes
-for each product and color and enter the proposed resolution. A size assigned
+for each product and color and enter the proposed resolution. The size pickers
+hide designs whose CRM inventory confirms stock is already ordered. If a
+product also appears on a design that still needs stock, that design's sizes
+remain selectable. Reload CRM Order Assistant at `chrome://extensions` and
+refresh the CRM order page. The Automation app can stay running.
+
+A size assigned
 to one issue is disabled in the other sections for that product and color.
 Clear its assignment to make it selectable again.
 

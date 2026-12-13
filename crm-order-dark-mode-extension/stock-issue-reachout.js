@@ -500,7 +500,7 @@ function showStockIssueReachout(triggerButton, statusButton) {
   sections.values().next().value.toggle.focus();
   void scanAllStockIssueProducts(() => {}, () => currentOrderId() === orderId).then(result => {
     products = result;
-    if (!result.length) productError = "No positive-quantity products were found on this order.";
+    if (!result.length) productError = "No products are available for stock issue selection on this order.";
   }).catch(error => {
     productError = error.message || "The order’s products could not be read.";
   }).finally(() => {

@@ -879,11 +879,15 @@ async function scanAllStockIssueProducts(onProgress = () => {}, current = () => 
   onProgress('Reading loaded order products…');
   const loaded = await readStockIssueSnapshot("products");
   if (!current()) return [];
-  if (loaded !== null) {
-    const orderId = `${location.pathname}${location.hash}`.match(/\/order\/(\d{7})\b/)?.[1];
+  const orderId = `${location.pathname}${location.hash}`.match(/\/order\/(\d{7})\b/)?.[1];
+  if (!loaded || !/^\d{7}$/.test(loaded.order_id) || (orderId && loaded.order_id !== orderId) ||
+      !Array.isArray(loaded.ordered_tabs)) {
+    throw new Error('Could not verify the loaded order for stock selection. Refresh the order and try again.');
+  }
+  const orderedTabs = new Set(loaded.ordered_tabs);
+  if (loaded.products !== null) {
     const tabs = visibleStockIssueDesignTabs();
-    if (!loaded || !/^\d{7}$/.test(loaded.order_id) || (orderId && loaded.order_id !== orderId) ||
-        !Array.isArray(loaded.tabs) || !Array.isArray(loaded.products) ||
+    if (!Array.isArray(loaded.tabs) || !Array.isArray(loaded.products) ||
         loaded.tabs.length !== tabs.length || loaded.tabs.some(tab =>
           !tabs.some(visible => visible.tabNumber === tab.tab_number && visible.quantity === tab.quantity))) {
       throw new Error('The order tabs or quantities are still updating. Wait for the order to finish loading and try again.');
@@ -893,7 +897,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}, current = () => 
     if (JSON.stringify(after) !== JSON.stringify(loaded)) {
       throw new Error('The order products changed during the scan. Refresh the order and try again.');
     }
-    return deduplicateStockIssueProducts(loaded.products);
+    return deduplicateStockIssueProducts(loaded.products.filter(product => !orderedTabs.has(product.tab_number)));
   }
   // Older/unavailable product fields retain the visible scan. Never treat a
   // partial resource as a complete list or silently omit an unreadable item.
@@ -911,6 +915,7 @@ async function scanAllStockIssueProducts(onProgress = () => {}, current = () => 
     for (let index = 0; index < tabs.length; index += 1) {
       if (!current()) return [];
       const tabNumber = tabs[index].tabNumber;
+      if (orderedTabs.has(tabNumber)) continue;
       onProgress(`Scanning design tab ${index + 1} of ${tabs.length}…`);
       if (initialTabs.length) {
         clickStockIssueDesignTab(tabNumber);
