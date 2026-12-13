@@ -3,7 +3,7 @@ export const CRM_ORIGIN = "https://crm2.legacy.printfly.com";
 export const SESSION_PREFIX = "crm-all-orders:";
 export const noteKinds = ["sales", "production", "art"];
 export const dateLabels = { due: "Due Date", production: "Production Date" };
-export const closedEditorStatuses = ["saved", "verified", "canceled", "skipped"];
+export const closedEditorStatuses = ["saved", "verified", "canceled", "skipped", "stock-closed"];
 export const ownsUnfinishedEditor = order => Boolean(order.original || order.expected) && !closedEditorStatuses.includes(order.status);
 export const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
 export const key = value => clean(value).toLowerCase();
@@ -54,7 +54,7 @@ export function hasChanges(draft) {
 }
 
 export function canChangeOrderSelection(state, order, selected) {
-  if (state.busy || !order) return false;
+  if (state.busy || !order || order.status === "stock-closed") return false;
   return state.phase === "scanned" || (order.selected && selected === false &&
     ["prepared", "previewed", "applied", "review"].includes(state.phase));
 }

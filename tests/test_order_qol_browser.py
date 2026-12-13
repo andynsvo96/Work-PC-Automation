@@ -653,7 +653,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         result = self.stock_action("order", targets=read['targets'])
         self.assertTrue(result['success'], result)
         self.assertEqual(result['phase'], 'confirmed')
-        self.assertEqual(self.driver.execute_script("return [nativeCalls,nativeReloads,queueCalls];"), [['100'], 1, []])
+        self.assertEqual(self.driver.execute_script("return [nativeCalls,nativeReloads,queueCalls];"), [['100'], 0, []])
         inspected = self.stock_action("inspect")
         self.assertEqual(inspected['targets'], [])
         self.assertEqual([entry['id'] for entry in inspected['confirmed']], ['100'])
@@ -840,7 +840,12 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("inventoryService.orderGoodsSupplynet=()=>Promise.reject(Error('Lost response'));")
         result = self.stock_action("order", targets=read['targets'])
         self.assertEqual(result['phase'], 'review')
-        self.assertIn("previous stock request needs review", self.stock_action("inspect")['skipReason'])
+        inspected = self.stock_action("inspect")
+        self.assertEqual(inspected['targets'], [])
+        self.assertEqual([entry['id'] for entry in inspected['reviews']], ['102'])
+        retry = self.stock_action("order", targets=read['targets'])
+        self.assertTrue(retry['notSubmitted'])
+        self.assertIn("unconfirmed stock request", retry['message'])
 
     def edit(self):
         self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").click()

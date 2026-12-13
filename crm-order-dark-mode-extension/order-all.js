@@ -106,19 +106,18 @@
   function pendingDraftOrDialog(ctx) {
     return ["addSalesNotes", "addProductionNotes", "addArtNotes"].some(name => String(ctx.resource[name] || "").trim()) ||
       Boolean(window.__crmAllTabsHasPendingChanges?.()) ||
-      [...document.querySelectorAll('.modal, [role="dialog"], .ngdialog-content')].some(node =>
+      [...document.querySelectorAll('.modal, [role="dialog"], [role="alertdialog"], .modal-dialog, .modal-content, .ngdialog-content')].some(node =>
         node.getClientRects().length && getComputedStyle(node).visibility !== "hidden");
   }
 
   function stockSkipReason(ctx) {
     if (ctx.scope.editMode) return "In Edit Order; stock was skipped.";
     if (ctx.scope.transfersOnly) return "Transfers-only order; stock was skipped.";
-    if (ctx.scope.saving || ctx.scope.savingOrder || ctx.scope.fileUploading || pendingDraftOrDialog(ctx)) {
+    if (ctx.scope.saving || ctx.scope.savingOrder || ctx.scope.fileUploading || ctx.scope.isGettingShippingMethods?.() || pendingDraftOrDialog(ctx)) {
       return "This order has pending edits, a dialog, or a native action in progress. Resolve it in CRM first.";
     }
     if (inFlight || inventoryBusy(ctx) || priorAutomationPending(ctx.id)) return "Another stock request may still be active. Review it in CRM first.";
     if (receiptReadError) return message || "Could not read the previous stock request. Check CRM stock before ordering again.";
-    if (receipt?.entries.some(entry => ["submitted", "review"].includes(entry.state))) return "A previous stock request needs review. Check this order's stock in CRM before retrying from its order page.";
     return "";
   }
 
@@ -127,13 +126,16 @@
     if (!ctx || ctx.id !== id) return null;
     loadReceipt(ctx);
     const skipReason = stockSkipReason(ctx);
-    return { success: true, adapterVersion: 1, orderId: ctx.id, skipReason,
-      reviewRequired: receiptReadError || Boolean(receipt?.entries.some(entry => ["submitted", "review"].includes(entry.state))),
+    const reviews = batch.windowReviews(receipt);
+    return { success: true, adapterVersion: 2, orderId: ctx.id, skipReason,
+      reviewRequired: receiptReadError, reviews,
       confirmed: [...(receipt?.history || []), ...(receipt?.entries || []).filter(entry => entry.state === "confirmed")]
         .map(({ id, fingerprint }) => ({ id, fingerprint })),
       designs: (ctx.resource.designs || []).filter(design => design && String(design.crudAction || "").trim().toLowerCase() !== "d")
         .map(design => ({ id: String(design.id), fingerprint: batch.fingerprint(design) })),
-      targets: skipReason ? [] : batch.retryable(receipt, targets(ctx, true)).map(({ id, tab, fingerprint }) => ({ id, tab, fingerprint })) };
+      targets: skipReason ? [] : batch.retryable(receipt, targets(ctx, true))
+        .filter(target => !reviews.some(entry => entry.id === target.id))
+        .map(({ id, tab, fingerprint }) => ({ id, tab, fingerprint })) };
   }
 
   function priorAutomationPending(id) {
@@ -184,7 +186,9 @@
       if (!Array.isArray(command.targets) || !command.targets.length || new Set(command.targets.map(target => target.id)).size !== command.targets.length) {
         throw Error("The stock tabs could not be identified uniquely. Scan this window again.");
       }
+      const reviews = batch.windowReviews(receipt);
       selected = command.targets.map(expected => {
+        if (reviews.some(entry => entry.id === expected.id)) throw Error("This product tab has an unconfirmed stock request. Review it in CRM first.");
         const target = selected.find(target => target.id === expected.id && target.fingerprint === expected.fingerprint);
         if (!target) throw Error("Stock changed after this window was read. Review this order before ordering again.");
         return target;
@@ -220,7 +224,7 @@
         },
         changed() { sync(); }
       });
-      if (record.phase === "confirmed" && orderId() === ctx.id && !ctx.scope.editMode) {
+      if (!fromWindow && record.phase === "confirmed" && orderId() === ctx.id && !ctx.scope.editMode) {
         // Use one refresh after all native requests finish, rather than the
         // separate five-second reload scheduled by each individual button.
         setTimeout(() => { if (orderId() === ctx.id && !ctx.scope.editMode && !pendingDraftOrDialog(ctx)) window.location.reload(); }, 1500);
@@ -231,7 +235,7 @@
       message = "Could not record the stock requests. Check CRM stock before trying again.";
       if (fromWindow) return { success: false, orderId: ctx.id, notSubmitted, message };
     } finally { inFlight = false; sync(); }
-    if (fromWindow) return { success: true, adapterVersion: 1, orderId: ctx.id, phase: record.phase,
+    if (fromWindow) return { success: true, adapterVersion: 2, orderId: ctx.id, phase: record.phase,
       entries: record.entries.map(({ id, tab, fingerprint, state, message }) => ({ id, tab, fingerprint, state, message })) };
   }
 

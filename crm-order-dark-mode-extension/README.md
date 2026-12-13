@@ -28,6 +28,24 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Window ordering and bulk date edits - 1.8.66
+
+**Order All in Window** shows stock results on the existing order rows. Once
+CRM confirms every submitted product tab for an order, the extension closes
+its order tabs in that window if they are still safe to close. **Rescan** removes
+the closed orders so you can work on the remaining tabs.
+
+**Scan** refreshes an order once when its CRM frame is missing or ambiguous
+and the page can be refreshed safely. **Apply changes** unchecks each order that
+fails validation or applying and continues with the remaining selections. The
+excluded order stays open for review. During a date change, the extension
+clicks **OK** on CRM's **Ground Shipping is not available for this date**
+warning. Other dialogs still require review. Use **Save All** to save the
+included edits.
+
+Resolve open edits, reload CRM Order Assistant at `chrome://extensions`, and
+refresh the open CRM order pages. The local Automation app can stay running.
+
 ## Artwork approval and Sales Reviewed shortcuts - 1.8.65
 
 In the order view, check or uncheck **Artwork Auto Approved?** beside **YES**
@@ -296,9 +314,10 @@ and refresh the CRM order tabs. The local Automation app can stay running.
 In **All Orders editor**, **Apply changes** gives CRM up to two minutes per
 order to finish the shipping check triggered by a bulk date change. Orders that
 reach the limit stay pending with their unsaved edits in place. Select **Recheck
-orders** to check those same open editors again. It reads the current CRM state
-without reapplying the draft, saving, or refreshing tabs. Once all included
-orders finish applying, review any CRM dialogs and use **Save All**.
+orders** to check those same open editors and acknowledge the ground-shipping
+warning if it appears. Rechecking leaves the draft in the editor. Once all
+included orders finish applying, review any remaining CRM dialogs and use
+**Save All**.
 
 After resolving open edits, reload CRM Order Assistant at `chrome://extensions`
 and refresh the CRM order tabs. The local Automation app can stay running.
@@ -491,9 +510,9 @@ click a blue date button to clear its staged date. Click it again to reopen the
 calendar.
 
 Production Date must fall before the order's Due Date. If a production change
-would land on or after its Due Date, **Apply changes** identifies the order and
-shows its Due Date. Choose an earlier production date, stage a later Due Date
-in the same batch, or exclude the conflicting order.
+would land on or after its Due Date, **Apply changes** unchecks the order and
+shows its Due Date. Stage a later Due Date in the same batch if you want the
+order included before applying.
 
 Choose **Apply changes** to start date updates across the affected orders
 together. **Save All** becomes available after all CRM shipping checks finish.
@@ -501,9 +520,9 @@ The Production Date field works even when CRM renders its calendar elsewhere
 on the page. CRM clears Production Date when Due Date changes, so the editor
 selects each order's original production date again if it fits the new date
 range. If CRM's calendar disallows that production date, choose a new Production
-Date before applying. CRM may
-recalculate shipping and open a dialog. Review any dialogs on the order pages,
-then choose **Save All**. The batch closes its unchanged editors and saves
+Date before applying. CRM may recalculate shipping and show a warning. The
+extension acknowledges the ground-shipping warning. Review any remaining
+dialogs on the order pages, then choose **Save All**. The batch closes its unchanged editors and saves
 orders with pending changes. Shared print-area and note edits still apply to
 included orders whose dates already meet the selected minimum. The editor
 checks the dates on each saved page.
@@ -652,21 +671,24 @@ action, including a purchase that finishes while the window is being read.
 The action uses the same native **Order Goods** requests and stock fingerprints
 as the order page's **Order All**. All eligible requests start without waiting
 for another order to finish. Locked, disabled, removed, manual-order, Add Box,
-and already ordered stock are excluded. Results list each order and product tab.
-An order with all requests confirmed schedules one refresh of its chosen tab;
-that refresh is skipped if editing, draft notes, or a dialog appears. Duplicate
-tabs are not refreshed. Failed or uncertain requests are never retried
-automatically. Review the affected stock in CRM before any manual retry.
+and already ordered stock are excluded. Stock results appear on the order rows,
+including product-tab details for requests that need review. All matching tabs
+for a fully confirmed order close in the source window after the result is
+recorded. If a tab changes, moves, or gains a draft or dialog, the order stays
+open. Failed or uncertain requests stay open for review. **Rescan** removes
+the closed orders from the list.
 
 Submission intents and confirmations are retained in extension session storage,
 as well as the existing order-page receipts. Confirmed, unchanged stock is
 excluded even if a later click chooses a stale duplicate tab or another window.
-Newly added sizes or quantities can be ordered when CRM exposes an eligible
-control. Interrupted or uncertain window requests remain blocked from subsequent
-window batches for the Chrome extension session; resolve any retry on the order
-page after checking CRM. Closing/reopening the popup preserves results and does
-not cancel an initiated operation. An interrupted service worker never resumes
-stock requests. The action requires no local Automation app or queue.
+Newly eligible product tabs can be ordered. An explicit **No purchase plan**
+response allows a new manual **Order All in Window** request after correcting
+the order. An interrupted or unconfirmed request still protects the affected
+design from another window submission. Check that design in CRM before retrying
+from its order page. Other eligible designs can proceed. Closing and reopening
+the popup preserves results while an initiated operation continues. An
+interrupted service worker never resumes stock requests. The action requires
+no local Automation app or queue.
 
 Reload **CRM Order Assistant 1.8.8** at `chrome://extensions` and refresh open CRM
 order pages. No app restart or new permission is needed. Offline checks:
@@ -704,8 +726,9 @@ permission is required.
 
 ## Exclude orders during batch editing - 1.8.6
 
-Uncheck an included order while editing to continue with the other orders. This
-also works after an Apply validation conflict, a blocked rescan, or a conflict
+Uncheck an included order while editing to continue with the other orders.
+**Apply changes** automatically unchecks orders with validation or apply
+errors. You can also uncheck orders after a blocked rescan or a conflict
 detected before Save All starts. The shared draft stays intact, and print-area
 cards and counts update to include only the remaining orders. Apply validates
 those orders again; Save All and Cancel unsaved edits also skip excluded orders.

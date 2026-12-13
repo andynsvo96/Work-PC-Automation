@@ -393,6 +393,30 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.find_element(By.ID, button_id).click()
         self.wait.until(lambda d: text in d.find_element(By.ID, "orders-status").text)
 
+    def test_popup_rescan_recovers_missing_frame_and_preserves_native_edits(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.popup()
+        self.wait.until(lambda d: "2 of 2 orders included" in d.find_element(By.ID, "orders-count").text)
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("""
+          for (const id of [1, 2]) document.getElementById('tab-'+id).contentWindow.CRMAllOrdersPage = null;
+          const edited = document.getElementById('tab-2').contentWindow;
+          edited.fixtureScope.$apply(() => {
+            edited.fixtureScope.editModeOn();
+            edited.fixtureResource.addSalesNotes = 'Keep manual draft';
+          });
+        """)
+        self.popup()
+        self.driver.find_element(By.ID, "orders-scan").click()
+        self.wait.until(lambda d: "1 of 2 orders included" in d.find_element(By.ID, "orders-count").text)
+        self.assertIn("Check for unsaved edits", self.driver.find_element(By.CSS_SELECTOR, ".order-row.error").text)
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("""
+          return [fixtureTabs.find(tab => tab.id === 1).doc, fixtureTabs.find(tab => tab.id === 2).doc,
+            document.getElementById('tab-2').contentWindow.fixtureResource.addSalesNotes];
+        """), ["doc-1-reload", "doc-2", "Keep manual draft"])
+
     def test_popup_starts_production_changes_together_and_waits_for_each_shipping_check(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
@@ -548,6 +572,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         self.wait.until(lambda d: d.execute_script("return fixtureController.states.get(11)?.draft.dates.production === '2026-12-03';"))
         self.driver.execute_script("""
+          document.getElementById('tab-1').contentWindow.fixtureDateWarning = 'ground';
           document.getElementById('tab-2').contentWindow.fixtureDateWarning = true;
           fixtureApi.tabs.reload = async () => { throw Error('Save All must not refresh any order'); };
           reopenPopup();
@@ -559,8 +584,11 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.click_wait("orders-save", "Review the listed CRM dialogs")
         self.driver.switch_to.default_content()
         self.assertEqual(self.driver.execute_script("""
-          return [1, 2].map(id => document.getElementById('tab-'+id).contentWindow.fixtureSaveCount);
-        """), [0, 0])
+          return [1, 2].map(id => {
+            const win = document.getElementById('tab-'+id).contentWindow;
+            return [win.fixtureSaveCount, win.fixtureWarningOKCount || 0, Boolean(win.document.querySelector('.modal'))];
+          });
+        """), [[0, 1, False], [0, 0, True]])
         self.driver.execute_script("document.getElementById('tab-2').contentDocument.querySelector('.modal').remove();")
         self.popup()
         self.click_wait("orders-save", "completed native Save Order")
@@ -591,10 +619,6 @@ class AllOrdersBrowserTests(unittest.TestCase):
             self.driver.find_element(By.ID, "orders-date-" + kind).click()
             self.driver.find_element(By.CSS_SELECTOR, f'[data-calendar-key="{date}"]').click()
 
-        Select(self.driver.find_element(By.ID, "orders-location-0")).select_by_visible_text("Front-Left Chest")
-        self.click_wait("orders-apply", "batch is blocked")
-        self.assertIn("Duplicate front-left chest on tabs 1", self.driver.find_element(By.ID, "orders-list").text)
-        Select(self.driver.find_element(By.ID, "orders-location-0")).select_by_value("")
         self.click_wait("orders-apply", "Changes are applied")
         self.click_wait("orders-save", "completed native Save Order")
         self.click_wait("orders-verify", "Current order pages checked")
@@ -610,7 +634,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.assertEqual(saved["designs"], original_designs)
         self.assertEqual((area_changes, date_changes), (0, ["due", "production"]))
 
-    def test_popup_blocks_due_date_conflict_then_skips_order_at_or_above_both_cutoffs(self):
+    def test_popup_unchecks_due_date_conflict_and_closes_unchanged_editor(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
         self.popup()
@@ -621,24 +645,12 @@ class AllOrdersBrowserTests(unittest.TestCase):
 
         self.driver.find_element(By.ID, "orders-date-production").click()
         day("2026-11-30").click()
-        self.click_wait("orders-apply", "batch is blocked")
+        self.click_wait("orders-apply", "1 order was unchecked for review")
         error = self.driver.find_element(By.CSS_SELECTOR, ".order-row.error")
         self.assertIn("#1000001", error.text)
         self.assertIn("has Due Date 2026-11-30. Move its Due Date after 2026-11-30", error.text)
-        self.driver.switch_to.default_content()
-        self.assertEqual(self.driver.execute_script("""
-          return [1, 2].map(id => document.getElementById('tab-'+id).contentWindow.fixtureDateChanges);
-        """), [[], []])
-
-        self.popup()
-        self.driver.find_element(By.ID, "orders-date-due").click()
-        cutoff = day("2026-12-02")
-        self.assertIn("current-date", cutoff.get_attribute("class"))
-        cutoff.click()
-        self.assertIn("new-date", self.driver.find_element(By.ID, "orders-date-due").get_attribute("class"))
-        self.click_wait("orders-apply", "Changes are applied")
-        self.click_wait("orders-save", "1 saved, 1 skipped")
-        self.click_wait("orders-verify", "Current order pages checked")
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000001"]').is_selected())
+        self.click_wait("orders-save", "0 saved, 1 skipped")
         self.driver.switch_to.default_content()
         self.assertEqual(self.driver.execute_script("""
           return [1, 2].map(id => {
@@ -646,7 +658,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
             return [win.fixtureResource.fulfillmentDate, win.fixtureResource.scheduledPrintDate,
               win.fixtureDateChanges, win.fixtureSaveCount, win.fixtureScope.editMode];
           });
-        """), [["2026-12-02", "2026-11-30", ["due", "production"], 1, False],
+        """), [["2026-11-30", "2026-11-29", [], 0, True],
                ["2026-12-02", "2026-12-01", [], 0, False]])
 
     def test_popup_fills_blank_production_after_later_due_date_is_staged(self):
@@ -665,8 +677,6 @@ class AllOrdersBrowserTests(unittest.TestCase):
         production = self.driver.find_element(By.CSS_SELECTOR, '[data-calendar-key="2026-12-01"]')
         self.assertIn("Current on #1000002", production.get_attribute("aria-label"))
         production.click()
-        self.click_wait("orders-apply", "batch is blocked")
-        self.assertIn("Due Date 2026-11-27", self.driver.find_element(By.CSS_SELECTOR, ".order-row.error").text)
         self.driver.find_element(By.ID, "orders-date-due").click()
         self.driver.find_element(By.CSS_SELECTOR, '[data-calendar-key="2026-12-02"]').click()
         self.click_wait("orders-apply", "Changes are applied")
@@ -687,17 +697,18 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.wait.until(lambda d: d.find_element(By.ID, "orders-count").text == "1 of 2 orders included")
         self.driver.find_element(By.ID, "orders-order-all").click()
         self.wait.until(lambda d: "2 ordered, 0 skipped, 0 need review" in d.find_element(By.ID, "orders-stock-status").text)
-        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".stock-row.confirmed")), 2)
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".order-row .stock-result.confirmed")), 2)
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".order-row")), 2)
         self.driver.save_screenshot(str(self.artifacts / "popup-window-stock.png"))
         self.driver.switch_to.default_content()
-        for tab, expected in ((1, ['100']), (2, ['100', '101']), (3, [])):
-            self.assertEqual(self.driver.execute_script("return document.getElementById('tab-'+arguments[0]).contentWindow.fixtureStockCalls;", tab), expected)
+        self.assertEqual(self.driver.execute_script("return fixtureClosedTabs.map(tab => [tab.id, tab.stockCalls]);"),
+                         [[1, ['100']], [2, ['100', '101']]])
+        self.assertEqual(self.driver.execute_script("return document.getElementById('tab-3').contentWindow.fixtureStockCalls;"), [])
         self.driver.execute_script("reopenPopup();")
         self.popup()
         self.assertIn("2 ordered", self.driver.find_element(By.ID, "orders-stock-status").text)
-        self.driver.find_element(By.ID, "orders-order-all").click()
-        self.wait.until(lambda d: "0 ordered, 2 skipped" in d.find_element(By.ID, "orders-stock-status").text)
-        self.assertEqual(self.driver.find_element(By.ID, "orders-count").text, "1 of 2 orders included")
+        self.click_wait("orders-scan", "0 unique CRM orders")
+        self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, ".order-row"), [])
 
     def test_popup_window_stock_preserves_native_edits_and_shared_note_drafts(self):
         self.driver.get(self.url + "/harness")
@@ -712,6 +723,25 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         for tab in (1, 2):
             self.assertEqual(self.driver.execute_script("const win=document.getElementById('tab-'+arguments[0]).contentWindow;return [win.fixtureScope.editMode,win.fixtureStockCalls,win.fixtureSaveCount];", tab), [True, [], 0])
+
+    def test_popup_window_stock_retries_a_rejected_design_after_rescan(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("document.getElementById('tab-2').contentWindow.fixtureNoPurchasePlanFor = '100';")
+        self.popup()
+        self.driver.find_element(By.ID, "orders-order-all").click()
+        self.wait.until(lambda d: "1 ordered, 0 skipped, 1 need review" in d.find_element(By.ID, "orders-stock-status").text)
+        self.assertIn("No purchase plan", self.driver.find_element(By.CSS_SELECTOR, ".order-row .stock-result.review").text)
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("delete document.getElementById('tab-2').contentWindow.fixtureNoPurchasePlanFor;")
+        self.popup()
+        self.click_wait("orders-scan", "1 unique CRM order")
+        self.assertEqual(len(self.driver.find_elements(By.CSS_SELECTOR, ".order-row")), 1)
+        self.driver.find_element(By.ID, "orders-order-all").click()
+        self.wait.until(lambda d: "1 ordered, 0 skipped, 0 need review" in d.find_element(By.ID, "orders-stock-status").text)
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("return fixtureClosedTabs.map(tab => [tab.id, tab.stockCalls]);"),
+                         [[1, ['100']], [2, ['100', '101', '100']]])
 
     def test_popup_complete_workflow_and_reopening_preserve_drafts_and_window_scope(self):
         self.driver.get(self.url + "/harness")
@@ -772,7 +802,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
         for tab in (1, 2):
             self.assertEqual(self.driver.execute_script("return document.getElementById('tab-'+arguments[0]).contentWindow.fixtureChangeCount;", tab), 0)
 
-    def test_popup_can_untick_a_conflict_after_a_failed_rescan_and_save_only_the_other_order(self):
+    def test_popup_auto_unchecks_a_conflict_and_preserves_its_manual_draft(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
         self.popup()
@@ -785,10 +815,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
           win.fixtureScope.$apply(()=>win.fixtureResource.addProductionNotes='Keep this manual conflict');
         """)
         self.popup()
-        self.click_wait("orders-apply", "batch is blocked")
-        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').is_enabled())
-        self.click_wait("orders-scan", "has unsaved edits")
-        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').click()
+        self.click_wait("orders-apply", "1 order was unchecked for review")
         self.wait.until(lambda d: d.find_element(By.ID, "orders-count").text == "1 of 2 orders included")
         self.assertEqual(self.driver.find_element(By.ID, "orders-note-sales").get_attribute("value"), "Save only included orders")
         self.assertNotIn("#1000002", self.driver.find_element(By.ID, "orders-areas").text)
@@ -797,7 +824,6 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.execute_script("reopenPopup();")
         self.popup()
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').is_selected())
-        self.click_wait("orders-apply", "Changes are applied")
         self.click_wait("orders-save", "completed native Save Order")
         self.driver.save_screenshot(str(self.artifacts / "popup-excluded-conflict.png"))
         self.driver.switch_to.default_content()
@@ -892,7 +918,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
         WebDriverWait(self.driver, 45).until(
             lambda d: d.execute_script("return fixtureController.states.get(11)?.phase === 'complete';")
         )
-        self.assertEqual(self.driver.execute_script("return fixtureTabs.filter(tab=>tab.windowId===11).map(tab=>tab.doc);"), ['doc-1', 'doc-2'])
+        self.assertEqual(self.driver.execute_script("return fixtureTabs.filter(tab=>tab.windowId===11 && tab.doc).map(tab=>tab.doc);"), ['doc-1', 'doc-2'])
         self.assertEqual(self.driver.execute_script("""
           return [1, 2].map(id => {
             const win = document.getElementById('tab-' + id).contentWindow;

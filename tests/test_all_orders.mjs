@@ -42,6 +42,15 @@ function fixture(options = {}) {
         const page = pages.get(id);
         assert.equal(page.editMode, false, "never refresh an unsaved editor");
         page.reloads++; page.doc += "-reload"; events.push(["reload", id]);
+        if (page.recoversOnReload) page.missingFrame = false;
+      },
+      async remove(ids) {
+        for (const id of ids) {
+          const page = pages.get(id);
+          assert.ok(Object.values(storage).some(state => state.stockReceipts?.some(entry =>
+            entry.orderId === page.orderId && entry.state === "confirmed")), "record confirmation before closing tabs");
+          pages.delete(id); events.push(["close", id]);
+        }
       }
     },
     scripting: { async executeScript({ target, world, args: [command], func }) {
@@ -49,6 +58,9 @@ function fixture(options = {}) {
       assert.equal(typeof func, "function");
       const page = pages.get(target.tabId);
       if (target.documentIds) assert.deepEqual(target.documentIds, [page.doc]);
+      if (func.name === "canRefreshOrderPage") {
+        return [{ frameId: 0, documentId: page.doc, result: !page.editMode && !page.unsafeReload && !page.ambiguous }];
+      }
       if (func.toString().includes("CRMOrderAllPage")) {
         events.push(["stock-" + command.op, page.id]);
         const skipReason = page.editMode ? "In Edit Order; stock was skipped." : page.stockSkipReason || "";
@@ -63,16 +75,16 @@ function fixture(options = {}) {
           }
           page.stockCalls = (page.stockCalls || 0) + 1;
         }
-        const result = { success: true, adapterVersion: 1, orderId: page.orderId, skipReason, targets, confirmed: page.stockConfirmed || [],
+        const result = { success: true, adapterVersion: 2, orderId: page.orderId, skipReason, targets, confirmed: page.stockConfirmed || [],
           designs: (page.stockDesigns || targets).map(({ id, fingerprint }) => ({ id, fingerprint })),
           phase: page.stockFailure ? "review" : "confirmed", entries: command.targets?.map(target => ({ ...target,
-            state: page.stockFailure && target.tab === 1 ? "review" : "confirmed", message: page.stockFailure && target.tab === 1 ? "No stock available" : "CRM confirmed stock ordered." })) };
+            state: page.stockFailure && target.tab === 1 ? "review" : "confirmed", message: page.stockFailure && target.tab === 1 ? page.stockFailureMessage || "No confirmed CRM response." : "CRM confirmed stock ordered." })) };
         const reply = { frameId: page.frameId || 0, documentId: page.doc, result: page.stockAdapterMissing ? null : result };
         return page.ambiguous && target.allFrames ? [reply, { ...reply, frameId: 9 }] : [reply];
       }
       events.push([command.op, page.id]);
       let result;
-      if (command.op === "inspect") result = { success: true, adapterVersion: page.legacy ? 8 : 9, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
+      if (command.op === "inspect" && !page.missingFrame) result = { success: true, adapterVersion: page.legacy ? 9 : 10, orderId: page.orderId, editMode: page.editMode, pending: false, busy: !!page.savePending, snapshot: page.snapshot };
       if (command.op === "begin") {
         if (page.beginWait) await page.beginWait;
         if (page.failBegin) throw Error("Edit unavailable");
@@ -83,6 +95,7 @@ function fixture(options = {}) {
         result = { success: true, summary: { changed: 1, added: 0, removed: 0, tabs: [1], notes: Object.keys(command.draft.notes).filter(kind => command.draft.notes[kind]) } };
       }
       if (command.op === "apply") {
+        if (page.failApply) throw Error("CRM rejected the change");
         page.applied = true;
         page.expected = { orderId: page.orderId, notes: command.draft.notes };
       }
@@ -194,38 +207,48 @@ test("all native saves start before waiting for any order, with every intent rec
   assert.ok([...f.pages.values()].every(page => !page.reloads));
 });
 
-test("one conflict blocks the entire batch before mutation", async () => {
+test("all validation conflicts are unchecked before entering any native apply", async () => {
   const f = fixture(); await f.run("scan"); await f.run("prepare"); await f.draft();
-  f.pages.get(2).failPreview = true;
+  f.pages.get(1).failPreview = f.pages.get(2).failPreview = true;
   const state = await f.run("apply");
-  assert.equal(state.phase, "prepared");
+  assert.equal(state.phase, "review");
+  assert.ok(state.orders.every(order => !order.selected));
   assert.match(state.orders[1].message, /Duplicate/);
   assert.equal(f.events.filter(([op]) => ["apply", "save"].includes(op)).length, 0);
 });
 
-test("excluding a validation conflict retains the draft and only applies and saves the remaining orders", async () => {
+test("a validation conflict is unchecked and the remaining orders apply and save", async () => {
   const f = fixture(); await f.run("scan"); await f.run("prepare"); await f.draft();
   f.pages.get(2).failPreview = true;
-  const blocked = await f.run("apply");
+  const state = await f.run("apply");
   const before = f.events.length;
-  const state = await f.request("select", { orderId: "1000002", selected: false });
-  assert.equal(f.events.length, before, "exclusion must not touch a native editor");
-  assert.equal(state.phase, "prepared");
-  assert.equal(state.validationError, false);
-  assert.deepEqual(state.draft, blocked.draft);
+  assert.equal(state.phase, "applied");
+  assert.equal(state.orders[1].validationError, true);
+  assert.equal(state.draft.notes.sales, "Shared note");
   assert.deepEqual(editorGroups(state.orders)[0].targets.map(target => target.orderId), ["1000001"]);
-  assert.ok(state.orders.every(order => !order.preview));
   const restarted = new AllOrdersController(f.api);
   const restored = await f.request("get", {}, restarted);
   assert.equal(restored.orders[1].selected, false);
-  assert.deepEqual(restored.draft, blocked.draft);
-  assert.equal((await f.run("apply", {}, restarted)).phase, "applied");
+  assert.deepEqual(restored.draft, state.draft);
   assert.equal((await f.run("save", {}, restarted)).phase, "complete");
   assert.equal(f.pages.get(1).saved, 1);
   assert.equal(f.pages.get(2).applied, undefined);
   assert.equal(f.pages.get(2).saved, 0);
   assert.equal(f.pages.get(2).editMode, true);
   assert.ok(f.events.slice(before).every(([, id]) => id !== 2));
+});
+
+test("an apply error leaves that editor open and does not stop the following order", async () => {
+  const f = fixture(); await f.run("scan"); await f.run("prepare"); await f.draft();
+  f.pages.get(1).failApply = true;
+  const state = await f.run("apply");
+  assert.equal(state.phase, "applied");
+  assert.equal(state.orders[0].selected, false);
+  assert.equal(state.orders[0].message, "CRM rejected the change");
+  assert.equal((await f.run("save")).phase, "complete");
+  assert.equal(f.pages.get(1).editMode, true);
+  assert.equal(f.pages.get(1).saved, 0);
+  assert.equal(f.pages.get(2).saved, 1);
 });
 
 test("an order can be excluded after a failed rescan without losing the editable batch", async () => {
@@ -411,6 +434,17 @@ test("an ambiguous frame or sleeping tab is excluded before any native write", a
   assert.equal(f.events.filter(([op]) => op === "begin").length, 0);
 });
 
+test("scan refreshes a missing frame once and leaves an unsafe editor untouched", async () => {
+  const f = fixture();
+  Object.assign(f.pages.get(1), { missingFrame: true, recoversOnReload: true });
+  Object.assign(f.pages.get(2), { missingFrame: true, unsafeReload: true });
+  const state = await f.run("scan");
+  assert.equal(state.orders[0].selected, true);
+  assert.equal(state.orders[0].documentId, "doc-1-reload");
+  assert.equal(state.orders[1].selected, false);
+  assert.deepEqual(f.events.filter(([op]) => op === "reload"), [["reload", 1]]);
+});
+
 test("a CRM page retaining the previous adapter must refresh before any native edit", async () => {
   const f = fixture(); f.pages.get(1).legacy = true;
   const state = await f.run("scan");
@@ -528,12 +562,15 @@ test("window Order All includes unchecked and single-product orders once, withou
   await f.request("select", { orderId: "1000002", selected: false });
   await f.draft();
   const before = await f.request("get");
+  const [primary, multi, other, duplicate] = [1, 2, 3, 4].map(id => f.pages.get(id));
   const state = await f.run("order-all");
   assert.equal(state.stock.phase, "complete");
   assert.deepEqual(state.stock.orders.map(order => order.orderId), ["1000001", "1000002"]);
-  assert.equal(f.pages.get(1).stockCalls, 1); assert.equal(f.pages.get(2).stockCalls, 1);
-  assert.equal(f.pages.get(3).stockCalls, undefined); assert.equal(f.pages.get(4).stockCalls, undefined);
-  for (const field of ["phase", "orders", "draft", "revision", "message"]) assert.deepEqual(state[field], before[field]);
+  assert.equal(primary.stockCalls, 1); assert.equal(multi.stockCalls, 1);
+  assert.equal(other.stockCalls, undefined); assert.equal(duplicate.stockCalls, undefined);
+  for (const field of ["phase", "draft", "revision", "message"]) assert.deepEqual(state[field], before[field]);
+  assert.deepEqual(f.events.filter(([op]) => op === "close").map(([, id]) => id), [1, 4, 2]);
+  assert.equal((await f.run("scan")).stock.orders.length, 0);
   assert.equal(state.stockReceipts.length, 4);
   assert.equal(f.events.filter(([op]) => ["save", "begin", "reload"].includes(op)).length, 0);
 });
@@ -548,7 +585,7 @@ test("window stock skips primary and duplicate editors while preserving an activ
     assert.match(state.stock.orders[0].message, /Edit Order/);
     assert.equal(state.stock.orders[1].status, "confirmed");
     assert.equal(f.pages.get(editingTab).editMode, true);
-    assert.deepEqual(state.draft, before.draft); assert.deepEqual(state.orders, before.orders);
+    assert.deepEqual(state.draft, before.draft); assert.deepEqual(state.orders[0], before.orders[0]);
     assert.equal(state.phase, "prepared");
   }
 });
@@ -569,7 +606,9 @@ test("window stock starts every ready order before waiting and journals the whol
 });
 
 test("window receipts protect changed duplicate-tab choices, other windows, and allow newly added quantities", async () => {
-  const f = fixture(); await f.run("order-all");
+  const f = fixture();
+  f.api.tabs.remove = async () => { throw Error("Chrome left the tab open"); };
+  await f.run("order-all");
   f.pages.get(1).active = false; f.pages.get(4).active = true;
   assert.ok((await f.run("order-all")).stock.orders.every(order => order.status === "skipped"));
   assert.equal(f.pages.get(4).stockCalls, undefined);
@@ -584,11 +623,12 @@ test("window receipts protect changed duplicate-tab choices, other windows, and 
 
 test("window stock honors an earlier per-order purchase recorded in another duplicate tab", async () => {
   const f = fixture();
+  const multi = f.pages.get(2);
   f.pages.get(4).stockConfirmed = [{ id: "100", fingerprint: "stock-0" }];
   const state = await f.run("order-all");
   assert.equal(state.stock.orders[0].status, "skipped");
   assert.equal(f.pages.get(1).stockCalls, undefined);
-  assert.equal(f.pages.get(2).stockCalls, 1);
+  assert.equal(multi.stockCalls, 1);
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
   assert.equal((await f.run("order-all", { windowId: 22 })).stock.orders[0].status, "skipped");
   assert.equal(other.stockCalls, undefined);
@@ -619,7 +659,7 @@ test("lost window stock responses retain review receipts across reopening and ne
   await f.run("scan", {}, restarted);
   const before = f.events.filter(([op]) => op === "stock-order").length;
   const next = await f.run("order-all", {}, restarted);
-  assert.match(next.stock.orders[0].message, /previous window stock request/);
+  assert.match(next.stock.orders[0].message, /unconfirmed stock request/);
   assert.equal(f.events.filter(([op]) => op === "stock-order").length, before);
 });
 
@@ -642,10 +682,11 @@ test("interrupted window stock preserves shared edits and never resumes requests
 test("sleeping, ambiguous, missing-adapter and moved order tabs cannot submit stock", async () => {
   for (const flag of ["frozen", "ambiguous", "stockAdapterMissing"]) {
     const f = fixture(); f.pages.get(1)[flag] = true;
+    const multi = f.pages.get(2);
     const state = await f.run("order-all");
     assert.equal(state.stock.orders[0].status, "review", flag);
     assert.equal(f.pages.get(1).stockCalls, undefined);
-    assert.equal(f.pages.get(2).stockCalls, 1);
+    assert.equal(multi.stockCalls, 1);
   }
   const f = fixture();
   const save = f.api.storage.session.set;
@@ -661,6 +702,7 @@ test("sleeping, ambiguous, missing-adapter and moved order tabs cannot submit st
 
 test("a duplicate entering edit mode after the scan blocks that order before native submission", async () => {
   const f = fixture(); const save = f.api.storage.session.set;
+  const multi = f.pages.get(2);
   f.api.storage.session.set = async values => {
     await save(values);
     if (values[SESSION_PREFIX + 11]?.stockReceipts?.length) f.pages.get(4).editMode = true;
@@ -669,16 +711,60 @@ test("a duplicate entering edit mode after the scan blocks that order before nat
   assert.equal(state.stock.orders[0].status, "review");
   assert.equal(state.stockReceipts[0].state, "not_sent");
   assert.equal(f.pages.get(1).stockCalls, undefined);
-  assert.equal(f.pages.get(2).stockCalls, 1);
+  assert.equal(multi.stockCalls, 1);
 });
 
 test("window stock preserves partial confirmations and refuses retries of orders needing review", async () => {
   const f = fixture(); f.pages.get(2).stockFailure = true;
+  const primary = f.pages.get(1);
   const state = await f.run("order-all");
   assert.equal(state.stock.orders[1].status, "review");
   assert.deepEqual(state.stock.orders[1].entries.map(entry => entry.state), ["review", "confirmed", "confirmed"]);
   await f.run("order-all");
-  assert.equal(f.pages.get(1).stockCalls, 1); assert.equal(f.pages.get(2).stockCalls, 1);
+  assert.equal(primary.stockCalls, 1); assert.equal(f.pages.get(2).stockCalls, 1);
+});
+
+test("an explicit no-purchase-plan response permits a later window request and keeps the earlier receipt", async () => {
+  const f = fixture();
+  const multi = f.pages.get(2);
+  multi.stockFailure = true;
+  multi.stockFailureMessage = "Failed to auto order stock: No purchase plan available for products";
+  await f.run("order-all");
+  assert.equal(f.pages.has(2), true);
+  multi.stockFailure = false;
+  const next = await f.run("order-all");
+  assert.equal(multi.stockCalls, 2);
+  assert.deepEqual(next.stock.orders[0].targets.map(target => target.tab), [1]);
+  assert.equal(next.stockReceipts.filter(entry => entry.orderId === "1000002" && entry.id === "100").length, 2);
+  assert.equal(f.pages.has(2), false);
+});
+
+test("an unconfirmed design does not block new designs but keeps the order open", async () => {
+  const f = fixture();
+  const multi = f.pages.get(2);
+  multi.stockFailure = true;
+  await f.run("order-all");
+  multi.stockFailure = false;
+  multi.stockTargets = [{ id: "100", tab: 1, fingerprint: "changed-quantity" }, { id: "103", tab: 4, fingerprint: "new-design" }];
+  const next = await f.run("order-all");
+  assert.deepEqual(next.stock.orders[0].targets.map(target => target.id), ["103"]);
+  assert.equal(next.stock.orders[0].status, "review");
+  assert.equal(f.pages.has(2), true);
+});
+
+test("a confirmed tab that starts editing before closure stays open", async () => {
+  const f = fixture(); const save = f.api.storage.session.set;
+  f.api.storage.session.set = async values => {
+    await save(values);
+    if (values[SESSION_PREFIX + 11]?.stockReceipts?.some(entry => entry.orderId === "1000001" && entry.state === "confirmed")) {
+      f.pages.get(4).editMode = true;
+    }
+  };
+  const state = await f.run("order-all");
+  assert.match(state.stock.orders[0].message, /stayed open/);
+  assert.equal(f.pages.has(1), true);
+  assert.equal(f.pages.get(4).editMode, true);
+  assert.equal(f.pages.has(2), false);
 });
 
 test("window stock cannot bypass unfinished editor ownership or journal-storage failures", async () => {

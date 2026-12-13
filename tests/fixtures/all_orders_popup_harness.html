@@ -16,6 +16,7 @@ const frame = id => document.getElementById('tab-'+id);
 await Promise.all(tabs.map(tab => new Promise(resolve => {
   const ready = () => { if(frame(tab.id).contentWindow.fixtureScope) resolve(); else setTimeout(ready,30); }; ready();
 })));
+tabs.push({id:4,windowId:11,index:4,active:false,status:'complete',url:'https://crm2.legacy.printfly.com/reports/1234567'});
 const api = {
   runtime:{id:'fixture',getURL:path=>'chrome-extension://fixture/'+path},
   windows:{
@@ -51,7 +52,8 @@ const api = {
     remove:async key=>{delete storage[key];}
   }},
   tabs:{
-    query:async options=>tabs.filter(tab=>(options.windowId===undefined||tab.windowId===options.windowId)&&(!options.active||tab.active)),
+    query:async options=>tabs.filter(tab=>(options.windowId===undefined||tab.windowId===options.windowId)&&
+      (!options.currentWindow||tab.windowId===11)&&(!options.active||tab.active)),
     get:async id=>({...tabs.find(tab=>tab.id===id)}),
     update:async (id,values)=>{
       const tab=tabs.find(tab=>tab.id===id);Object.assign(tab,values);
@@ -59,6 +61,17 @@ const api = {
       return {...tab};
     },
     sendMessage:async()=>({isOrderDocument:true,active:false}),
+    remove:async ids=>{
+      for(const id of ids){
+        const tab=tabs.find(tab=>tab.id===id);
+        tab.stockCalls=[...frame(id).contentWindow.fixtureStockCalls];
+        window.fixtureClosedTabs.push({...tab});
+        frame(id).remove();
+        tabs.splice(tabs.indexOf(tab),1);
+        const remaining=tabs.filter(other=>other.windowId===tab.windowId);
+        if(tab.active&&remaining.length)remaining[0].active=true;
+      }
+    },
     reload:async id=>{
       const tab=tabs.find(tab=>tab.id===id);tab.doc+='-reload';
       await new Promise(resolve=>{frame(id).addEventListener('load',resolve,{once:true});frame(id).contentWindow.location.reload();});
@@ -95,6 +108,7 @@ window.fixtureApiFor=view=>{
 };
 window.fixtureController=controller;
 window.fixtureTabs=tabs;
+window.fixtureClosedTabs=[];
 window.reopenPopup=()=>{document.getElementById('popup').src='/extension/popup.html?instance='+Date.now();};
 reopenPopup();
 </script></html>

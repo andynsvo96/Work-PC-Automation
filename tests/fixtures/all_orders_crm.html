@@ -71,6 +71,9 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
   return { orderGoodsSupplynet(id) {
     fixtureStockCalls.push(String(id));
     return $timeout(() => {
+      if (String(id) === window.fixtureNoPurchasePlanFor) {
+        return { succeeded: false, errors: ['Failed to auto order stock: No purchase plan available for products'] };
+      }
       fixtureStock[String(id)] = true;
       sessionStorage.setItem(storageKey + ':stock', JSON.stringify(fixtureStock));
       return { succeeded: true, supplier: 'Sanmar' };
@@ -127,7 +130,15 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
       if (window.fixtureDateWarning) {
         const modal = document.createElement('div');
         modal.className = 'modal';
-        modal.textContent = 'Review this shipping method';
+        modal.innerHTML = '<div class="modal-header"><h4 class="modal-title">Warning</h4></div>' +
+          '<div class="modal-body"></div><div class="modal-footer"><button>ok</button></div>';
+        modal.querySelector('.modal-body').textContent = fixtureDateWarning === 'ground'
+          ? 'Ground Shipping is not available for this date. Choosing another production date will give you these shipping options Tue. 12/15/2026: UPS Ground'
+          : 'Review this shipping method';
+        modal.querySelector('button').onclick = () => {
+          window.fixtureWarningOKCount = (window.fixtureWarningOKCount || 0) + 1;
+          modal.remove();
+        };
         document.body.append(modal);
       }
     };

@@ -66,6 +66,10 @@ var CRMAllOrdersPage = (() => {
   const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
   const enabled = node => !node.matches(':disabled, [disabled], [aria-disabled="true"]');
   const hasDialog = () => [...document.querySelectorAll(dialogSelector)].some(visible);
+  function visibleDialogRoots() {
+    const dialogs = [...document.querySelectorAll(dialogSelector)].filter(visible);
+    return dialogs.filter(dialog => !dialogs.some(other => other !== dialog && other.contains(dialog)));
+  }
   function nativeButton(name) {
     const found = [...document.querySelectorAll("button, a, input[type=button], input[type=submit]")]
       .filter(node => visible(node) && new RegExp(`^\\s*${name}\\s*\\(\\s*\\)\\s*;?\\s*$`).test(node.getAttribute("ng-click") || ""));
@@ -73,8 +77,7 @@ var CRMAllOrdersPage = (() => {
     return found[0];
   }
   function discardWarning() {
-    const dialogs = [...document.querySelectorAll(dialogSelector)].filter(visible);
-    const roots = dialogs.filter(dialog => !dialogs.some(other => other !== dialog && other.contains(dialog)));
+    const roots = visibleDialogRoots();
     if (!roots.length) return null;
     if (roots.length !== 1) throw Error("Multiple CRM dialogs are open. Review them before discarding this order's edits.");
     const dialog = roots[0];
@@ -90,6 +93,23 @@ var CRMAllOrdersPage = (() => {
       throw Error("CRM's discard warning is ambiguous or its No button is disabled. Review this order.");
     }
     return no[0];
+  }
+  function acknowledgeDateWarning() {
+    const dialogs = visibleDialogRoots();
+    if (dialogs.length !== 1) return false;
+    const dialog = dialogs[0];
+    const title = dialog.querySelector(".modal-title") || dialog.querySelector(".modal-header");
+    const body = dialog.querySelector(".modal-body");
+    if (model.key(title?.textContent).replace(/(?:^×\s*|\s*×$)/g, "") !== "warning" ||
+        !/^ground shipping is not available for this date\. choosing another production date will give you these shipping options\b/i.test(model.clean(body?.innerText || body?.textContent))) return false;
+    const actions = [...dialog.querySelectorAll('.modal-footer button, .modal-footer input[type="button"]')].filter(visible);
+    if (actions.length !== 1 || model.key(actions[0].textContent || actions[0].value) !== "ok" ||
+        !enabled(actions[0]) || actions[0].classList.contains("disabled")) return false;
+    session.acknowledgedWarnings ||= new WeakSet();
+    if (session.acknowledgedWarnings.has(dialog)) return false;
+    session.acknowledgedWarnings.add(dialog);
+    actions[0].click();
+    return true;
   }
   function noteInput(kind) {
     const inputs = [...document.querySelectorAll(`#order-notes-${kind}-notes textarea`)]
@@ -257,7 +277,7 @@ var CRMAllOrdersPage = (() => {
   function inspect(orderId) {
     const ctx = context(orderId);
     if (!ctx) return null;
-    return { success: true, adapterVersion: 9, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
+    return { success: true, adapterVersion: 10, orderId: ctx.orderId, editMode: Boolean(ctx.scope.editMode), busy: busy(ctx),
       pending: hasPendingEdits(ctx), snapshot: snapshot(ctx) };
   }
   async function stable(orderId, predicate, timeout = 15000) {
@@ -380,7 +400,7 @@ var CRMAllOrdersPage = (() => {
         !ctx.scope.editMode || ctx.resource !== session.model.resource) {
       throw Error("The original CRM editor is no longer available. Review this order.");
     }
-    if (busy(ctx)) return { success: true, pending: true };
+    if (acknowledgeDateWarning() || busy(ctx)) return { success: true, pending: true };
     const { target, designs, summary } = session.pendingApply;
     verifyDates(ctx, target.dates);
     if (serialize(ctx.resource.designs) !== designs ||
@@ -782,6 +802,7 @@ var CRMAllOrdersPage = (() => {
       if (command.op === "save-status") return saveStatus(command);
       if (command.op === "check") {
         owned(command, "applied");
+        if (session.changedDates && acknowledgeDateWarning()) owned(command, "applied");
         return { success: true, dateWarning: session.changedDates && hasDialog() };
       }
       if (command.op === "verify") {

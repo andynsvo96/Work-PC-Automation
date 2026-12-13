@@ -1,6 +1,6 @@
 // Native CRM stock requests with confirmation receipts. Errors may be retried
 // by another explicit click; confirmed stock is excluded from later batches.
-var CRMOrderAllBatch = (() => {
+globalThis.CRMOrderAllBatch = (() => {
   "use strict";
   function fingerprint(design) {
     const text = value => String(value ?? "");
@@ -21,7 +21,7 @@ var CRMOrderAllBatch = (() => {
     }
     const history = new Map([...(previous?.history || []), ...(previous?.entries || []).filter(entry => entry.state === "confirmed")]
       .map(entry => [JSON.stringify([entry.id, entry.fingerprint]), { id: entry.id, fingerprint: entry.fingerprint }]));
-    return { version: 1, orderId: String(orderId), phase: "prepared", history: [...history.values()], entries: targets.map(target => ({
+    return { version: 1, orderId: String(orderId), phase: "prepared", history: [...history.values()], reviews: windowReviews(previous), entries: targets.map(target => ({
       id: String(target.id), tab: target.tab, fingerprint: target.fingerprint, state: "prepared", message: ""
     })) };
   }
@@ -30,6 +30,8 @@ var CRMOrderAllBatch = (() => {
     return record?.version === 1 && record.orderId === String(orderId) && Array.isArray(record.entries) &&
       record.entries.length > 0 && (!record.history || (Array.isArray(record.history) && record.history.every(entry =>
         /^\d+$/.test(entry.id) && typeof entry.fingerprint === "string"))) &&
+      (!record.reviews || (Array.isArray(record.reviews) && record.reviews.every(entry =>
+        /^\d+$/.test(entry.id) && typeof entry.fingerprint === "string" && ["submitted", "review"].includes(entry.state)))) &&
       new Set(record.entries.map(entry => entry.id)).size === record.entries.length &&
       record.entries.every(entry => /^\d+$/.test(entry.id) && Number.isInteger(entry.tab) && entry.tab > 0 &&
         typeof entry.fingerprint === "string" && ["prepared", "submitted", "confirmed", "review", "not_sent"].includes(entry.state));
@@ -50,6 +52,20 @@ var CRMOrderAllBatch = (() => {
     if (!record) return targets;
     const confirmed = [...record.entries.filter(entry => entry.state === "confirmed"), ...(record.history || [])];
     return targets.filter(target => !confirmed.some(entry => entry.id === String(target.id) && entry.fingerprint === target.fingerprint));
+  }
+
+  function needsWindowReview(entry) {
+    if (entry.state === "submitted") return true;
+    if (entry.state !== "review") return false;
+    // CRM's explicit no-plan response means no supplier order was placed.
+    return !/^(?:failed to auto order stock:\s*)?no purchase plan available for products\.?$/i.test(String(entry.message || "").trim());
+  }
+
+  function windowReviews(record) {
+    if (!record) return [];
+    const reviews = [...(record.reviews || []), ...record.entries].filter(needsWindowReview);
+    const unresolved = retryable(record, reviews);
+    return [...new Map(unresolved.map(entry => [JSON.stringify([entry.id, entry.fingerprint]), entry])).values()];
   }
 
   function blocked(record, targets) {
@@ -113,5 +129,5 @@ var CRMOrderAllBatch = (() => {
     return record;
   }
 
-  return { fingerprint, create, valid, resume, retryable, blocked, run };
+  return { fingerprint, create, valid, resume, retryable, blocked, run, needsWindowReview, windowReviews };
 })();

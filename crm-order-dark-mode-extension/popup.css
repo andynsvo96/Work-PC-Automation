@@ -62,13 +62,9 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-
 .order-row input { margin: 2px 0 0; }
 .order-row.review, .order-row.error { color: #ffb6ae; }
 .order-row.saved, .order-row.verified { color: #96d5af; }
-.stock-row { display: grid; grid-template-columns: 84px 1fr; gap: 6px; padding: 7px 5px; border-bottom: 1px solid #303940; font-size: 12px; line-height: 1.4; }
-.stock-row a { color: #8fcbff; text-decoration: none; font-weight: 600; }
-.stock-row a:hover { text-decoration: underline; }
-.stock-row.confirmed { color: #96d5af; }
-.stock-row.review, #orders-stock .error { color: #ffb6ae; }
+.stock-result.confirmed { color: #96d5af; }
+.stock-result.review, #orders-stock-status.error { color: #ffb6ae; }
 #orders-stock-status { font-size: 12px; line-height: 1.4; }
-#orders-stock h2 { margin-top: 0; }
 .duplicate-label { display: block; font-size: 10px; font-weight: normal; color: #9dabb8; }
 h2 { font-size: 14px; margin: 17px 0 7px; color: #eff5fa; }
 .order-dates { display: flex; gap: 8px; flex-wrap: wrap; }
