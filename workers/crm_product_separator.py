@@ -41,6 +41,7 @@ from automation_runtime import (
 )
 from runtime_paths import GENERATED_PROFILES_DIR, RESULTS_DIR, STATE_DIR, write_json_atomically
 from process_locks import exclusive_process_lock
+from workers import crm_login
 from config import (
     CRM_SHIPPING_813_URL,
     PROCESSOR_ACTION_TIMEOUT,
@@ -371,13 +372,6 @@ def _split_tabs_have_screenprinting(driver, plan):
     """, source_tab_numbers) is True
 
 
-def _is_login_page(driver):
-    body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';")).lower()
-    current_url = str(driver.current_url or "").lower()
-    title = str(driver.title or "").lower()
-    return "login" in body_text or "login" in title or "/login" in current_url
-
-
 def _is_not_authenticated_page(driver):
     body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';")).lower()
     return bool(re.search(r"\bnot authenticated\b", body_text))
@@ -394,53 +388,14 @@ def _recover_not_authenticated_page(driver, target_url, login_wait_seconds=0):
     return True
 
 
-def _maybe_click_saved_login(driver):
-    clicked = bool(
-        driver.execute_script(
-            """
-            const controls = Array.from(document.querySelectorAll('button,input[type=submit],a,[role=button],div,span'));
-            const visible = controls.filter((el) => {
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle ? window.getComputedStyle(el) : {};
-              return rect.width > 10 && rect.height > 10 && style.display !== 'none' && style.visibility !== 'hidden';
-            });
-            const login = visible.find((el) => {
-              const text = `${el.innerText || ''} ${el.value || ''} ${el.getAttribute('aria-label') || ''}`.trim().toLowerCase();
-              return text === 'login' || text === 'log in' || text.includes('sign in');
-            });
-            if (!login) return false;
-            login.scrollIntoView({block: 'center', inline: 'center'});
-            login.click();
-            return true;
-            """
-        )
-    )
-    return clicked
-
-
 def _handle_login_if_needed(driver, target_url, login_wait_seconds=0):
-    if not _is_login_page(driver):
-        return False
-    _maybe_click_saved_login(driver)
-    time.sleep(3)
-    if not _is_login_page(driver):
-        safe_get_with_partial_load(driver, target_url, "CRM order after automatic login")
-        return True
-    if login_wait_seconds <= 0:
-        raise ProductSeparatorError(
-            "CRM login is required. Open the CRM profile browser, log in, or rerun with --login-wait-seconds."
-        )
-    print(f"Login is required. Complete login in the Chrome window within {login_wait_seconds} seconds.")
-    deadline = time.monotonic() + login_wait_seconds
-    while time.monotonic() < deadline:
-        time.sleep(2)
-        try:
-            if not _is_login_page(driver):
-                safe_get_with_partial_load(driver, target_url, "CRM order after manual login")
-                return True
-        except Exception:
-            pass
-    raise ProductSeparatorError("CRM login did not complete before the wait timeout.")
+    try:
+        if not crm_login.login_if_needed(driver, manual_wait=login_wait_seconds):
+            return False
+    except crm_login.CrmLoginError as error:
+        raise ProductSeparatorError(str(error)) from None
+    safe_get_with_partial_load(driver, target_url, "CRM page after login")
+    return True
 
 
 def _build_driver(

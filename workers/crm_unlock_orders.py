@@ -50,6 +50,7 @@ from config import (
     CRM_LOCKED_URL,
 )
 from credential_store import CRM_CREDENTIAL_TARGET, read_windows_credential
+from workers import crm_login
 
 configure_console_utf8()
 
@@ -172,43 +173,6 @@ NO_ORDERS_TEXT_MARKERS = (
     'no data available',
     'no results found',
     'nothing to display',
-)
-LOGIN_USERNAME_SELECTORS = [
-    (By.NAME, "email"),
-    (By.NAME, "username"),
-    (By.NAME, "login"),
-    (By.CSS_SELECTOR, "input[type='email']"),
-    (By.CSS_SELECTOR, "input[name='email']"),
-    (By.CSS_SELECTOR, "input[name='username']"),
-    (By.CSS_SELECTOR, "input[id='username']"),
-    (By.CSS_SELECTOR, "input[name='login']"),
-    (By.CSS_SELECTOR, "input[id='login']"),
-    (
-        By.XPATH,
-        "//input[(not(@type) or @type='text' or @type='email') and (contains(translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'user') or contains(translate(@id, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'user') or contains(translate(@placeholder, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'user') or contains(translate(@placeholder, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'email'))]",
-    ),
-]
-LOGIN_PASSWORD_SELECTORS = [
-    (By.NAME, "password"),
-    (By.CSS_SELECTOR, "input[type='password']"),
-    (By.CSS_SELECTOR, "input[name='password']"),
-]
-LOGIN_BUTTON_SELECTORS = [
-    (By.XPATH, "//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'login')]"),
-    (By.XPATH, "//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'sign in')]"),
-    (By.XPATH, "//input[@type='submit' and contains(translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'login')]"),
-    (By.XPATH, "//input[@type='submit' and contains(translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'sign in')]"),
-]
-LOGIN_HINT_TEXTS = ("login", "sign in")
-LOGIN_RETRY_INTERVAL_SECONDS = 3
-IGNORABLE_LOGIN_ERROR_TEXT_MARKERS = (
-    "could not obtain auth token from api",
-)
-POST_LOGIN_TEXT_MARKERS = (
-    "filters:",
-    "orders selected",
-    "order preview",
-    "stock auto ordering",
 )
 
 
@@ -514,89 +478,18 @@ def _has_unlock_apply_progress(driver):
     return any(marker in body_text for marker in APPLY_PROGRESS_TEXT_MARKERS)
 
 
-def is_login_page(driver):
-    try:
-        current_url = str(driver.current_url or "").strip().lower()
-        login_url = str(CRM_LOGIN_URL or "").strip().lower()
-        if "/login" in current_url or "/signin" in current_url:
-            return True
-        if login_url and current_url.rstrip("/") == login_url.rstrip("/"):
-            return True
-    except Exception:
-        pass
-
-    username_fields = _visible_elements(driver, LOGIN_USERNAME_SELECTORS)
-    password_fields = _visible_elements(driver, LOGIN_PASSWORD_SELECTORS)
-    login_buttons = _visible_elements(driver, LOGIN_BUTTON_SELECTORS)
-
-    if password_fields and (username_fields or login_buttons):
-        return True
-
-    if password_fields:
-        try:
-            body_text = " ".join((driver.find_element(By.TAG_NAME, "body").text or "").lower().split())
-        except Exception:
-            body_text = ""
-        if any(marker in body_text for marker in LOGIN_HINT_TEXTS):
-            return True
-
-    return False
-
-
-def do_login(driver):
-    credential = read_windows_credential(CRM_CREDENTIAL_TARGET)
-
-    username_field = _wait_for_any(driver, LOGIN_USERNAME_SELECTORS, condition="clickable")
-    username_field.clear()
-    username_field.send_keys(credential.username)
-
-    password_field = _wait_for_any(driver, LOGIN_PASSWORD_SELECTORS, condition="clickable")
-    password_field.clear()
-    password_field.send_keys(credential.secret)
-
-    login_button = _wait_for_any(driver, LOGIN_BUTTON_SELECTORS, condition="clickable")
-    _click_with_fallback(driver, login_button)
-
-    login_reclick_after = time.time() + LOGIN_RETRY_INTERVAL_SECONDS
-    deadline = time.time() + max(CRM_ACTION_TIMEOUT, 15)
-    while time.time() < deadline:
-        if not is_login_page(driver):
-            return
-        body_text = _body_text(driver).lower()
-        if _visible_order_rows(driver) or _looks_like_no_orders_state(driver):
-            return
-        if any(marker in body_text for marker in POST_LOGIN_TEXT_MARKERS):
-            return
-        if time.time() >= login_reclick_after:
-            if any(marker in body_text for marker in IGNORABLE_LOGIN_ERROR_TEXT_MARKERS):
-                print("Ignoring the CRM auth-token login banner and pressing Login again...")
-            else:
-                print("CRM still appears to be on the login page. Pressing Login again...")
-            try:
-                login_button = _wait_for_any(driver, LOGIN_BUTTON_SELECTORS, timeout=2, condition="clickable")
-                _click_with_fallback(driver, login_button)
-            except Exception:
-                pass
-            login_reclick_after = time.time() + LOGIN_RETRY_INTERVAL_SECONDS
-        time.sleep(0.25)
-
-    raise TimeoutException("CRM login did not complete before the timeout expired.")
-
-
 def login_if_needed(driver, context_message=""):
-    if not is_login_page(driver):
+    if not crm_login.is_login_page(driver):
         return False
-
     prefix = f"{context_message} " if context_message else ""
     print(f"{prefix}CRM login detected. Submitting credentials...")
-    do_login(driver)
-    return True
+    return crm_login.login_if_needed(driver, timeout=max(CRM_ACTION_TIMEOUT, 20))
 
 
 def wait_for_order_rows(driver, timeout=None, allow_no_orders=False):
     deadline = time.time() + max(timeout or CRM_ACTION_TIMEOUT, 10)
     while time.time() < deadline:
-        if is_login_page(driver):
+        if crm_login.is_login_page(driver):
             raise TimeoutException("CRM login page is visible, so order rows are not available yet.")
         visible_rows = _visible_order_rows(driver)
         if visible_rows:

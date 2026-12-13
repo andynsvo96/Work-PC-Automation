@@ -20,7 +20,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlparse
 
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 
 from _bootstrap import ensure_project_root_on_path
 
@@ -40,7 +39,8 @@ from automation_runtime import (
     write_result_payload,
 )
 from runtime_paths import GENERATED_PROFILES_DIR
-from credential_store import CRM_CREDENTIAL_TARGET, CredentialStoreError, read_credential
+from workers import crm_login
+from workers.crm_login import is_login_page as _is_login_page
 import config as _config
 from config import (
     PROCESSOR_ACTION_TIMEOUT,
@@ -812,146 +812,14 @@ def _open_browser_if_requested(action, dry_run=True, visible=False, list_url=Non
     return driver, target_url
 
 
-def _maybe_click_saved_login(driver):
-    body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';"))
-    current_url = str(driver.current_url or "").lower()
-    title = str(driver.title or "").lower()
-    if "login" not in body_text.lower() and "login" not in title and "/login" not in current_url:
-        return False
-
-    try:
-        inputs = driver.find_elements("css selector", "input")
-        for field in inputs[:2]:
-            try:
-                field.click()
-                time.sleep(0.2)
-                field.send_keys(Keys.ARROW_DOWN)
-                time.sleep(0.1)
-                field.send_keys(Keys.ENTER)
-                time.sleep(0.2)
-            except Exception:
-                pass
-    except Exception:
-        pass
-
-    _fill_crm_login_from_stored_credential(driver)
-
-    clicked = bool(
-        driver.execute_script(
-            """
-            const controls = Array.from(document.querySelectorAll('button,input[type=submit],a,[role=button],div,span'));
-            const visible = controls.filter((el) => {
-              const rect = el.getBoundingClientRect();
-              return rect.width > 10 && rect.height > 10;
-            });
-            const login = visible.find((el) => {
-              const text = `${el.innerText || ''} ${el.value || ''} ${el.getAttribute('aria-label') || ''}`.trim().toLowerCase();
-              return text === 'login' || text === 'log in' || text.includes('sign in');
-            });
-            if (!login) return false;
-            login.scrollIntoView({block: 'center', inline: 'center'});
-            login.click();
-            return true;
-            """
-        )
-    )
-    if not clicked:
-        try:
-            driver.switch_to.active_element.send_keys(Keys.ENTER)
-            clicked = True
-        except Exception:
-            pass
-    return clicked
-
-
-def _fill_crm_login_from_stored_credential(driver):
-    """Fill the CRM login without exposing stored values in logs or results."""
-    try:
-        credential = read_credential(CRM_CREDENTIAL_TARGET)
-    except CredentialStoreError:
-        return False
-
-    def first_visible(selectors):
-        for selector in selectors:
-            try:
-                candidates = driver.find_elements(By.CSS_SELECTOR, selector)
-            except Exception:
-                continue
-            for candidate in candidates:
-                try:
-                    if candidate.is_displayed() and candidate.is_enabled():
-                        return candidate
-                except Exception:
-                    continue
-        return None
-
-    username_field = first_visible(
-        (
-            "input[name='username']",
-            "input[name='userName']",
-            "input[name='email']",
-            "input[id*='username' i]",
-            "input[type='email']",
-            "input[autocomplete='username']",
-        )
-    )
-    password_field = first_visible(
-        (
-            "input[name='password']",
-            "input[id*='password' i]",
-            "input[type='password']",
-            "input[autocomplete='current-password']",
-        )
-    )
-    if username_field is None or password_field is None:
-        return False
-    try:
-        username_field.clear()
-        username_field.send_keys(credential.username)
-        password_field.clear()
-        password_field.send_keys(credential.secret)
-        return True
-    except Exception:
-        return False
-
-
-def _is_login_page(driver):
-    body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';")).lower()
-    current_url = str(driver.current_url or "").lower()
-    title = str(driver.title or "").lower()
-    return "login" in body_text or "login" in title or "/login" in current_url
-
-
 def _handle_login_if_needed(driver, target_url, login_wait_seconds=0):
-    if not _is_login_page(driver):
-        return False
-
-    _maybe_click_saved_login(driver)
-    time.sleep(3)
-    if not _is_login_page(driver):
-        safe_get_with_partial_load(driver, target_url, "original CRM order after automatic login")
-        return True
-
-    if login_wait_seconds <= 0:
-        raise SplitterError(
-            "CRM login is required and the stored CRM credential did not complete login. "
-            "Open the CRM setup profile or rerun with --login-wait-seconds."
-        )
-
-    print(f"Login is required. Complete login in the Chrome window within {login_wait_seconds} seconds.")
-    deadline = time.monotonic() + login_wait_seconds
-    last_url = driver.current_url
-    while time.monotonic() < deadline:
-        time.sleep(2)
-        try:
-            if not _is_login_page(driver):
-                safe_get_with_partial_load(driver, target_url, "original CRM order after manual login")
-                return True
-            if driver.current_url != last_url:
-                last_url = driver.current_url
-        except Exception:
-            pass
-    raise SplitterError("CRM login did not complete before the wait timeout.")
+    try:
+        if not crm_login.login_if_needed(driver, manual_wait=login_wait_seconds):
+            return False
+    except crm_login.CrmLoginError as error:
+        raise SplitterError(str(error)) from None
+    safe_get_with_partial_load(driver, target_url, "original CRM order after login")
+    return True
 
 
 def _switch_to_crm_app_frame(driver):

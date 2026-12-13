@@ -61,6 +61,7 @@ from config import (
 from runtime_paths import GENERATED_PROFILES_DIR
 from credential_store import CRM_CREDENTIAL_TARGET, read_windows_credential
 from rush_order_notifications import send_paid_rush_notification
+from workers import crm_login
 
 configure_console_utf8()
 
@@ -245,26 +246,6 @@ RETRYABLE_EXCEPTION_SIGNALS = (
 )
 CSS_RGB_PATTERN = re.compile(r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})")
 ORDINAL_STREET_TOKEN_PATTERN = re.compile(r"^(\d+)(ST|ND|RD|TH)$")
-LOGIN_USERNAME_SELECTORS = [
-    (By.NAME, "email"),
-    (By.NAME, "username"),
-    (By.NAME, "login"),
-    (By.CSS_SELECTOR, "input[type='email']"),
-    (By.CSS_SELECTOR, "input[name='email']"),
-    (By.CSS_SELECTOR, "input[name='username']"),
-    (By.CSS_SELECTOR, "input[id='username']"),
-    (By.CSS_SELECTOR, "input[name='login']"),
-    (By.CSS_SELECTOR, "input[id='login']"),
-]
-LOGIN_PASSWORD_SELECTORS = [
-    (By.NAME, "password"),
-    (By.CSS_SELECTOR, "input[type='password']"),
-    (By.CSS_SELECTOR, "input[name='password']"),
-]
-LOGIN_BUTTON_SELECTORS = [
-    (By.XPATH, "//button[contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'login') or contains(translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'sign in')]"),
-    (By.XPATH, "//input[@type='submit' and (contains(translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'login') or contains(translate(@value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'sign in'))]"),
-]
 EDIT_BUTTON_SELECTORS = [
     (By.XPATH, ".//button[translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='edit']"),
     (By.XPATH, ".//a[translate(normalize-space(.), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='edit']"),
@@ -6003,84 +5984,8 @@ def _evaluate_and_resolve_order(driver, order_id=None, dry_run=False, retry_on_i
     )
 
 
-def is_login_page(driver):
-    try:
-        current_url = str(driver.current_url or "").strip().lower()
-        login_url = str(CRM_LOGIN_URL or "").strip().lower()
-        if "/login" in current_url or "/signin" in current_url:
-            return True
-        if login_url and current_url.rstrip("/") == login_url.rstrip("/"):
-            return True
-    except Exception:
-        pass
-    username_fields = _visible_elements(driver, LOGIN_USERNAME_SELECTORS)
-    password_fields = _visible_elements(driver, LOGIN_PASSWORD_SELECTORS)
-    login_buttons = _visible_elements(driver, LOGIN_BUTTON_SELECTORS)
-    if password_fields and (username_fields or login_buttons):
-        return True
-    return False
-
-
-def _field_value(driver, element):
-    try:
-        return str(driver.execute_script("return arguments[0].value || '';", element) or "").strip()
-    except Exception:
-        try:
-            return str(element.get_attribute("value") or "").strip()
-        except Exception:
-            return ""
-
-
-def do_login(driver):
-    credential = read_windows_credential(CRM_CREDENTIAL_TARGET)
-
-    username_field = _wait_for_any(driver, LOGIN_USERNAME_SELECTORS, condition="clickable")
-    password_field = _wait_for_any(driver, LOGIN_PASSWORD_SELECTORS, condition="clickable")
-    login_button = _wait_for_any(driver, LOGIN_BUTTON_SELECTORS, condition="clickable")
-
-    current_username = _field_value(driver, username_field)
-    current_password = _field_value(driver, password_field)
-
-    if not current_username or current_username.lower() != credential.username.strip().lower():
-        username_field.send_keys(Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL, "a")
-        username_field.send_keys(Keys.DELETE)
-        username_field.send_keys(credential.username)
-
-    if not current_password:
-        password_field.send_keys(Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL, "a")
-        password_field.send_keys(Keys.DELETE)
-        password_field.send_keys(credential.secret)
-
-    _click_with_fallback(driver, login_button)
-    login_reclick_after = time.time() + 3
-    deadline = time.time() + max(CRM_ACTION_TIMEOUT, 18)
-    while time.time() < deadline:
-        if not is_login_page(driver):
-            return
-        try:
-            body_text = " ".join((driver.find_element(By.TAG_NAME, "body").text or "").lower().split())
-        except Exception:
-            body_text = ""
-        if any(marker in body_text for marker in ("filters:", "order id", "shipping info", "valid address", "production date:")):
-            return
-        if time.time() >= login_reclick_after:
-            try:
-                login_button = _wait_for_any(driver, LOGIN_BUTTON_SELECTORS, timeout=2, condition="clickable")
-                _click_with_fallback(driver, login_button)
-            except Exception:
-                pass
-            login_reclick_after = time.time() + 999
-        time.sleep(0.25)
-    raise TimeoutException("CRM login did not complete before the timeout expired.")
-
-
 def login_if_needed(driver):
-    if is_login_page(driver):
-        print("CRM login detected. Submitting credentials...")
-        do_login(driver)
-        return True
-    return False
-
+    return crm_login.login_if_needed(driver, timeout=max(CRM_ACTION_TIMEOUT, 20))
 
 
 def _profile_clone_ignore(directory, names):

@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "workers"))
 import crm_copyright_cancel as shared
 from workers import copyright_cancel_designs as copyright
+from workers import crm_login
 from workers.complicated_emb import replace_design_placeholder
 from workers import crm_stock_swap as stock_swap
 
@@ -70,7 +71,11 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        return f"http://127.0.0.1:{server.server_port}/crm_order_login_redirect.html"
+        origin = f"http://127.0.0.1:{server.server_port}"
+        login_site = mock.patch.object(crm_login, "CRM_LOGIN_URL", origin)
+        login_site.start()
+        self.addCleanup(login_site.stop)
+        return f"{origin}/crm_order_login_redirect.html"
 
     def test_workers_sign_in_after_delayed_redirect_in_separate_sessions(self):
         fixture = self._serve_login_fixture()
@@ -79,8 +84,8 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         second_driver = self._start_chrome(profile.name)
         self.addCleanup(second_driver.quit)
         orders = ((self.driver, "5451301"), (second_driver, "5451302"))
-        credential = SimpleNamespace(username="fixture-user", secret="fixture-password")
-        with mock.patch.object(shared, "read_windows_credential", return_value=credential), \
+        credential = SimpleNamespace(username="fixture.user@example.test", secret="fixture-password")
+        with mock.patch.object(crm_login, "read_credential", return_value=credential), \
              ThreadPoolExecutor(max_workers=2) as pool:
             futures = [
                 pool.submit(shared._open_initial_crm_order, driver, f"{fixture}?order={order_id}", order_id)
@@ -91,12 +96,15 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
                 self.assertEqual(driver.execute_script(
                     "return sessionStorage.getItem(arguments[0]);", f"login-count-{order_id}",
                 ), "1")
+                self.assertEqual(driver.execute_script(
+                    "return sessionStorage.getItem(arguments[0]);", f"gate-count-{order_id}",
+                ), "1")
 
     def test_initial_order_stops_if_crm_returns_to_sign_in(self):
         fixture = self._serve_login_fixture()
-        credential = SimpleNamespace(username="fixture-user", secret="fixture-password")
+        credential = SimpleNamespace(username="fixture.user@example.test", secret="fixture-password")
         with ExitStack() as stack:
-            read = stack.enter_context(mock.patch.object(shared, "read_windows_credential", return_value=credential))
+            read = stack.enter_context(mock.patch.object(crm_login, "read_credential", return_value=credential))
             stack.enter_context(mock.patch.object(shared, "PROCESSOR_ORDER_URL_TEMPLATE", f"{fixture}?order={{order_id}}&repeat"))
             stack.enter_context(mock.patch.object(shared, "_open_driver", return_value=self.driver))
             stack.enter_context(mock.patch.object(shared, "safe_take_screenshot"))
@@ -108,6 +116,37 @@ class CopyrightCancelBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script(
             "return sessionStorage.getItem('login-count-5451301');",
         ), "1")
+
+    def test_crm_sign_in_can_start_on_password_page_or_use_legacy_form(self):
+        fixture = self._serve_login_fixture()
+        credential = SimpleNamespace(username="fixture.user@example.test", secret="fixture-password")
+        for order, query in (("5451303", "username=fixture.user%40example.test"), ("5451304", "login&legacy")):
+            with self.subTest(query=query), mock.patch.object(crm_login, "read_credential", return_value=credential) as read:
+                self.driver.get(f"{fixture}?order={order}&{query}")
+                self.assertTrue(crm_login.login_if_needed(self.driver, timeout=2))
+                read.assert_called_once_with(crm_login.CRM_CREDENTIAL_TARGET)
+                self.assertFalse(crm_login.login_if_needed(self.driver, timeout=2))
+                read.assert_called_once()
+
+    def test_crm_sign_in_stops_on_bad_transition_or_rejected_password(self):
+        fixture = self._serve_login_fixture()
+        credential = SimpleNamespace(username="fixture.user@example.test", secret="fixture-password")
+        scenarios = (
+            ("login&stay", "did not open the password page", ["1", None]),
+            ("login&reject", "stayed on sign-in", ["1", "1"]),
+            ("login&external", "points outside", ["1", None]),
+            ("username=another.user%40example.test", "different username", [None, None]),
+        )
+        with mock.patch.object(crm_login, "read_credential", return_value=credential):
+            for order, (query, message, expected) in enumerate(scenarios, 5451310):
+                with self.subTest(query=query):
+                    self.driver.get(f"{fixture}?order={order}&{query}")
+                    with self.assertRaisesRegex(crm_login.CrmLoginError, message):
+                        crm_login.login_if_needed(self.driver, timeout=1)
+                    self.assertEqual(self.driver.execute_script(
+                        "return ['gate-count-', 'login-count-'].map(key => sessionStorage.getItem(key + arguments[0]));",
+                        str(order),
+                    ), expected)
 
     def test_whole_order_cancel_waits_for_late_dialog_and_pending_save(self):
         fixture = (ROOT / "tests/fixtures/crm_whole_order_cancel.html").as_uri()

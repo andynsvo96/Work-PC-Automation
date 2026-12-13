@@ -8,25 +8,58 @@
 const url = new URL(location.href);
 const orderId = url.searchParams.get('order');
 const loginCountKey = `login-count-${orderId}`;
+const gateCountKey = `gate-count-${orderId}`;
+const signedInKey = `signed-in-${orderId}`;
+const storedUsername = 'fixture.user@example.test';
+const accountName = 'fixture.user';
+const count = key => sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
 
-if (url.searchParams.has('login')) {
-  document.title = 'CRM Login';
-  document.body.innerHTML = `
-    <form>
-      <input name="username" aria-label="Username">
-      <input type="password" name="password" aria-label="Password">
-      <button type="submit">Login</button>
-    </form>`;
-  document.querySelector('form').onsubmit = event => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    if (form.get('username') !== 'fixture-user' || form.get('password') !== 'fixture-password') return;
-    const count = Number(sessionStorage.getItem(loginCountKey) || '0') + 1;
-    sessionStorage.setItem(loginCountKey, String(count));
-    document.title = 'Signed in';
-    document.body.textContent = 'Signed in';
-  };
-} else if (sessionStorage.getItem(loginCountKey) && !url.searchParams.has('repeat')) {
+if (url.searchParams.has('login') || url.searchParams.has('username')) {
+  const legacy = url.searchParams.has('legacy');
+  document.title = legacy ? 'CRM Login' : 'CRM2 - Sign in';
+  if (legacy || url.searchParams.has('username')) {
+    document.body.innerHTML = legacy ? `
+      <form method="post">
+        <input name="username" aria-label="Username">
+        <input type="password" name="password" aria-label="Password">
+        <button type="submit">Login</button>
+      </form>` : `
+      <form id="pfLogin" method="post" action="/auth/login">
+        <input name="username" id="pfUser" value="${accountName}" autocomplete="username">
+        <input type="password" name="password" id="pfPassword" autocomplete="current-password">
+        <button type="button" id="pfShow">Show password</button>
+        <button type="submit" id="pfSubmit">Sign in</button>
+      </form>`;
+    if (url.searchParams.has('external')) {
+      document.querySelector('#pfSubmit').setAttribute('formaction', 'https://example.invalid/auth/login');
+    }
+    document.querySelector('form').onsubmit = event => {
+      event.preventDefault();
+      count(loginCountKey);
+      const form = new FormData(event.target);
+      if (form.get('username') !== (legacy ? storedUsername : accountName)
+          || form.get('password') !== 'fixture-password' || url.searchParams.has('reject')) return;
+      sessionStorage.setItem(signedInKey, '1');
+      document.title = 'Signed in';
+      document.body.textContent = 'Signed in';
+    };
+  } else {
+    document.body.innerHTML = `
+      <form id="pfGate" method="get">
+        <input name="username" id="pfGateUser" autocomplete="username" value="wrong-user">
+        <button type="submit">Continue</button>
+      </form>`;
+    document.querySelector('form').onsubmit = event => {
+      event.preventDefault();
+      count(gateCountKey);
+      const username = new FormData(event.target).get('username');
+      if (username !== storedUsername || url.searchParams.has('stay')) return;
+      url.searchParams.set('username', accountName);
+      url.searchParams.delete('login');
+      location.replace(url);
+    };
+  }
+} else if (sessionStorage.getItem(signedInKey) && !url.searchParams.has('repeat')) {
   const scope = {
     order: {getResource: () => ({id: orderId, designs: [{}]})},
     copyOrder() {},

@@ -7147,28 +7147,6 @@ class CrmProductSeparatorTests(unittest.TestCase):
         with self.assertRaisesRegex(crm_auto_splitter.RecoverableCrmError, "quote with this Id was not found"):
             crm_auto_splitter._save_quote(mock.Mock())
 
-    def test_auto_splitter_can_fill_crm_login_from_stored_credential(self):
-        driver = mock.Mock()
-        username = mock.Mock()
-        password = mock.Mock()
-        username.is_displayed.return_value = username.is_enabled.return_value = True
-        password.is_displayed.return_value = password.is_enabled.return_value = True
-
-        def find_elements(_by, selector):
-            if selector == "input[name='username']":
-                return [username]
-            if selector == "input[name='password']":
-                return [password]
-            return []
-
-        driver.find_elements.side_effect = find_elements
-        credential = mock.Mock(username="stored-user", secret="stored-password")
-        with mock.patch.object(crm_auto_splitter, "read_credential", return_value=credential):
-            self.assertTrue(crm_auto_splitter._fill_crm_login_from_stored_credential(driver))
-
-        username.send_keys.assert_called_once_with("stored-user")
-        password.send_keys.assert_called_once_with("stored-password")
-
     @mock.patch.object(crm_auto_splitter.time, "sleep", return_value=None)
     @mock.patch.object(crm_auto_splitter.time, "monotonic", side_effect=[0, 1, 2, 3, 4])
     @mock.patch.object(crm_auto_splitter, "_click_ng_button", return_value=True)

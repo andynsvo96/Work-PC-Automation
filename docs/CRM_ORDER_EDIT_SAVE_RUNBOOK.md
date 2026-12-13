@@ -193,7 +193,7 @@ app and refresh the dashboard to load the report labels.
 3. Fill in non-secret CRM settings in `config.py`:
 
    ```python
-   CRM_LOGIN_URL = "https://crm2.legacy.printfly.com/login"
+   CRM_LOGIN_URL = "https://crm2.legacy.printfly.com/"
    CRM_PROFILE_DIR = "chrome_profile_crm"
    CRM_HEADLESS = True
    CRM_ALLOW_VISIBLE_FALLBACK = False
@@ -260,7 +260,7 @@ The current workers use this pattern:
 1. Build URL from `PROCESSOR_ORDER_URL_TEMPLATE` or `https://crm2.legacy.printfly.com/order/{order_id}`.
 2. Call `safe_get_with_partial_load(driver, target_url, "CRM order {order_id}")`.
 3. Detect login or "not authenticated".
-4. Login or click saved login if needed.
+4. If CRM requires sign-in, use the OS-stored username on the **Continue** page and the stored password on the Printfly sign-in page.
 5. Reload the target order URL.
 6. Wait for the CRM app context and order Angular scope.
 

@@ -15,6 +15,7 @@ Each computer owns its queue, browser sessions, credentials, and recovery receip
 - Sends Slack start/end/lunch/custom status messages.
 - Rotates day-specific Slack messages.
 - Runs CRM automation workers for address validation, stock unlocks, rush goods ordering, auto-splitting, shipping bypasses, push-back handling, Sleeve Prints reachouts, and queue-driven issue processing.
+- **CRM sign-in** uses the existing `WorkAutomation/CRM` credential when a worker session expires. The worker enters the stored username, clicks **Continue**, then fills the password on the Printfly sign-in page and reopens the requested report or order. The next worker run loads the change.
 - **Stock Unlocker** uses **Order Preview > Stock Auto Ordering Unlocked > Apply** on the selected CRM report. When Product Separator has orders on hold, Unlocker selects the eligible rows on that same report and verifies the selection before applying the update. It waits for CRM confirmation before reopening the report for more eligible rows. The next worker run loads this change.
 - **Rush Contracted Orders:** in **Processing > Run automation**, click **Unlocker**, **Order Goods**, **Bypasser**, or **Push Back** to cycle through **Regular Orders** (blue), **Contracted Orders** (purple), and **Off** (gray). Each tool has its own selection. Open its Rush list in **Settings > CRM links & defaults** to edit **Regular Orders** and **Contracted Orders** links in the same dialog. **Enable All** selects the regular report for each newly enabled tool and preserves the choices for tools already on. A purple tool needs its contracted report link before it can run. Restart the app and refresh the dashboard to load these controls.
 - **CRM Links:** **Settings > CRM links & defaults** includes **Bypasser** and **Push Back** under both **Free** and **All**, plus **Unlocker High Value List** under **High Value**. High Value Unlocker uses the regular Rush Unlocker link when its own field is empty. Restart the app and refresh the dashboard to load these link settings.
@@ -691,6 +692,10 @@ Some browser suites also require ignored local fixture assets, such as the
 Angular fixture used by the native editors, or suite-specific driver variables.
 Missing prerequisites cause skips; report them separately from passing tests.
 Browser verification must use local fixtures and isolated profiles.
+
+Verify CRM sign-in with `python -m unittest discover -s tests -p test_copyright_cancel_browser.py`.
+The suite uses a local ChromeDriver and a loopback fixture for the username and
+password pages, delayed redirects, and rejected sign-in attempts.
 
 Verify Queue reports, sorting, task controls, and execution order with:
 

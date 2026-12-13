@@ -75,10 +75,10 @@ from workers.salesforce_verification import (
     finish_request as finish_salesforce_verification_request,
 )
 from credential_store import (
-    CRM_CREDENTIAL_TARGET,
     SALESFORCE_CREDENTIAL_TARGET,
     read_windows_credential,
 )
+from workers import crm_login
 from workers.crm_auto_splitter import (
     ANGULAR_APPLY_JS,
     SplitterError,
@@ -88,7 +88,6 @@ from workers.crm_auto_splitter import (
     _click_ng_button,
     _get_order_live_state,
     _is_cancel_order_status,
-    _handle_login_if_needed,
     _money_text,
     _open_record_transaction,
     _order_scope,
@@ -979,205 +978,14 @@ def _html_with_bold_placeholder_reason(body_text, reason):
     )
 
 
-def _is_crm_login_page(driver):
-    text = _visible_text(driver).lower()
-    url = str(driver.current_url or "").lower()
-    title = str(driver.title or "").lower()
-    return "/login" in url or "crm2" in url and "login" in text or "login" in title and "salesforce" not in text
-
-
-def _click_crm_login_button(driver):
-    return bool(
-        driver.execute_script(
-            """
-            const candidates = Array.from(document.querySelectorAll('button,input[type=submit],a,[role=button],div,span'));
-            const visible = candidates.filter((el) => {
-              const text = (el.innerText || el.value || el.getAttribute('aria-label') || '')
-                .replace(/\\s+/g, ' ').trim().toLowerCase();
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle(el);
-              return rect.width > 20 && rect.height > 15
-                && style.display !== 'none' && style.visibility !== 'hidden'
-                && (text === 'login' || text === 'log in' || text.includes('sign in'));
-            });
-            if (!visible.length) return false;
-            visible.sort((a, b) => {
-              const ar = a.getBoundingClientRect();
-              const br = b.getBoundingClientRect();
-              return (br.width * br.height) - (ar.width * ar.height);
-            });
-            const button = visible[0];
-            button.scrollIntoView({block: 'center', inline: 'center'});
-            button.click();
-            return true;
-            """
-        )
-    )
-
-
-def _visible_login_inputs(driver):
-    inputs = []
-    for element in driver.find_elements("css selector", "input"):
-        try:
-            if element.is_displayed() and element.size.get("width", 0) > 20 and element.size.get("height", 0) > 10:
-                inputs.append(element)
-        except Exception:
-            pass
-    return inputs
-
-
-def _fill_crm_login_with_selenium(driver, username, password):
-    inputs = _visible_login_inputs(driver)
-    password_input = None
-    for element in inputs:
-        try:
-            if (element.get_attribute("type") or "").lower() == "password":
-                password_input = element
-                break
-        except Exception:
-            pass
-    username_input = None
-    for element in inputs:
-        if element == password_input:
-            continue
-        try:
-            hint = " ".join(
-                [
-                    element.get_attribute("type") or "",
-                    element.get_attribute("name") or "",
-                    element.get_attribute("id") or "",
-                    element.get_attribute("placeholder") or "",
-                    element.get_attribute("autocomplete") or "",
-                ]
-            ).lower()
-            if any(token in hint for token in ("user", "email", "login", "text")):
-                username_input = element
-                break
-        except Exception:
-            pass
-    if username_input is None:
-        username_input = next((element for element in inputs if element != password_input), None)
-    if username_input is None or password_input is None:
-        return False
-
-    for element, value in ((username_input, username), (password_input, password)):
-        try:
-            element.click()
-            element.send_keys(Keys.COMMAND if sys.platform == "darwin" else Keys.CONTROL, "a")
-            element.send_keys(value)
-        except Exception:
-            return False
-    return True
-
-
-def _click_crm_login_with_selenium(driver):
-    preferred = []
-    fallback = []
-    for element in driver.find_elements("css selector", "button,input[type=submit],a,[role=button],div,span"):
-        try:
-            if not element.is_displayed():
-                continue
-            text = _clean_text(
-                " ".join(
-                    [
-                        element.text or "",
-                        element.get_attribute("value") or "",
-                        element.get_attribute("aria-label") or "",
-                    ]
-                )
-            ).lower()
-            if text not in {"login", "log in"} and "sign in" not in text:
-                continue
-            tag = (element.tag_name or "").lower()
-            role = (element.get_attribute("role") or "").lower()
-            if tag in {"button", "a", "input"} or role == "button":
-                preferred.append(element)
-            else:
-                fallback.append(element)
-        except Exception:
-            pass
-    for element in preferred + fallback:
-        try:
-            driver.execute_script("arguments[0].scrollIntoView({block: 'center', inline: 'center'});", element)
-            element.click()
-            return True
-        except Exception:
-            pass
-    try:
-        driver.switch_to.active_element.send_keys(Keys.ENTER)
-        return True
-    except Exception:
-        return False
-
-
 def _login_to_crm_if_needed(driver, target_url, login_wait_seconds=0):
-    if not _is_crm_login_page(driver):
-        return False
-
-    credential = read_windows_credential(CRM_CREDENTIAL_TARGET)
-    username = credential.username.strip()
-    password = credential.secret
-    if username and password:
-        _fill_crm_login_with_selenium(driver, username, password)
-        driver.execute_script(
-            """
-            const username = arguments[0];
-            const password = arguments[1];
-            const visibleInputs = Array.from(document.querySelectorAll('input')).filter((el) => {
-              const rect = el.getBoundingClientRect();
-              const style = window.getComputedStyle(el);
-              return rect.width > 20 && rect.height > 10 && style.display !== 'none' && style.visibility !== 'hidden';
-            });
-            const userInput = visibleInputs.find((el) => {
-              const hint = `${el.type || ''} ${el.name || ''} ${el.id || ''} ${el.placeholder || ''} ${el.autocomplete || ''}`.toLowerCase();
-              return hint.includes('email') || hint.includes('user') || hint.includes('login') || hint.includes('text');
-            }) || visibleInputs.find((el) => (el.type || '').toLowerCase() !== 'password');
-            const passInput = visibleInputs.find((el) => (el.type || '').toLowerCase() === 'password');
-            function setValue(el, value) {
-              if (!el) return;
-              el.focus();
-              el.value = value;
-              el.dispatchEvent(new Event('input', {bubbles: true}));
-              el.dispatchEvent(new Event('change', {bubbles: true}));
-              el.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true}));
-            }
-            setValue(userInput, username);
-            setValue(passInput, password);
-            return true;
-            """,
-            username,
-            password,
-        )
-    clicked = _click_crm_login_with_selenium(driver) or _click_crm_login_button(driver)
-    if not clicked:
-        clicked = _click_exact_visible_text(driver, "Log In") or _click_exact_visible_text(driver, "Login")
-    if not clicked:
-        try:
-            driver.switch_to.active_element.submit()
-            clicked = True
-        except Exception:
-            clicked = bool(
-                driver.execute_script(
-                    """
-                    const form = document.querySelector('form');
-                    if (!form) return false;
-                    form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
-                    if (typeof form.submit === 'function') form.submit();
-                    return true;
-                    """
-                )
-            )
-    if not clicked:
-        raise CopyrightCancelError("CRM login page appeared, but the Login button was not found.")
-    deadline = time.monotonic() + max(20, login_wait_seconds)
-    while time.monotonic() < deadline:
-        time.sleep(1)
-        if not _is_crm_login_page(driver):
-            safe_get_with_partial_load(driver, target_url, "CRM order after login")
-            return True
-    if username and password:
-        raise CopyrightCancelError("CRM login did not complete after submitting configured credentials.")
-    return _handle_login_if_needed(driver, target_url, login_wait_seconds=login_wait_seconds)
+    try:
+        if not crm_login.login_if_needed(driver, manual_wait=login_wait_seconds):
+            return False
+    except crm_login.CrmLoginError as error:
+        raise CopyrightCancelError(str(error)) from None
+    safe_get_with_partial_load(driver, target_url, "CRM order after login")
+    return True
 
 
 def _open_initial_crm_order(driver, order_url, order_id, login_wait_seconds=0):
@@ -1188,17 +996,7 @@ def _open_initial_crm_order(driver, order_url, order_id, login_wait_seconds=0):
         nonlocal signed_in
         try:
             driver.switch_to.default_content()
-            form_ready = driver.execute_script(
-                """
-                if (location.origin !== new URL(arguments[0]).origin) return false;
-                return Array.from(document.querySelectorAll('input[type="password"]')).some(input => {
-                  const rect = input.getBoundingClientRect();
-                  return rect.width > 20 && rect.height > 10 && getComputedStyle(input).visibility === 'visible';
-                });
-                """,
-                order_url,
-            )
-            if not form_ready or not _is_crm_login_page(driver):
+            if not crm_login.is_login_page(driver):
                 return False
         except WebDriverException:
             return False  # The browser can still be changing documents during the redirect.
