@@ -663,6 +663,40 @@ test("Order All Selected requires a selection and respects automatic apply exclu
   assert.ok(f.events.filter(([op]) => op.startsWith("stock-")).every(([, id]) => id !== 2));
 });
 
+test("Push Back starts a fresh edit after Save All and a stock rejection", async () => {
+  let id = 0;
+  const f = fixture({ id: () => `operation-${++id}` });
+  const order = f.pages.get(2);
+  order.snapshot.dates = { production: "2026-12-21", due: "2026-12-28" };
+  order.stockFailure = true;
+  order.stockFailureMessage = "No purchase plan available for products";
+  await f.run("scan");
+  await f.request("select", { orderId: "1000001", selected: false });
+  const prepared = await f.run("prepare");
+  const draft = emptyDraft();
+  draft.dates.production = "2026-12-22";
+  draft.notes.sales = "Save this once";
+  await f.request("draft", { draft, revision: prepared.revision + 1 });
+  await f.run("apply");
+  const firstSave = await f.run("save");
+  order.snapshot.dates.production = "2026-12-22";
+  const stock = await f.run("order-all");
+  assert.equal(stock.phase, "complete");
+  assert.equal(stock.stock.phase, "review");
+  const operationStart = f.events.length;
+
+  const state = await f.run("push-back");
+  assert.equal(state.phase, "complete");
+  assert.notEqual(state.batchId, firstSave.batchId);
+  assert.deepEqual(state.orders.map(row => row.selected), [false, true]);
+  assert.deepEqual(order.expected.dates, { production: "2026-12-23" });
+  assert.deepEqual(order.expected.notes, emptyDraft().notes);
+  assert.equal(order.stockCalls, 1);
+  assert.equal(order.saved, 2);
+  assert.deepEqual(state.stockReceipts, stock.stockReceipts);
+  assert.ok(f.events.slice(operationStart).every(([, tabId]) => tabId === 2));
+});
+
 test("window stock skips primary and duplicate editors while preserving an active editing batch", async () => {
   for (const editingTab of [1, 4]) {
     const f = fixture(); await f.run("scan"); await f.run("prepare"); await f.draft();
@@ -689,6 +723,7 @@ test("window stock starts every ready order before waiting and journals the whol
   const state = await f.request("get");
   assert.equal(state.busy, true); assert.equal(state.stockReceipts.length, 4);
   await assert.rejects(f.request("order-all"), /Wait for/);
+  await assert.rejects(f.request("push-back"), /Wait for/);
   await assert.rejects(f.request("order-all", { windowId: 22 }), /other Chrome window/);
   finish(); await f.controller.running.get(11);
   assert.equal((await f.request("get")).stock.phase, "complete");

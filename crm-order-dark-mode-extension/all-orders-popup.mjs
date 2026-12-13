@@ -261,7 +261,8 @@ function renderButtons() {
   byId("order-all").disabled = busy || !selected.length;
   const quickToggle = byId("quick-toggle");
   quickToggle.disabled = localRequest || !canPushBack(state);
-  quickToggle.title = state.draft.dates?.production ? "Clear the staged Production Date to use Quick Edits." : "Quick Edits";
+  quickToggle.title = state.phase !== "complete" && state.draft.dates?.production ?
+    "Clear the staged Production Date to use Quick Edits." : "Quick Edits";
   if (quickToggle.disabled) showQuickEdits(false);
   byId("edit").disabled = busy || !selected.length || !["scanned", "prepared"].includes(state.phase) || selected.every(order => order.status === "prepared");
   byId("apply").disabled = busy || !selected.length || !editable || !hasChanges(state.draft) || selected.some(order => order.status !== "prepared");

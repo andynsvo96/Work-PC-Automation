@@ -793,6 +793,37 @@ class AllOrdersBrowserTests(unittest.TestCase):
         for tab in (1, 2):
             self.assertEqual(self.driver.execute_script("const win=document.getElementById('tab-'+arguments[0]).contentWindow;return [win.fixtureScope.editMode,win.fixtureStockCalls,win.fixtureSaveCount];", tab), [True, [], 0])
 
+    def test_popup_push_back_is_enabled_after_save_all_and_stock_review(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("""
+          const win = document.getElementById('tab-2').contentWindow;
+          win.fixtureNoPurchasePlanFor = '100';
+          win.fixtureResource.fulfillmentDate = '2026-12-04';
+        """)
+        self.popup()
+        self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000001"]').click()
+        self.wait.until(lambda d: d.find_element(By.ID, "orders-count").text == "1 of 2 orders included")
+        self.click_wait("orders-edit", "Choose your shared edits")
+        self.driver.find_element(By.ID, "orders-note-sales").send_keys("Save this once")
+        self.click_wait("orders-apply", "Changes are applied")
+        self.click_wait("orders-save", "completed native Save Order")
+        self.driver.find_element(By.ID, "orders-order-all").click()
+        self.wait.until(lambda d: "0 ordered, 0 skipped, 1 need review" in d.find_element(By.ID, "orders-stock-status").text)
+        self.assertIn("No purchase plan", self.driver.find_element(By.CSS_SELECTOR, ".stock-result.review").text)
+        self.wait.until(lambda d: d.find_element(By.ID, "orders-quick-toggle").is_enabled())
+        self.driver.find_element(By.ID, "orders-quick-toggle").click()
+        self.driver.find_element(By.ID, "orders-push-back").click()
+        self.wait.until(lambda d: "Production Date saved as 2026-12-02" in d.find_element(By.ID, "orders-list").text)
+
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("""
+          const saved = JSON.parse(localStorage.getItem('offline-all-orders:1000002'));
+          const win = document.getElementById('tab-2').contentWindow;
+          return [saved.scheduledPrintDate, saved.fulfillmentDate, saved.salesNotes, win.fixtureSaveCount,
+            win.fixtureStockCalls, document.getElementById('tab-1').contentWindow.fixtureSaveCount];
+        """), ["2026-12-02", "2026-12-04", "Keep original Sales Note\nSave this once", 2, ["100", "101"], 0])
+
     def test_popup_window_stock_retries_a_rejected_design_after_rescan(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))

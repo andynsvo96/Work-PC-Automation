@@ -226,7 +226,7 @@ export class AllOrdersController {
     if (action === "prepare" || action === "push-back") {
       await assertStockIdle(this, state);
       await this.checkOtherBatches(state);
-      state.batchId ||= this.id();
+      if (state.phase === "complete" || !state.batchId) state.batchId = this.id();
     }
     if (["preview", "apply"].includes(action) && !["prepared", "previewed"].includes(state.phase)) throw Error("Enter Edit Order on every included order first.");
     if (["preview", "apply"].includes(action) && !hasChanges(state.draft)) throw Error("Choose a date or print-area change, or enter a new note.");
@@ -536,12 +536,23 @@ export class AllOrdersController {
   }
 
   async pushBack(state) {
-    const fromScan = state.phase === "scanned";
+    const startingPhase = state.phase;
+    const opensEditors = ["scanned", "complete"].includes(startingPhase);
     const includedBefore = this.selected(state).length;
-    if (fromScan) {
+    if (startingPhase === "complete") {
+      state.draft = emptyDraft();
+      state.revision++;
+      for (const order of this.selected(state)) {
+        delete order.original;
+        delete order.expected;
+        delete order.skipSave;
+        delete order.preview;
+      }
+    }
+    if (opensEditors) {
       await this.prepare(state, true);
       if (!this.selected(state).length) {
-        state.phase = "scanned";
+        state.phase = startingPhase;
         delete state.batchId;
         state.message = "Push Back skipped every selected order. See the order rows for details.";
         return;
@@ -560,7 +571,7 @@ export class AllOrdersController {
       return;
     }
     await this.run(state, "apply", includedBefore);
-    if (fromScan && state.phase === "applied") {
+    if (opensEditors && state.phase === "applied") {
       state.message = "Saving updated Production Dates through CRM…";
       await this.run(state, "save");
       state.message += uncheckedMessage(includedBefore - this.selected(state).length);

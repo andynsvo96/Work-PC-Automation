@@ -56,8 +56,10 @@ export function hasChanges(draft) {
 
 export function canPushBack(state) {
   const selected = state.orders.filter(order => order.selected);
-  return !state.busy && selected.length > 0 && !state.draft.dates?.production && !state.draft.pushBack &&
-    (state.phase === "scanned" || (["prepared", "previewed"].includes(state.phase) && selected.every(order => order.status === "prepared")));
+  if (state.busy || !selected.length) return false;
+  if (state.phase === "complete") return selected.every(order => closedEditorStatuses.includes(order.status));
+  return !state.draft.dates?.production && !state.draft.pushBack && (state.phase === "scanned" ||
+    (["prepared", "previewed"].includes(state.phase) && selected.every(order => order.status === "prepared")));
 }
 
 export function canChangeOrderSelection(state, order, selected) {

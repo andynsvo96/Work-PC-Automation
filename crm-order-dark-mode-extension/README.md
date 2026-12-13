@@ -28,6 +28,14 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Push Back after Order All Selected - 1.8.70
+
+After **Order All Selected** finishes, use **Quick Edits > Push Back** on checked
+orders whose tabs stayed open, including orders that show **No purchase plan**.
+Push Back can start a fresh date edit after **Save All** and reads the current
+dates from each order. Reload CRM Order Assistant at `chrome://extensions` and
+refresh open CRM order pages after resolving any open edits.
+
 ## Push Back quick edit - 1.8.69
 
 In **All Orders editor**, use the square arrow beside **Order All Selected**
