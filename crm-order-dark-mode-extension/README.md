@@ -491,16 +491,11 @@ remembers your choice in this Chrome profile. On this report, preload uses CRM's
 **Design Previews** and **Customer Artwork** options together. Turn preloading
 off before changing those options if you want to review with a different setup.
 
-The progress bar counts orders shown on the current report page. It shows how
-many are ready, how many remain, and an estimated time once enough orders have
-loaded. The extension loads available preview sources in the background while
-the report stays in place. For previews CRM only starts when they enter view,
-the extension makes one pass through the needed rows and returns to the
-starting position while the images finish loading. Earlier pending previews
-do not delay that pass. The final count distinguishes image errors from
-previews the extension could not verify. **Next unresolved order** jumps
-through those orders. Revealing hidden orders or changing report pages
-prepares the new set.
+The extension loads available preview sources in the background while the
+report stays in place. For previews CRM only starts when they enter view, the
+extension makes one pass through the needed rows and returns to the starting
+position while the images finish loading. Revealing hidden orders or changing
+report pages prepares the new set.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM report.
 The local app can stay running.

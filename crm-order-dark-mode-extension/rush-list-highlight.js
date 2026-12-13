@@ -633,7 +633,7 @@ function crmStartRushListTools() {
     // adjacent order row is what controls list highlighting and eligibility.
     if (records.some(({ target }) => {
       const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
-      return !element?.closest("tr.image-preview, #crm-list-preload-status");
+      return !element?.closest("tr.image-preview");
     })) crmQueueRushListRefresh();
   });
   observer.observe(document.documentElement, {

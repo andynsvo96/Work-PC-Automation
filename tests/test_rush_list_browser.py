@@ -171,33 +171,26 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(button.get_attribute("aria-pressed"), "true")
         self.assertEqual(button.find_element(By.XPATH, "preceding-sibling::*[1]").get_attribute("id"),
                          "crm-list-hide-issues-button")
-        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        progress = panel.find_element(By.TAG_NAME, "progress")
-        WebDriverWait(self.driver, 5).until(lambda _: "left" in panel.text)
-        self.assertEqual(progress.get_property("max"), 300)
-        self.assertLess(progress.get_property("value"), 300)
-        WebDriverWait(self.driver, 20).until(lambda _: "All 300 orders ready" in panel.text)
-        self.assertEqual(progress.get_property("value"), 300)
-        self.assertEqual(self.driver.execute_script("""
+        self.assertFalse(self.driver.find_elements(By.CSS_SELECTOR, "#crm-list-preload-status, .dashhead progress"))
+        WebDriverWait(self.driver, 10).until(lambda d: d.execute_script("""
             const images = [...document.querySelectorAll("tr.image-preview img")];
-            return [images.filter(image => image.complete && image.naturalWidth > 0).length,
-                    document.querySelector("#report-container").scrollTop, fixtureClicks.length,
+            return images.length === 602 && images.every(image => image.complete && image.naturalWidth > 0);
+        """))
+        self.assertEqual(self.driver.execute_script("""
+            return [document.querySelector("#report-container").scrollTop, fixtureClicks.length,
                     fixturePreviewScrollPositions.every(position => position === 17)];
-        """), [602, 17, 0, True])
+        """), [17, 0, True])
+        self.assertFalse(self.driver.find_elements(By.CSS_SELECTOR, "#crm-list-preload-status, .dashhead progress"))
 
-    def test_report_preload_enables_both_types_and_flags_failed_orders(self):
-        button = self.show_preview_preload(12, options_enabled=False, broken_order=11)
-        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        WebDriverWait(self.driver, 12).until(lambda _: "11 of 12 orders ready · 1 with image errors" in panel.text)
+    def test_report_preload_enables_both_types_and_keeps_loading_past_a_failed_image(self):
+        self.show_preview_preload(12, options_enabled=False, broken_order=11)
+        WebDriverWait(self.driver, 8).until(lambda d: d.execute_script("""
+            const failed = document.querySelector('[data-id="6000011"] + tr img:nth-child(2)');
+            const last = document.querySelector('tr.image-preview:last-child img:last-child');
+            return failed.hasAttribute("src") && failed.complete && failed.naturalWidth === 0 && last.naturalWidth > 0;
+        """))
         self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"),
                          [["designPreviews", "customerArtwork", "enlargePreviews"]])
-        panel.find_element(By.TAG_NAME, "button").click()
-        self.assertGreater(self.driver.execute_script("return document.querySelector('#report-container').scrollTop;"), 17)
-        button.click()
-        WebDriverWait(self.driver, 5).until(lambda _: not panel.is_displayed())
-        self.assertEqual(button.get_attribute("aria-pressed"), "false")
-        self.assertEqual(self.driver.execute_script(
-            "return localStorage.getItem('fixture-extension:crmReport967Preload');"), "false")
 
     def test_report_preload_toggle_stops_the_sweep_and_stays_off_after_reload(self):
         button = self.show_preview_preload(60, native_only=True)
@@ -211,12 +204,14 @@ class RushListBrowserTests(unittest.TestCase):
         self.load_list_tools(30, 12, 0, preload=True)
         self.assertEqual(wait.until(lambda d: d.find_element(By.ID, "crm-list-preload-button"))
                          .get_attribute("aria-pressed"), "false")
-        self.assertFalse(self.driver.find_element(By.ID, "crm-list-preload-status").is_displayed())
+        self.assertFalse(self.driver.find_elements(By.ID, "crm-list-preload-status"))
 
     def test_report_preload_reaches_native_tiles_in_a_custom_scroll_pane(self):
         self.show_preview_preload(16, native_only=True)
-        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        WebDriverWait(self.driver, 15).until(lambda _: "All 16 orders ready" in panel.text)
+        WebDriverWait(self.driver, 12).until(lambda d: d.execute_script("""
+            return document.querySelector("tr.image-preview:last-child img:last-child").naturalWidth === 10 &&
+                   document.querySelector("#report-container").scrollTop === 17;
+        """))
         self.assertEqual(self.driver.execute_script("""
             return [document.querySelector("#report-container").scrollTop,
                     fixturePreviewScrollPositions.some(position => position > 17),
@@ -225,16 +220,18 @@ class RushListBrowserTests(unittest.TestCase):
 
     def test_report_preload_keeps_loading_later_orders_while_an_early_tile_stalls(self):
         self.show_preview_preload(24, stalled_orders=(1,))
-        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        WebDriverWait(self.driver, 8).until(lambda _: "23 of 24 ready" in panel.text)
-        self.assertIn("1 remaining", panel.text)
-        WebDriverWait(self.driver, 12).until(lambda _: "23 of 24 orders ready · 1 unverified" in panel.text)
+        WebDriverWait(self.driver, 8).until(lambda d: d.execute_script("""
+            return !document.querySelector("tr.image-preview img").hasAttribute("src") &&
+                   document.querySelector("tr.image-preview:last-child img:last-child").naturalWidth === 10;
+        """))
 
     def test_report_preload_sweeps_292_native_orders_without_waiting_on_early_tiles(self):
         self.show_preview_preload(292, native_only=True, stalled_orders=range(1, 38))
-        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        WebDriverWait(self.driver, 16).until(lambda _: "255 of 292 ready" in panel.text and self.driver.execute_script(
-            "return document.querySelector('#report-container').scrollTop;") == 17)
+        WebDriverWait(self.driver, 16).until(lambda d: d.execute_script("""
+            const images = [...document.querySelectorAll("tr.image-preview img")];
+            return images.filter(image => image.naturalWidth === 10).length === 549 &&
+                   document.querySelector("#report-container").scrollTop === 17;
+        """))
         self.assertEqual(self.driver.execute_script("""
             const pane = document.querySelector("#report-container");
             const positions = fixturePreviewScrollPositions.filter(position => position > 17);
@@ -242,7 +239,6 @@ class RushListBrowserTests(unittest.TestCase):
                         index === 0 || position >= positions[index - 1]),
                     document.querySelector("tr.image-preview:last-child img:last-child").naturalWidth];
         """), [17, True, 10])
-        WebDriverWait(self.driver, 12).until(lambda _: "255 of 292 orders ready · 37 unverified" in panel.text)
 
     def highlighted(self):
         return self.driver.execute_script("return [...document.querySelectorAll('.crm-list-rush')].map(row => row.id).sort();")
