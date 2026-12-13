@@ -734,6 +734,14 @@ class AllOrdersBrowserTests(unittest.TestCase):
     def test_popup_orders_only_checked_tabs_and_keeps_one_line_results_after_reopening(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("""
+          const remove = fixtureApi.tabs.remove;
+          window.fixtureCloseAttempts = [];
+          fixtureApi.tabs.remove = async ids => {
+            fixtureCloseAttempts.push(ids);
+            if (fixtureCloseAttempts.length > 1) await remove(ids);
+          };
+        """)
         self.popup()
         self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').click()
         self.wait.until(lambda d: d.find_element(By.ID, "orders-count").text == "1 of 2 orders included")
@@ -745,6 +753,7 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.assertEqual([result.text for result in results], ["Stock ordered", "Not selected"])
         self.driver.save_screenshot(str(self.artifacts / "popup-window-stock.png"))
         self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("return fixtureCloseAttempts;"), [[1], [1]])
         self.assertEqual(self.driver.execute_script("return fixtureClosedTabs.map(tab => [tab.id, tab.stockCalls]);"),
                          [[1, ['100']]])
         self.assertEqual(self.driver.execute_script("return document.getElementById('tab-2').contentWindow.fixtureStockCalls;"), [])

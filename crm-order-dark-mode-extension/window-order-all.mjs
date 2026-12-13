@@ -60,31 +60,56 @@ async function inspect(controller, state, order) {
     documents: copies.map(({ orderId, tabId, documentId }) => ({ orderId, tabId, documentId })) };
 }
 
+async function matchingOrderTabs(controller, state, order) {
+  const tabs = await controller.api.tabs.query({ windowId: state.windowId });
+  return tabs.filter(tab => tab.windowId === state.windowId && orderIdFromUrl(tab.url) === order.orderId);
+}
+
 async function closeConfirmedTabs(controller, state, order, documents) {
+  const editor = state.orders.find(row => row.orderId === order.orderId);
+  if (editor) editor.selected = false;
+  order.closed = false;
+  const known = new Map(documents.map(copy => [copy.tabId, copy]));
+  let tabs;
   try {
-    for (const copy of documents) {
-      if (!copy.documentId) throw Error("The original Chrome document could not be identified.");
-      const read = await execute(controller, state, copy, { op: "inspect" });
-      if (read.skipReason || stockVersion(read) !== order.stockVersion ||
-          read.reviews?.some(entry => read.designs.some(design => design.id === entry.id))) {
-        throw Error("The order page changed after stock was ordered.");
+    tabs = await matchingOrderTabs(controller, state, order);
+    let removalError;
+    // A tab can be opened or closed while the stock request runs, or Chrome
+    // can leave a tab open after a close request. Recheck any remaining copy.
+    for (let attempt = 0; tabs.length && attempt < 2; attempt++) {
+      const copies = tabs.map(({ id }) => known.get(id) || { tabId: id, orderId: order.orderId });
+      for (const copy of copies) {
+        const discover = !known.has(copy.tabId);
+        if (!discover && !copy.documentId) throw Error("The original Chrome order document could not be identified.");
+        const read = await execute(controller, state, copy, { op: "inspect" }, discover);
+        if (!copy.documentId) throw Error("The Chrome order document could not be identified.");
+        if (read.skipReason || stockVersion(read) !== order.stockVersion ||
+            read.reviews?.some(entry => read.designs.some(design => design.id === entry.id))) {
+          throw Error(read.skipReason || "The order page changed after stock was ordered.");
+        }
+        known.set(copy.tabId, copy);
       }
+      for (const copy of copies) {
+        const tab = await controller.tab(copy, state.windowId);
+        if (tab.pendingUrl) throw Error("The order page is navigating.");
+      }
+      try { await controller.api.tabs.remove(copies.map(copy => copy.tabId)); }
+      catch (error) { removalError = error; }
+      tabs = await matchingOrderTabs(controller, state, order);
     }
-    for (const copy of documents) {
-      const tab = await controller.tab(copy, state.windowId);
-      if (tab.pendingUrl) throw Error("The order page is navigating.");
-    }
-    await controller.api.tabs.remove(documents.map(copy => copy.tabId));
-    const editor = state.orders.find(row => row.orderId === order.orderId && documents.some(copy => copy.tabId === row.tabId));
+    if (tabs.length) throw removalError || Error("Chrome still shows an open order tab.");
     if (editor) {
-      editor.selected = false;
       editor.status = "stock-closed";
       editor.message = "Tab closed";
     }
     order.closed = true;
     order.message = "CRM confirmed stock ordered. Order tabs closed.";
-  } catch (_) {
-    order.message = "CRM confirmed stock ordered. Review any order tabs that stayed open.";
+  } catch (error) {
+    if (editor && tabs?.length && !tabs.some(tab => tab.id === editor.tabId)) {
+      editor.tabId = tabs[0].id;
+      editor.duplicates = tabs.slice(1).map(tab => tab.id);
+    }
+    order.message = `CRM confirmed stock ordered. Order tabs stayed open. ${error.message}`;
   }
 }
 
@@ -173,12 +198,13 @@ export async function runWindowOrderAll(controller, state) {
       order.message = error.message;
     }
     await controller.persist(state);
+    if (order.status === "confirmed") {
+      await closeConfirmedTabs(controller, state, order, documents.get(order.orderId));
+      await controller.persist(state);
+    }
   }));
   const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
   if (recordingFailure) throw recordingFailure.reason;
-  for (const order of ready.filter(order => order.status === "confirmed")) {
-    await closeConfirmedTabs(controller, state, order, documents.get(order.orderId));
-  }
   const count = status => stock.orders.filter(order => order.status === status).length;
   stock.phase = count("review") ? "review" : "complete";
   stock.message = `${count("confirmed")} ordered, ${count("skipped")} skipped, ${count("review")} need review.`;

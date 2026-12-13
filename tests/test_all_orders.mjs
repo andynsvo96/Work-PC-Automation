@@ -715,11 +715,13 @@ test("window stock skips primary and duplicate editors while preserving an activ
 test("window stock starts every ready order before waiting and journals the whole batch first", async () => {
   const f = fixture();
   await f.run("scan"); await f.run("scan", { windowId: 22 });
+  const otherReady = f.pages.get(2);
   let finish;
   f.pages.get(1).stockWait = new Promise(resolve => { finish = resolve; });
   await f.request("order-all");
-  for (let i = 0; i < 30 && !f.pages.get(2).stockCalls; i++) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.pages.get(2).stockCalls, 1);
+  for (let i = 0; i < 30 && f.pages.has(2); i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(otherReady.stockCalls, 1);
+  assert.equal(f.pages.has(2), false, "close the confirmed order while another stock request is still waiting");
   const state = await f.request("get");
   assert.equal(state.busy, true); assert.equal(state.stockReceipts.length, 4);
   await assert.rejects(f.request("order-all"), /Wait for/);
@@ -727,6 +729,31 @@ test("window stock starts every ready order before waiting and journals the whol
   await assert.rejects(f.request("order-all", { windowId: 22 }), /other Chrome window/);
   finish(); await f.controller.running.get(11);
   assert.equal((await f.request("get")).stock.phase, "complete");
+});
+
+test("confirmed window stock closes matching late duplicates only in the source window", async () => {
+  const f = fixture();
+  await f.run("scan");
+  await f.request("select", { orderId: "1000002", selected: false });
+  const save = f.api.storage.session.set;
+  let opened = false;
+  f.api.storage.session.set = async values => {
+    await save(values);
+    if (opened || !values[SESSION_PREFIX + 11]?.stockReceipts?.some(entry => entry.state === "confirmed")) return;
+    opened = true;
+    const primary = f.pages.get(1);
+    f.pages.get(4).windowId = 22;
+    f.pages.set(6, { ...primary, id: 6, doc: "late-duplicate", stockCalls: 0 });
+  };
+
+  const state = await f.run("order-all");
+  assert.deepEqual(f.events.filter(([op]) => op === "close").map(([, id]) => id), [1, 6]);
+  assert.equal(f.pages.has(4), true);
+  assert.equal(f.pages.has(2), true);
+  assert.equal(state.orders[0].selected, false);
+  assert.equal(state.orders[0].status, "stock-closed");
+  assert.equal(state.stock.orders[0].closed, true);
+  assert.deepEqual(f.events.filter(([op]) => op === "stock-order"), [["stock-order", 1]]);
 });
 
 test("window receipts protect changed duplicate-tab choices, other windows, and allow newly added quantities", async () => {
@@ -887,6 +914,8 @@ test("a confirmed tab that starts editing before closure stays open", async () =
   };
   const state = await f.stock();
   assert.match(state.stock.orders[0].message, /stayed open/);
+  assert.equal(state.stock.orders[0].closed, false);
+  assert.equal(state.orders[0].selected, false);
   assert.equal(f.pages.has(1), true);
   assert.equal(f.pages.get(4).editMode, true);
   assert.equal(f.pages.has(2), false);

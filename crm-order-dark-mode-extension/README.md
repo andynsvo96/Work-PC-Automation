@@ -28,6 +28,15 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Close confirmed stock orders - 1.8.71
+
+**Order All Selected** unchecks each fully confirmed order and closes its
+matching CRM tabs in the original Chrome window as soon as that order finishes.
+This includes matching duplicates opened while CRM was ordering. **Stock ordered
+· Tab open** means a tab still needs attention. Hover over the result for the
+reason. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
+order pages after resolving open edits.
+
 ## Push Back after Order All Selected - 1.8.70
 
 After **Order All Selected** finishes, use **Quick Edits > Push Back** on checked
@@ -474,6 +483,22 @@ still open hidden issue rows on the current report page. Starting with **1.8.27*
 the eye remembers your choice in the current Chrome profile across refreshes and
 when you return to the report. Issue rows are visible by default.
 
+### Preload all report previews
+
+On **Non High Value Goods - Unreviewed DS Orders** (report 967), the download
+icon beside the eye turns preview preloading on or off. It starts **On** and
+remembers your choice in this Chrome profile. On this report, preload uses CRM's
+**Design Previews** and **Customer Artwork** options together. Turn preloading
+off before changing those options if you want to review with a different setup.
+
+The progress bar counts orders shown on the current report page. It shows how
+many are ready, how many remain, and an estimated time once enough orders have
+loaded. The report may move through its rows to trigger CRM's preview loader
+and returns to your starting position when preparation finishes or you turn it
+off. Wait for **All orders ready** before reviewing. If some previews could
+not be confirmed, **Next order needing attention** jumps to each affected row
+in turn. Revealing hidden orders or changing report pages prepares the new set.
+
 Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM report.
 The local app can stay running.
 
@@ -723,9 +748,9 @@ and already ordered stock are excluded. A one-line stock result replaces each
 product-tab count. Hover over the result for product-tab details. Starting an
 edit clears the stock results from the popup. All matching tabs
 for a fully confirmed order close in the source window after the result is
-recorded. If a tab changes, moves, or gains a draft or dialog, the order stays
-open. Failed or uncertain requests stay open for review. **Rescan** removes
-the closed orders from the list.
+recorded. A matching tab with changed stock, a draft, or a dialog keeps the order
+open. Tabs in other windows stay open. Failed or uncertain requests stay open
+for review. **Rescan** removes the closed orders from the list.
 
 Submission intents and confirmations are retained in extension session storage,
 as well as the existing order-page receipts. Confirmed, unchanged stock is

@@ -301,6 +301,7 @@ function stockResult(stock, order) {
   const labels = { reading: "Checking stock…", ready: "Checking stock…", submitting: "Ordering stock…",
     confirmed: "Stock ordered", skipped: "Skipped", review: "Needs review" };
   let label = labels[stock.status] || stock.message;
+  if (stock.status === "confirmed" && stock.closed === false) label += " · Tab open";
   if (stock.status === "review") {
     if (entries.some(entry => entry.state === "confirmed")) label = "Partially ordered";
     label += " · " + (entries.find(entry => entry.state === "review")?.message || stock.message);
