@@ -3573,7 +3573,10 @@ def clear_automation_queue(view):
     if view not in ("manual", "routine"):
         return False, "Choose the Manual or Routine queue to clear."
     with automation_queue_condition:
-        entries = [task for task in automation_queue_tasks if _automation_queue_view(task) == view]
+        entries = [
+            task for task in automation_queue_tasks
+            if _automation_queue_view(task) == view and task["status"] != "running"
+        ]
         routine_runs_to_stop = [
             task for task in automation_queue_tasks
             if _automation_queue_view(task) == "routine" and task["status"] == "running"
@@ -3581,10 +3584,7 @@ def clear_automation_queue(view):
         ] if view == "manual" else []
         if not _remove_queue_entries_locked(entries, routine_runs_to_stop=routine_runs_to_stop):
             return False, automation_queue_persistence_error
-        running = any(task.get("remove_after_run") for task in entries)
     message = f"{view.title()} queue cleared."
-    if running:
-        message = f"{view.title()} queue cleared. Active entries will be removed when their current runs finish."
     for task in routine_runs_to_stop:
         _stop_queue_task_processes(task["id"])
     if routine_runs_to_stop:

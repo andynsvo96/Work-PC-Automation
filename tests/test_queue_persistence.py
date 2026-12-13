@@ -596,6 +596,31 @@ class QueuePersistenceTests(unittest.TestCase):
         self.assertTrue(server.clear_automation_queue("routine")[0])
         self.assertEqual([row["id"] for row in self.restart()], [remaining["id"]])
 
+    def test_clear_keeps_running_entries_and_persists_their_results(self):
+        routine_schedule = {"frequency": "daily", "time": "13:00"}
+        cases = (
+            ("manual", {"queue_mode": "normal"}, "completed"),
+            ("manual", {"queue_mode": "repeat", "repeat_interval_minutes": 5}, "idle"),
+            ("routine", {"queue_mode": "routine", "routine_schedule": routine_schedule}, "idle"),
+        )
+        for view, options, expected_status in cases:
+            with self.subTest(mode=options["queue_mode"]):
+                task = self.enqueue(**options)
+                with server.automation_queue_condition:
+                    self.assertTrue(server._start_automation_queue_task_locked(task))
+                self.assertTrue(server.clear_automation_queue(view)[0])
+                self.assertEqual(task["status"], "running")
+                self.assertFalse(task.get("remove_after_run"))
+                self.assertFalse(task["cancel_requested"])
+
+                server._finish_automation_queue_task(task, True, "Done")
+                restored = {row["id"]: row for row in self.restart()}[task["id"]]
+                self.assertEqual(restored["status"], expected_status)
+                self.assertEqual(restored["result_context"]["report"]["message"], "Saved result")
+                if expected_status == "idle":
+                    self.assertIsNotNone(restored["next_run_at"])
+                    self.assertEqual(restored["run_history"][0]["message"], "Done")
+
     def test_interrupted_and_uncertain_routines_pause_without_retry(self):
         first = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
         second = self.enqueue(queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})

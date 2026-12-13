@@ -232,10 +232,13 @@ test("both views can cancel a running Routine, and only Routine offers Remove", 
   let confirmation;
   context.confirm = message => { confirmation = message; return false; };
   await context.clearQueueView();
+  assert.match(confirmation, /Running Manual entries will stay in the queue/);
   assert.match(confirmation, /active Routine run will stop/);
   assert.match(confirmation, /schedule will stay active/);
 
   context.toggleQueueView();
+  await context.clearQueueView();
+  assert.match(confirmation, /Running Routine entries will stay in the queue/);
   assert.deepEqual(renderedIds(elements), ["idle-routine", "active-routine"]);
   assert.match(elements.queueList.innerHTML, /cancelQueueTask\('active-routine'\)/);
   assert.match(elements.queueList.innerHTML, /deleteQueueTask\('active-routine'\)">Remove/);
