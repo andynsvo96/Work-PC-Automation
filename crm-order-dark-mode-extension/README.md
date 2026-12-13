@@ -28,6 +28,18 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Order All Selected - 1.8.68
+
+In the toolbar popup or expanded editor, check the orders you want to submit
+and click **Order All Selected**. The action skips unchecked orders, including
+orders automatically unchecked after an edit error. Each row shows one stock
+status in place of its product-tab count. Hover over a result for product-tab
+details. **Edit All Orders** clears the stock messages and brings back the
+product-tab counts. Confirmed orders still close when safe.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh the open CRM
+order pages. The local Automation app can stay running.
+
 ## Print area notes on CRM lists - 1.8.67
 
 Click **Notes - Print Area** in a CRM list header to hide the print area notes
@@ -659,13 +671,12 @@ python -m unittest discover -s tests -p test_all_orders_browser.py
 The browser checks use local fixtures and isolated profiles. Installed-extension
 behavior, live CRM workflows, and macOS remain unverified.
 
-## Order All in Window - 1.8.8
+## Stock ordering from the popup
 
-Open the toolbar popup and click **Order All in Window** to order eligible stock
-for every unique CRM order open in that Chrome window. This includes single- and
-multi-product orders and orders unchecked in the editing list. The editing
-checkboxes apply only to the editor. The expanded editor uses its original
-order window. Other windows, reports, and websites are excluded.
+Open the toolbar popup, check the CRM orders you want to submit, and click
+**Order All Selected**. Both single- and multi-product orders are supported.
+The expanded editor uses the selection from its original Chrome window. Other
+windows, reports, and websites are excluded.
 
 An order in **Edit Order** is skipped, including when any duplicate tab for that
 order is editing. Pending notes, All Tabs drafts, dialogs, busy inventory, and
@@ -681,8 +692,9 @@ action, including a purchase that finishes while the window is being read.
 The action uses the same native **Order Goods** requests and stock fingerprints
 as the order page's **Order All**. All eligible requests start without waiting
 for another order to finish. Locked, disabled, removed, manual-order, Add Box,
-and already ordered stock are excluded. Stock results appear on the order rows,
-including product-tab details for requests that need review. All matching tabs
+and already ordered stock are excluded. A one-line stock result replaces each
+product-tab count. Hover over the result for product-tab details. Starting an
+edit clears the stock results from the popup. All matching tabs
 for a fully confirmed order close in the source window after the result is
 recorded. If a tab changes, moves, or gains a draft or dialog, the order stays
 open. Failed or uncertain requests stay open for review. **Rescan** removes
@@ -692,7 +704,7 @@ Submission intents and confirmations are retained in extension session storage,
 as well as the existing order-page receipts. Confirmed, unchanged stock is
 excluded even if a later click chooses a stale duplicate tab or another window.
 Newly eligible product tabs can be ordered. An explicit **No purchase plan**
-response allows a new manual **Order All in Window** request after correcting
+response allows a new manual **Order All Selected** request after correcting
 the order. An interrupted or unconfirmed request still protects the affected
 design from another window submission. Check that design in CRM before retrying
 from its order page. Other eligible designs can proceed. Closing and reopening
@@ -700,7 +712,7 @@ the popup preserves results while an initiated operation continues. An
 interrupted service worker never resumes stock requests. The action requires
 no local Automation app or queue.
 
-Reload **CRM Order Assistant 1.8.8** at `chrome://extensions` and refresh open CRM
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM
 order pages. No app restart or new permission is needed. Offline checks:
 
 ```powershell
@@ -938,7 +950,7 @@ local Automation app. Version **1.8.0** adds Chrome's **scripting** permission t
 invoke the adapter in the selected CRM document; it adds no host access and no
 page-event or local-server write channel. The editing actions do not order stock
 or send messages, and do not alter the existing single-order queued workflows.
-Version 1.8.8 adds the separate **Order All in Window** stock action described above.
+Use **Order All Selected** to submit eligible stock for the checked orders.
 
 Reload **CRM Order Assistant 1.8.0** at `chrome://extensions`, accept Chrome's
 permission prompt if shown, and refresh open CRM order pages before using it.

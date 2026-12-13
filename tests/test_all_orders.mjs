@@ -133,7 +133,11 @@ function fixture(options = {}) {
     const value = emptyDraft(); value.changes.front = { location: "Front-Left Chest" }; value.notes.sales = "Shared note";
     return request("draft", { revision: state.revision + 1, draft: value });
   };
-  return { api, storage, pages, windows, events, controller, sender, request, run, draft };
+  const stock = async (extra = {}, current = controller) => {
+    if ((await request("get", extra, current)).phase === "idle") await run("scan", extra, current);
+    return run("order-all", extra, current);
+  };
+  return { api, storage, pages, windows, events, controller, sender, request, run, draft, stock };
 }
 
 test("only exact CRM order routes, including embedded routes, are eligible", () => {
@@ -557,7 +561,7 @@ test("the new adapter is CRM-scoped and exposes no page-event or local-app comma
   assert.doesNotMatch(sources.join("\n"), /(?:fetch\s*\(|XMLHttpRequest|addEventListener\s*\(\s*["']message|127\.0\.0\.1|startLocalManualOrderProcessing)/);
 });
 
-test("window Order All includes unchecked and single-product orders once, without changing the editor draft", async () => {
+test("Order All Selected orders only the checked order and closes its duplicates", async () => {
   const f = fixture(); await f.run("scan");
   await f.request("select", { orderId: "1000002", selected: false });
   await f.draft();
@@ -565,14 +569,28 @@ test("window Order All includes unchecked and single-product orders once, withou
   const [primary, multi, other, duplicate] = [1, 2, 3, 4].map(id => f.pages.get(id));
   const state = await f.run("order-all");
   assert.equal(state.stock.phase, "complete");
-  assert.deepEqual(state.stock.orders.map(order => order.orderId), ["1000001", "1000002"]);
-  assert.equal(primary.stockCalls, 1); assert.equal(multi.stockCalls, 1);
+  assert.deepEqual(state.stock.orders.map(order => order.orderId), ["1000001"]);
+  assert.equal(primary.stockCalls, 1); assert.equal(multi.stockCalls, undefined);
   assert.equal(other.stockCalls, undefined); assert.equal(duplicate.stockCalls, undefined);
   for (const field of ["phase", "draft", "revision", "message"]) assert.deepEqual(state[field], before[field]);
-  assert.deepEqual(f.events.filter(([op]) => op === "close").map(([, id]) => id), [1, 4, 2]);
+  assert.deepEqual(f.events.filter(([op]) => op === "close").map(([, id]) => id), [1, 4]);
+  assert.ok(f.events.filter(([op]) => op.startsWith("stock-")).every(([, id]) => id === 1 || id === 4));
   assert.equal((await f.run("scan")).stock.orders.length, 0);
-  assert.equal(state.stockReceipts.length, 4);
+  assert.equal(state.stockReceipts.length, 1);
   assert.equal(f.events.filter(([op]) => ["save", "begin", "reload"].includes(op)).length, 0);
+});
+
+test("Order All Selected requires a selection and respects automatic apply exclusions", async () => {
+  const f = fixture();
+  await assert.rejects(f.request("order-all"), /Select at least one/);
+  await f.run("scan"); await f.run("prepare"); await f.draft();
+  f.pages.get(2).failPreview = true;
+  const applied = await f.run("apply");
+  assert.equal(applied.orders[1].selected, false);
+  const state = await f.run("order-all");
+  assert.deepEqual(state.stock.orders.map(order => order.orderId), ["1000001"]);
+  assert.equal(state.stock.orders[0].status, "skipped");
+  assert.ok(f.events.filter(([op]) => op.startsWith("stock-")).every(([, id]) => id !== 2));
 });
 
 test("window stock skips primary and duplicate editors while preserving an active editing batch", async () => {
@@ -592,6 +610,7 @@ test("window stock skips primary and duplicate editors while preserving an activ
 
 test("window stock starts every ready order before waiting and journals the whole batch first", async () => {
   const f = fixture();
+  await f.run("scan"); await f.run("scan", { windowId: 22 });
   let finish;
   f.pages.get(1).stockWait = new Promise(resolve => { finish = resolve; });
   await f.request("order-all");
@@ -608,15 +627,16 @@ test("window stock starts every ready order before waiting and journals the whol
 test("window receipts protect changed duplicate-tab choices, other windows, and allow newly added quantities", async () => {
   const f = fixture();
   f.api.tabs.remove = async () => { throw Error("Chrome left the tab open"); };
-  await f.run("order-all");
+  await f.stock();
   f.pages.get(1).active = false; f.pages.get(4).active = true;
+  await f.run("scan");
   assert.ok((await f.run("order-all")).stock.orders.every(order => order.status === "skipped"));
   assert.equal(f.pages.get(4).stockCalls, undefined);
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
-  assert.equal((await f.run("order-all", { windowId: 22 })).stock.orders[0].status, "skipped");
+  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].status, "skipped");
   f.pages.get(4).stockTargets = [{ id: "100", tab: 1, fingerprint: "new-quantity" }];
   f.pages.get(1).stockTargets = structuredClone(f.pages.get(4).stockTargets);
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "confirmed");
   assert.equal(f.pages.get(4).stockCalls, 1);
 });
@@ -625,26 +645,26 @@ test("window stock honors an earlier per-order purchase recorded in another dupl
   const f = fixture();
   const multi = f.pages.get(2);
   f.pages.get(4).stockConfirmed = [{ id: "100", fingerprint: "stock-0" }];
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "skipped");
   assert.equal(f.pages.get(1).stockCalls, undefined);
   assert.equal(multi.stockCalls, 1);
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
-  assert.equal((await f.run("order-all", { windowId: 22 })).stock.orders[0].status, "skipped");
+  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].status, "skipped");
   assert.equal(other.stockCalls, undefined);
 });
 
 test("conflicting duplicate stock and a purchase completed after scanning stop before submission", async () => {
   const f = fixture();
   f.pages.get(4).stockTargets = [{ id: "100", tab: 1, fingerprint: "different-quantity" }];
-  assert.match((await f.run("order-all")).stock.orders[0].message, /Stock differs between duplicate tabs/);
+  assert.match((await f.stock()).stock.orders[0].message, /Stock differs between duplicate tabs/);
   assert.equal(f.pages.get(1).stockCalls, undefined);
   const g = fixture(); const save = g.api.storage.session.set;
   g.api.storage.session.set = async values => {
     await save(values);
     if (values[SESSION_PREFIX + 11]?.stockReceipts?.length) g.pages.get(4).stockConfirmed = [{ id: "100", fingerprint: "stock-0" }];
   };
-  const state = await g.run("order-all");
+  const state = await g.stock();
   assert.equal(g.pages.get(1).stockCalls, undefined);
   assert.equal(state.stockReceipts[0].state, "not_sent");
   assert.match(state.stock.orders[0].message, /ordered after the scan/);
@@ -652,7 +672,7 @@ test("conflicting duplicate stock and a purchase completed after scanning stop b
 
 test("lost window stock responses retain review receipts across reopening and never resubmit", async () => {
   const f = fixture(); f.pages.get(1).stockLostResponse = true;
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "review");
   assert.equal(state.stock.orders[1].status, "confirmed");
   const restarted = new AllOrdersController(f.api);
@@ -681,7 +701,7 @@ test("interrupted window stock preserves shared edits and never resumes requests
 
 test("sleeping, ambiguous, missing-adapter and moved order tabs cannot submit stock", async () => {
   for (const flag of ["frozen", "ambiguous", "stockAdapterMissing"]) {
-    const f = fixture(); f.pages.get(1)[flag] = true;
+    const f = fixture(); await f.run("scan"); f.pages.get(1)[flag] = true;
     const multi = f.pages.get(2);
     const state = await f.run("order-all");
     assert.equal(state.stock.orders[0].status, "review", flag);
@@ -694,7 +714,7 @@ test("sleeping, ambiguous, missing-adapter and moved order tabs cannot submit st
     await save(values);
     if (values[SESSION_PREFIX + 11]?.stockReceipts?.length) f.pages.get(1).windowId = 22;
   };
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "review");
   assert.equal(state.stockReceipts[0].state, "not_sent");
   assert.equal(f.pages.get(1).stockCalls, undefined);
@@ -707,7 +727,7 @@ test("a duplicate entering edit mode after the scan blocks that order before nat
     await save(values);
     if (values[SESSION_PREFIX + 11]?.stockReceipts?.length) f.pages.get(4).editMode = true;
   };
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "review");
   assert.equal(state.stockReceipts[0].state, "not_sent");
   assert.equal(f.pages.get(1).stockCalls, undefined);
@@ -717,10 +737,10 @@ test("a duplicate entering edit mode after the scan blocks that order before nat
 test("window stock preserves partial confirmations and refuses retries of orders needing review", async () => {
   const f = fixture(); f.pages.get(2).stockFailure = true;
   const primary = f.pages.get(1);
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.equal(state.stock.orders[1].status, "review");
   assert.deepEqual(state.stock.orders[1].entries.map(entry => entry.state), ["review", "confirmed", "confirmed"]);
-  await f.run("order-all");
+  await f.stock();
   assert.equal(primary.stockCalls, 1); assert.equal(f.pages.get(2).stockCalls, 1);
 });
 
@@ -729,7 +749,7 @@ test("an explicit no-purchase-plan response permits a later window request and k
   const multi = f.pages.get(2);
   multi.stockFailure = true;
   multi.stockFailureMessage = "Failed to auto order stock: No purchase plan available for products";
-  await f.run("order-all");
+  await f.stock();
   assert.equal(f.pages.has(2), true);
   multi.stockFailure = false;
   const next = await f.run("order-all");
@@ -743,7 +763,7 @@ test("an unconfirmed design does not block new designs but keeps the order open"
   const f = fixture();
   const multi = f.pages.get(2);
   multi.stockFailure = true;
-  await f.run("order-all");
+  await f.stock();
   multi.stockFailure = false;
   multi.stockTargets = [{ id: "100", tab: 1, fingerprint: "changed-quantity" }, { id: "103", tab: 4, fingerprint: "new-design" }];
   const next = await f.run("order-all");
@@ -760,7 +780,7 @@ test("a confirmed tab that starts editing before closure stays open", async () =
       f.pages.get(4).editMode = true;
     }
   };
-  const state = await f.run("order-all");
+  const state = await f.stock();
   assert.match(state.stock.orders[0].message, /stayed open/);
   assert.equal(f.pages.has(1), true);
   assert.equal(f.pages.get(4).editMode, true);
@@ -770,7 +790,7 @@ test("a confirmed tab that starts editing before closure stays open", async () =
 test("window stock cannot bypass unfinished editor ownership or journal-storage failures", async () => {
   const f = fixture(); await f.run("scan"); await f.run("prepare");
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
-  assert.match((await f.run("order-all", { windowId: 22 })).stock.orders[0].message, /unfinished All Orders editor/);
+  assert.match((await f.stock({ windowId: 22 })).stock.orders[0].message, /unfinished All Orders editor/);
   assert.equal(other.stockCalls, undefined);
   f.windows.delete(11);
   assert.equal((await f.run("order-all", { windowId: 22 })).stock.orders[0].status, "confirmed", "closed editor windows no longer reserve orders");
@@ -779,7 +799,7 @@ test("window stock cannot bypass unfinished editor ownership or journal-storage 
     if (values[SESSION_PREFIX + 11]?.stockReceipts?.length) throw Error("Storage unavailable");
     await save(values);
   };
-  const state = await g.run("order-all");
+  const state = await g.stock();
   assert.equal(state.stock.phase, "review");
   assert.equal(g.events.filter(([op]) => op === "stock-order").length, 0);
 });

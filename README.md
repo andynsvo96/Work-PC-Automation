@@ -285,19 +285,18 @@ and refresh the order page.
   Each background order tab closes as soon as its skip or submission handling
   finishes. New worker runs load the change.
 
-- **Order All in Window:** CRM Order Assistant includes a toolbar-popup button
-  that orders eligible stock for all unique CRM orders open in the current Chrome
-  window, including single-product orders and unchecked editing-list entries.
-  Orders in Edit Order, including editing duplicate tabs, are skipped. The action
-  reuses native Order Goods, preserves editing drafts, skips locked/manual/already
-  ordered stock, and shows results on the order rows. In **1.8.66**, fully
-  confirmed order tabs close when safe, and **Rescan** clears those rows.
+- **Order All Selected:** In CRM Order Assistant **1.8.68**, the toolbar-popup
+  button orders eligible stock for checked orders in the source Chrome window,
+  including single-product orders. Orders in Edit Order, including editing
+  duplicate tabs, are skipped. Each row shows one stock result in place of
+  its product-tab count until you start editing. Fully confirmed order tabs
+  close when safe, and **Rescan** clears those rows.
   Confirmed unchanged stock and unconfirmed designs retain duplicate-purchase
   protection. The bulk editor refreshes recoverable missing frames, unchecks
   orders with apply errors, and acknowledges CRM's ground-shipping date warning.
   Reload the extension at `chrome://extensions` and refresh open CRM pages.
   The local app can stay running. See the
-  [window ordering guide](crm-order-dark-mode-extension/README.md#order-all-in-window---188).
+  [stock ordering guide](crm-order-dark-mode-extension/README.md#stock-ordering-from-the-popup).
 
 - **Parallel single-order Queue:** compatible live orders submitted one at a time can
   start immediately in free worker slots, up to the existing **1–8 worker**

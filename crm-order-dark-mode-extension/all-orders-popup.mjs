@@ -251,7 +251,7 @@ function renderButtons() {
   const editable = ["prepared", "previewed"].includes(state.phase);
   const pendingApply = selected.some(order => order.status === "apply-pending");
   byId("scan").disabled = busy;
-  byId("order-all").disabled = busy;
+  byId("order-all").disabled = busy || !selected.length;
   byId("edit").disabled = busy || !selected.length || !["scanned", "prepared"].includes(state.phase) || selected.every(order => order.status === "prepared");
   byId("apply").disabled = busy || !selected.length || !editable || !hasChanges(state.draft) || selected.some(order => order.status !== "prepared");
   byId("apply").hidden = pendingApply;
@@ -282,6 +282,21 @@ function orderLink(order) {
   });
   return link;
 }
+function stockResult(stock, order) {
+  if (!stock) return node("span", order.status === "stock-closed" ? "Tab closed" :
+    order.selected ? "Not ordered" : "Not selected", "stock-result");
+  const entries = stock.entries || [];
+  const labels = { reading: "Checking stock…", ready: "Checking stock…", submitting: "Ordering stock…",
+    confirmed: "Stock ordered", skipped: "Skipped", review: "Needs review" };
+  let label = labels[stock.status] || stock.message;
+  if (stock.status === "review") {
+    if (entries.some(entry => entry.state === "confirmed")) label = "Partially ordered";
+    label += " · " + (entries.find(entry => entry.state === "review")?.message || stock.message);
+  }
+  const result = node("span", label, "stock-result " + stock.status);
+  result.title = [stock.message, ...entries.map(entry => `Tab ${entry.tab}: ${entry.message}`)].join("\n");
+  return result;
+}
 function render() {
   if (!state) return;
   const scroll = document.querySelector(".orders-scroll").scrollTop;
@@ -292,32 +307,21 @@ function render() {
   stockStatus.hidden = !state.stock;
   stockStatus.textContent = state.stock?.message || "";
   stockStatus.classList.toggle("error", state.stock?.phase === "review");
-  const editorOrders = new Map(state.orders.map(order => [order.orderId, order]));
   const stockOrders = new Map((state.stock?.orders || []).map(order => [order.orderId, order]));
   const list = byId("list"); list.replaceChildren();
-  for (const orderId of new Set([...editorOrders.keys(), ...stockOrders.keys()])) {
-    const editor = editorOrders.get(orderId), stock = stockOrders.get(orderId);
-    const order = editor || stock;
-    const closed = stock?.closed && (!editor || editor.tabId === stock.tabId || stock.duplicates.includes(editor.tabId));
-    const row = node("div", undefined, "order-row " + (editor?.status || "") + (editor?.validationError ? " error" : ""));
-    const check = node(editor ? "input" : "span");
-    if (editor) {
-      check.type = "checkbox"; check.checked = editor.selected;
-      check.setAttribute("aria-label", "Include order " + orderId);
-      check.disabled = closed || localRequest || !canChangeOrderSelection(state, editor, !editor.selected);
-      check.addEventListener("change", () => action("select", { orderId, selected: check.checked }));
-    }
+  for (const order of state.orders) {
+    const { orderId } = order;
+    const closed = order.status === "stock-closed";
+    const row = node("div", undefined, "order-row " + (state.stock ? "stock-mode" :
+      order.status + (order.validationError ? " error" : "")));
+    const check = node("input");
+    check.type = "checkbox"; check.checked = order.selected;
+    check.setAttribute("aria-label", "Include order " + orderId);
+    check.disabled = localRequest || !canChangeOrderSelection(state, order, !order.selected);
+    check.addEventListener("change", () => action("select", { orderId, selected: check.checked }));
     const link = closed ? node("span", "#" + orderId) : orderLink(order);
-    if (order.duplicates.length) link.append(node("span", `${order.duplicates.length} duplicate tab${order.duplicates.length === 1 ? "" : "s"}`, "duplicate-label"));
-    const details = node("div");
-    if (editor && !closed) details.append(node("div", editor.message));
-    if (stock) {
-      const result = node("div", stock.message, "stock-result " + stock.status);
-      if (stock.status === "review") {
-        for (const entry of stock.entries || []) result.append(node("div", `Tab ${entry.tab}: ${entry.message}`));
-      }
-      details.append(result);
-    }
+    if (!state.stock && order.duplicates.length) link.append(node("span", `${order.duplicates.length} duplicate tab${order.duplicates.length === 1 ? "" : "s"}`, "duplicate-label"));
+    const details = state.stock ? stockResult(stockOrders.get(orderId), order) : node("span", order.message);
     row.append(check, link, details); list.append(row);
   }
   byId("editor").hidden = !["prepared", "previewed", "applied", "review"].includes(state.phase) || !state.orders.some(order => order.snapshot && order.selected);

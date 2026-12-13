@@ -62,6 +62,8 @@ button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-
 .order-row input { margin: 2px 0 0; }
 .order-row.review, .order-row.error { color: #ffb6ae; }
 .order-row.saved, .order-row.verified { color: #96d5af; }
+.order-row.stock-mode { grid-template-columns: 20px 84px minmax(0, 1fr); }
+.stock-result { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stock-result.confirmed { color: #96d5af; }
 .stock-result.review, #orders-stock-status.error { color: #ffb6ae; }
 #orders-stock-status { font-size: 12px; line-height: 1.4; }

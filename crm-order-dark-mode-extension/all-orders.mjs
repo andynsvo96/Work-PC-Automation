@@ -9,6 +9,10 @@ const pendingApplyMessage = "CRM is still checking shipping. Select Recheck orde
 const pendingSaveMessage = "Waiting for CRM to confirm this save. Select Check save status to see the latest result.";
 const pendingBatchMessage = "Some saves are still unconfirmed. Select Check save status to see the latest results.";
 
+function productTabCount(snapshot) {
+  return `${snapshot.tabCount} product tab${snapshot.tabCount === 1 ? "" : "s"}`;
+}
+
 function savePhase(orders) {
   if (orders.every(order => ["saved", "verified", "skipped"].includes(order.status))) return "complete";
   return orders.every(order => ["saved", "verified", "skipped", "save-pending"].includes(order.status)) ? "save-pending" : "review";
@@ -146,6 +150,7 @@ export class AllOrdersController {
       if (!["scanned", "prepared", "previewed"].includes(state.phase)) throw Error("Read the orders before editing the draft.");
       if (!Number.isSafeInteger(message.revision) || message.revision <= state.revision) return structuredClone(state);
       state.draft = normalizeDraft(message.draft);
+      delete state.stock;
       state.revision = message.revision;
       if (state.phase === "previewed") state.phase = "prepared";
       delete state.preview;
@@ -179,9 +184,12 @@ export class AllOrdersController {
       return structuredClone(state);
     }
     if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all"].includes(action)) throw Error("Unknown All Orders action.");
+    const selected = this.selected(state);
+    if (action !== "scan" && !selected.length) throw Error("Select at least one CRM order.");
     if (action === "order-all") {
       await assertStockIdle(this, state);
-      state.stock = { id: this.id(), phase: "ordering", orders: [], message: "Reading stock on all orders in this window…" };
+      state.stock = { id: this.id(), phase: "ordering", message: "Reading stock on selected orders…",
+        orders: selected.map(({ orderId, tabId }) => ({ orderId, tabId, duplicates: [], status: "reading", message: "Checking stock…", targets: [] })) };
     }
     if (action === "prepare") {
       if (!["scanned", "prepared"].includes(state.phase)) throw Error("Scan this window before entering Edit Order.");
@@ -195,7 +203,7 @@ export class AllOrdersController {
     if (action === "recheck" && !pendingApply) throw Error("No included orders are waiting for a CRM shipping check.");
     if (action === "verify" && pendingApply) throw Error("Recheck the pending edits before checking saves.");
     if (action === "save" && state.phase !== "applied") throw Error("Apply and review the changes before Save All.");
-    if (!["scan", "order-all"].includes(action) && !state.orders.some(order => order.selected)) throw Error("Select at least one CRM order.");
+    if (action !== "scan" && action !== "order-all") delete state.stock;
     state.busy = true;
     state.operation = action;
     if (action !== "order-all") state.message = ({ scan: "Reading orders in this window…", prepare: "Opening native Edit Order on the included orders…",
@@ -337,7 +345,7 @@ export class AllOrdersController {
         const read = await this.inspectForScan(order, state);
         order.snapshot = read.snapshot;
         if (read.editMode || read.busy || read.pending) throw Error("Already editing or busy. Resolve this order's native editor before including it.");
-        order.message = `${read.snapshot.tabCount} product tab${read.snapshot.tabCount === 1 ? "" : "s"}`;
+        order.message = productTabCount(read.snapshot);
       } catch (error) { order.status = "error"; order.selected = false; order.message = error.message; }
     }));
     state.phase = "scanned";
@@ -481,7 +489,7 @@ export class AllOrdersController {
           order.snapshot = result.snapshot;
           order.original = result.original;
           order.status = "prepared";
-          order.message = "Native editor ready.";
+          order.message = productTabCount(result.snapshot);
         } catch (error) { order.status = "error"; order.message = error.message; }
       }));
       state.phase = "prepared";

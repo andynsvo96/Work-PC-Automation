@@ -79,6 +79,7 @@ async function closeConfirmedTabs(controller, state, order, documents) {
     if (editor) {
       editor.selected = false;
       editor.status = "stock-closed";
+      editor.message = "Tab closed";
     }
     order.closed = true;
     order.message = "CRM confirmed stock ordered. Order tabs closed.";
@@ -89,16 +90,11 @@ async function closeConfirmedTabs(controller, state, order, documents) {
 
 export async function runWindowOrderAll(controller, state) {
   const stock = state.stock;
-  const tabs = (await controller.api.tabs.query({ windowId: state.windowId }))
-    .filter(tab => orderIdFromUrl(tab.url)).sort((a, b) => Number(b.active) - Number(a.active) || a.index - b.index);
-  const orders = new Map();
-  for (const tab of tabs) {
-    const orderId = orderIdFromUrl(tab.url);
-    if (orders.has(orderId)) { orders.get(orderId).duplicates.push(tab.id); continue; }
-    orders.set(orderId, { orderId, tabId: tab.id, duplicates: [], status: "reading", message: "Reading stock…", targets: [] });
+  const orders = new Map(stock.orders.map(order => [order.orderId, order]));
+  for (const tab of await controller.api.tabs.query({ windowId: state.windowId })) {
+    const order = orders.get(orderIdFromUrl(tab.url));
+    if (order && tab.id !== order.tabId) order.duplicates.push(tab.id);
   }
-  stock.orders = [...orders.values()];
-  await controller.persist(state);
   const previous = await stockWindows(controller);
   const receipts = previous.flatMap(value => value.stockReceipts || []);
   state.stockReceipts ||= [];
@@ -185,5 +181,5 @@ export async function runWindowOrderAll(controller, state) {
   }
   const count = status => stock.orders.filter(order => order.status === status).length;
   stock.phase = count("review") ? "review" : "complete";
-  stock.message = `${count("confirmed")} ordered, ${count("skipped")} skipped, ${count("review")} need review in this window.`;
+  stock.message = `${count("confirmed")} ordered, ${count("skipped")} skipped, ${count("review")} need review.`;
 }
