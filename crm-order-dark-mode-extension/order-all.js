@@ -39,6 +39,15 @@
       design && String(design.crudAction || "").trim().toLowerCase() !== "d").length > 1;
   }
 
+  function inventoryOwner(node, rowScope) {
+    const owner = angular.element(node).isolateScope?.();
+    if (owner) return owner;
+    for (let scope = rowScope, hops = 0; scope && hops < 12; scope = scope.$parent, hops++) {
+      if (Object.hasOwn(scope, "orderGoods") && typeof scope.orderGoods === "function") return scope;
+    }
+    return null;
+  }
+
   function targets(ctx, allowSingle = false) {
     if (!ctx?.details || (!allowSingle && !hasMultipleDesigns(ctx)) || ctx.scope.editMode || ctx.scope.transfersOnly || ctx.scope.savingOrder) return [];
     const found = new Map();
@@ -57,13 +66,8 @@
       let rowScope;
       try {
         rowScope = angular.element(button).scope();
-        owner = angular.element(button.closest("[order-inventory]")).isolateScope?.();
+        owner = inventoryOwner(button.closest("[order-inventory]"), rowScope);
       } catch (_) { continue; }
-      if (!owner) {
-        for (let scope = rowScope, hops = 0; scope && hops < 12; scope = scope.$parent, hops++) {
-          if (Object.hasOwn(scope, "orderGoods") && typeof scope.orderGoods === "function") { owner = scope; break; }
-        }
-      }
       try {
         const provider = rowScope?.provider;
         const design = owner?.design?.();
@@ -121,18 +125,37 @@
     return "";
   }
 
+  function orderedDesigns(ctx) {
+    const inventories = new Map();
+    for (const node of ctx.details?.querySelectorAll("[order-inventory]") || []) {
+      try {
+        const control = node.querySelector('button[ng-click="orderGoods(provider);"]') || node;
+        const owner = inventoryOwner(node, angular.element(control).scope());
+        const design = owner?.design?.();
+        if (!design || owner.order?.()?.getResource?.() !== ctx.resource) continue;
+        const automatic = Array.isArray(owner.providers) ? owner.providers.filter(provider => provider?.id === null) : [];
+        const [provider] = automatic;
+        const ordered = automatic.length === 1 && Number(owner.itemCount) > 0 &&
+          (provider.goodsPreviouslyOrdered === true || provider.stockOrdered === true || (provider.allStockOrdered === true && !provider.forceDisplay));
+        inventories.set(design, !inventories.has(design) && ordered);
+      } catch (_) { /* Unreadable inventory cannot establish an already ordered design. */ }
+    }
+    return inventories;
+  }
+
   function inspectStock(id) {
     const ctx = context();
     if (!ctx || ctx.id !== id) return null;
     loadReceipt(ctx);
     const skipReason = stockSkipReason(ctx);
     const reviews = batch.windowReviews(receipt);
+    const ordered = skipReason ? new Map() : orderedDesigns(ctx);
     return { success: true, adapterVersion: 2, orderId: ctx.id, skipReason,
       reviewRequired: receiptReadError, reviews,
       confirmed: [...(receipt?.history || []), ...(receipt?.entries || []).filter(entry => entry.state === "confirmed")]
         .map(({ id, fingerprint }) => ({ id, fingerprint })),
       designs: (ctx.resource.designs || []).filter(design => design && String(design.crudAction || "").trim().toLowerCase() !== "d")
-        .map(design => ({ id: String(design.id), fingerprint: batch.fingerprint(design) })),
+        .map(design => ({ id: String(design.id), fingerprint: batch.fingerprint(design), ordered: ordered.get(design) === true })),
       targets: skipReason ? [] : batch.retryable(receipt, targets(ctx, true))
         .filter(target => !reviews.some(entry => entry.id === target.id))
         .map(({ id, tab, fingerprint }) => ({ id, tab, fingerprint })) };

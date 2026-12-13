@@ -9,6 +9,12 @@ function stockVersion(read) {
   return JSON.stringify(read.designs.map(({ id, fingerprint }) => [id, fingerprint]).sort((a, b) => a[0].localeCompare(b[0])));
 }
 
+function allStockOrdered(read, confirmed) {
+  const wasConfirmed = design => confirmed.some(entry => sameStock(design, entry));
+  return read.designs.length > 0 && read.designs.every(design => design.ordered === true || wasConfirmed(design)) &&
+    Array.isArray(read.targets) && read.targets.every(wasConfirmed);
+}
+
 export async function stockWindows(controller) {
   const stored = await controller.api.storage.session.get(null);
   return Object.entries(stored).filter(([name]) => name.startsWith(SESSION_PREFIX)).map(([, state]) => state);
@@ -57,7 +63,7 @@ async function inspect(controller, state, order) {
   }
   return { ...reads[0], skipReason: reason || reads[0].skipReason, reviewRequired: reads.some(read => read.reviewRequired),
     confirmed: reads.flatMap(read => read.confirmed || []), reviews: reads.flatMap(read => read.reviews || []),
-    documents: copies.map(({ orderId, tabId, documentId }) => ({ orderId, tabId, documentId })) };
+    copies: reads, documents: copies.map(({ orderId, tabId, documentId }) => ({ orderId, tabId, documentId })) };
 }
 
 async function matchingOrderTabs(controller, state, order) {
@@ -65,9 +71,10 @@ async function matchingOrderTabs(controller, state, order) {
   return tabs.filter(tab => tab.windowId === state.windowId && orderIdFromUrl(tab.url) === order.orderId);
 }
 
-async function closeConfirmedTabs(controller, state, order, documents) {
+async function closeConfirmedTabs(controller, state, order, documents, confirmed = []) {
   const editor = state.orders.find(row => row.orderId === order.orderId);
   if (editor) editor.selected = false;
+  const result = order.alreadyOrdered ? "Stock was already ordered." : "CRM confirmed stock ordered.";
   order.closed = false;
   const known = new Map(documents.map(copy => [copy.tabId, copy]));
   let tabs;
@@ -87,6 +94,7 @@ async function closeConfirmedTabs(controller, state, order, documents) {
             read.reviews?.some(entry => read.designs.some(design => design.id === entry.id))) {
           throw Error(read.skipReason || "The order page changed after stock was ordered.");
         }
+        if (order.alreadyOrdered && !allStockOrdered(read, confirmed)) throw Error("CRM no longer shows all stock as ordered on this tab.");
         known.set(copy.tabId, copy);
       }
       for (const copy of copies) {
@@ -103,13 +111,13 @@ async function closeConfirmedTabs(controller, state, order, documents) {
       editor.message = "Tab closed";
     }
     order.closed = true;
-    order.message = "CRM confirmed stock ordered. Order tabs closed.";
+    order.message = `${result} Order tabs closed.`;
   } catch (error) {
     if (editor && tabs?.length && !tabs.some(tab => tab.id === editor.tabId)) {
       editor.tabId = tabs[0].id;
       editor.duplicates = tabs.slice(1).map(tab => tab.id);
     }
-    order.message = `CRM confirmed stock ordered. Order tabs stayed open. ${error.message}`;
+    order.message = `${result} Order tabs stayed open. ${error.message}`;
   }
 }
 
@@ -124,6 +132,7 @@ export async function runWindowOrderAll(controller, state) {
   const receipts = previous.flatMap(value => value.stockReceipts || []);
   state.stockReceipts ||= [];
   const documents = new Map();
+  const priorConfirmations = new Map();
   const openWindows = new Set(await Promise.all(previous.map(async other => {
     try { await controller.api.windows.get(other.windowId); return other.windowId; }
     catch (_) { return null; }
@@ -148,11 +157,22 @@ export async function runWindowOrderAll(controller, state) {
         read.designs.some(design => design.id === entry.id));
       order.needsReview = reviews.length > 0;
       order.targets = read.targets.filter(target => !wasConfirmed(target) && !reviews.some(entry => entry.id === target.id));
+      documents.set(order.orderId, read.documents);
+      const editor = state.orders.find(row => row.orderId === order.orderId);
+      if (!order.targets.length && !order.needsReview && !ownsUnfinishedEditor(editor)) {
+        const confirmed = history.filter(entry => entry.state === "confirmed");
+        if (read.copies.every(copy => allStockOrdered(copy, confirmed))) {
+          order.alreadyOrdered = true;
+          order.status = "confirmed";
+          order.message = "Stock was already ordered.";
+          priorConfirmations.set(order.orderId, confirmed);
+          return;
+        }
+      }
       order.status = order.targets.length ? "ready" : order.needsReview ? "review" : "skipped";
       order.message = order.targets.length ? `Ready: product tabs ${order.targets.map(target => target.tab).join(", ")}.` :
         order.needsReview ? "A product tab has an unconfirmed stock request. Review it in CRM." :
         "No eligible stock remaining; locked, manual, and already ordered stock are skipped.";
-      documents.set(order.orderId, read.documents);
     } catch (error) { order.status = "review"; order.message = error.message; }
   }));
 
@@ -167,7 +187,13 @@ export async function runWindowOrderAll(controller, state) {
   stock.message = ready.length ? `Ordering stock on ${ready.length} order${ready.length === 1 ? "" : "s"}…` : "No orders have eligible stock to submit.";
   await controller.persist(state);
 
-  const outcomes = await Promise.allSettled(ready.map(async order => {
+  const ordersToFinish = stock.orders.filter(order => order.status === "submitting" || order.alreadyOrdered);
+  const outcomes = await Promise.allSettled(ordersToFinish.map(async order => {
+    if (order.alreadyOrdered) {
+      await closeConfirmedTabs(controller, state, order, documents.get(order.orderId), priorConfirmations.get(order.orderId));
+      await controller.persist(state);
+      return;
+    }
     const journal = state.stockReceipts.filter(entry => entry.operationId === stock.id && entry.orderId === order.orderId && entry.state === "submitted");
     try {
       // Recheck every duplicate for editors/dialogs, then use the original pinned
@@ -206,6 +232,7 @@ export async function runWindowOrderAll(controller, state) {
   const recordingFailure = outcomes.find(outcome => outcome.status === "rejected");
   if (recordingFailure) throw recordingFailure.reason;
   const count = status => stock.orders.filter(order => order.status === status).length;
+  const alreadyOrdered = stock.orders.filter(order => order.alreadyOrdered).length;
   stock.phase = count("review") ? "review" : "complete";
-  stock.message = `${count("confirmed")} ordered, ${count("skipped")} skipped, ${count("review")} need review.`;
+  stock.message = `${count("confirmed") - alreadyOrdered} ordered, ${alreadyOrdered ? `${alreadyOrdered} already ordered, ` : ""}${count("skipped")} skipped, ${count("review")} need review.`;
 }

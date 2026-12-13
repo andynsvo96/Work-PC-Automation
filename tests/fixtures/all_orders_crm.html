@@ -83,8 +83,9 @@ angular.module('allOrdersFixture', []).factory('orders/inventory/InventorySrv', 
   return { scope: { design: '&orderInventory', order: '&' },
     template: '<table><tr ng-repeat="provider in providers"><th>Sanmar / S&amp;S Activewear</th><td><button ng-click="orderGoods(provider);" ng-disabled="placingOrder" ng-hide="ordered()">Order Goods</button></td></tr></table>',
     link(scope) {
-      scope.providers = [{ id: null }]; scope.itemCount = 1; scope.placingOrder = false;
       scope.ordered = () => fixtureStock[String(scope.design().id)];
+      scope.providers = [{ id: null, get stockOrdered() { return scope.ordered() === true; } }];
+      scope.itemCount = 1; scope.placingOrder = false;
       scope.orderGoods = () => {};
       scope.isOrderingLocked = () => false;
     }

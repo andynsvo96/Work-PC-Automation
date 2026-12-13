@@ -314,6 +314,13 @@ and refresh the order page.
   `chrome://extensions`, and refresh open CRM order pages. The local app can
   stay running. See the [frame recovery guide](crm-order-dark-mode-extension/README.md#crm-frame-recovery---1873).
 
+- **Already ordered stock:** With CRM Order Assistant **1.8.74**, **Order Stock**
+  unchecks and safely closes matching tabs in the original Chrome window when
+  every product tab has confirmed stock. The popup shows **Already ordered**.
+  Resolve open edits, reload the extension at `chrome://extensions`, and refresh
+  open CRM order pages. The local app can stay running. See the
+  [already ordered stock guide](crm-order-dark-mode-extension/README.md#close-already-ordered-stock---1874).
+
 - **Parallel single-order Queue:** compatible live orders submitted one at a time can
   start immediately in free worker slots, up to the existing **1–8 worker**
   setting in **Settings > System & workers**. The pool supports Copyright,

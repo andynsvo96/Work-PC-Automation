@@ -48,7 +48,8 @@ function fixture(options = {}) {
         for (const id of ids) {
           const page = pages.get(id);
           assert.ok(Object.values(storage).some(state => state.stockReceipts?.some(entry =>
-            entry.orderId === page.orderId && entry.state === "confirmed")), "record confirmation before closing tabs");
+            entry.orderId === page.orderId && entry.state === "confirmed") || state.stock?.orders?.some(order =>
+            order.orderId === page.orderId && order.status === "confirmed" && order.alreadyOrdered)), "record confirmation before closing tabs");
           pages.delete(id); events.push(["close", id]);
         }
       }
@@ -76,7 +77,7 @@ function fixture(options = {}) {
           page.stockCalls = (page.stockCalls || 0) + 1;
         }
         const result = { success: true, adapterVersion: 2, orderId: page.orderId, skipReason, targets, confirmed: page.stockConfirmed || [],
-          designs: (page.stockDesigns || targets).map(({ id, fingerprint }) => ({ id, fingerprint })),
+          designs: (page.stockDesigns || targets).map(({ id, fingerprint, ordered }) => ({ id, fingerprint, ordered })),
           phase: page.stockFailure ? "review" : "confirmed", entries: command.targets?.map(target => ({ ...target,
             state: page.stockFailure && target.tab === 1 ? "review" : "confirmed", message: page.stockFailure && target.tab === 1 ? page.stockFailureMessage || "No confirmed CRM response." : "CRM confirmed stock ordered." })) };
         const reply = { frameId: page.frameId || 0, documentId: page.doc, result: page.stockAdapterMissing ? null : result };
@@ -844,12 +845,13 @@ test("window receipts protect changed duplicate-tab choices, other windows, and 
   await f.stock();
   f.pages.get(1).active = false; f.pages.get(4).active = true;
   await f.run("scan");
-  assert.ok((await f.run("order-all")).stock.orders.every(order => order.status === "skipped"));
+  assert.ok((await f.run("order-all")).stock.orders.every(order => order.alreadyOrdered && !order.closed));
   assert.equal(f.pages.get(4).stockCalls, undefined);
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
-  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].status, "skipped");
+  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].alreadyOrdered, true);
   f.pages.get(4).stockTargets = [{ id: "100", tab: 1, fingerprint: "new-quantity" }];
   f.pages.get(1).stockTargets = structuredClone(f.pages.get(4).stockTargets);
+  await f.run("scan");
   const state = await f.stock();
   assert.equal(state.stock.orders[0].status, "confirmed");
   assert.equal(f.pages.get(4).stockCalls, 1);
@@ -860,12 +862,64 @@ test("window stock honors an earlier per-order purchase recorded in another dupl
   const multi = f.pages.get(2);
   f.pages.get(4).stockConfirmed = [{ id: "100", fingerprint: "stock-0" }];
   const state = await f.stock();
-  assert.equal(state.stock.orders[0].status, "skipped");
-  assert.equal(f.pages.get(1).stockCalls, undefined);
+  assert.equal(state.stock.orders[0].alreadyOrdered, true);
+  assert.equal(f.pages.has(1), false);
+  assert.equal(f.pages.has(4), false);
   assert.equal(multi.stockCalls, 1);
   const other = f.pages.get(3); other.orderId = "1000001"; other.url = CRM_ORIGIN + "/order/1000001";
-  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].status, "skipped");
+  assert.equal((await f.stock({ windowId: 22 })).stock.orders[0].alreadyOrdered, true);
   assert.equal(other.stockCalls, undefined);
+});
+
+test("window stock closes orders with positive stock evidence across every design and duplicate", async () => {
+  const f = fixture();
+  const ordered = { id: "100", fingerprint: "stock-0", ordered: true };
+  for (const id of [1, 4]) Object.assign(f.pages.get(id), { stockDesigns: [ordered], stockTargets: [] });
+  Object.assign(f.pages.get(2), { stockDesigns: [ordered, { id: "101", fingerprint: "locked-stock" }], stockTargets: [] });
+  const other = f.pages.get(3);
+  other.orderId = "1000001";
+  other.url = CRM_ORIGIN + "/order/1000001";
+
+  const state = await f.stock();
+  assert.equal(state.stock.orders[0].alreadyOrdered, true);
+  assert.equal(state.orders[0].selected, false);
+  assert.equal(state.stock.orders[1].status, "skipped");
+  assert.equal(state.orders[1].selected, true);
+  assert.deepEqual(f.events.filter(([op]) => op === "close"), [["close", 1], ["close", 4]]);
+  assert.ok(f.pages.has(3));
+  assert.deepEqual(state.stockReceipts, []);
+  assert.ok(!f.events.some(([op]) => op === "stock-order"));
+});
+
+test("an already ordered tab stays open if a duplicate loses stock confirmation before closure", async () => {
+  const f = fixture();
+  for (const id of [1, 4]) Object.assign(f.pages.get(id), {
+    stockDesigns: [{ id: "100", fingerprint: "stock-0", ordered: true }], stockTargets: []
+  });
+  const save = f.api.storage.session.set;
+  f.api.storage.session.set = async values => {
+    await save(values);
+    if (values[SESSION_PREFIX + 11]?.stock?.orders[0]?.alreadyOrdered) f.pages.get(4).stockDesigns[0].ordered = false;
+  };
+  const state = await f.stock();
+  assert.equal(state.stock.orders[0].closed, false);
+  assert.match(state.stock.orders[0].message, /no longer shows all stock as ordered/);
+  assert.ok(f.pages.has(1) && f.pages.has(4));
+});
+
+test("an uncertain stock receipt keeps the order open even when native stock shows ordered", async () => {
+  const f = fixture();
+  f.pages.get(1).stockLostResponse = true;
+  await f.stock();
+  for (const id of [1, 4]) Object.assign(f.pages.get(id), {
+    stockDesigns: [{ id: "100", fingerprint: "stock-0", ordered: true }], stockTargets: []
+  });
+  const state = await f.stock();
+  assert.equal(state.stock.orders[0].status, "review");
+  assert.equal(state.orders[0].selected, true);
+  assert.ok(f.pages.has(1) && f.pages.has(4));
+  assert.equal(state.stockReceipts.find(entry => entry.orderId === "1000001").state, "review");
+  assert.deepEqual(f.events.filter(([op, id]) => op === "stock-order" && id === 1), [["stock-order", 1]]);
 });
 
 test("conflicting duplicate stock and a purchase completed after scanning stop before submission", async () => {

@@ -809,6 +809,31 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, ".stock-result"), [])
         self.assertIn("2 product tabs", self.driver.find_element(By.ID, "orders-list").text)
 
+    def test_popup_closes_already_ordered_stock_and_keeps_a_partially_ordered_locked_order(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        self.driver.execute_script("""
+          for (const id of [1, 2]) {
+            const win = document.getElementById('tab-' + id).contentWindow;
+            win.fixtureScope.$apply(() => {
+              win.fixtureStock['100'] = true;
+              for (const node of win.document.querySelectorAll('[order-inventory]')) {
+                const inventory = win.angular.element(node).isolateScope();
+                if (String(inventory.design().id) !== '100') inventory.isOrderingLocked = () => true;
+              }
+            });
+          }
+        """)
+        self.popup()
+        self.quick_action("orders-order-all")
+        self.wait.until(lambda d: "0 ordered, 1 already ordered, 1 skipped" in d.find_element(By.ID, "orders-stock-status").text)
+        self.assertEqual([row.text for row in self.driver.find_elements(By.CSS_SELECTOR, ".stock-result")], ["Already ordered", "Skipped"])
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000001"]').is_selected())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').is_selected())
+        self.driver.switch_to.default_content()
+        self.assertEqual(self.driver.execute_script("return fixtureClosedTabs.map(tab => [tab.id, tab.stockCalls]);"), [[1, []]])
+        self.assertEqual(self.driver.execute_script("return fixtureTabs.map(tab => tab.id);"), [2, 3, 4])
+
     def test_popup_window_stock_preserves_native_edits_and_shared_note_drafts(self):
         self.driver.get(self.url + "/harness")
         self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))

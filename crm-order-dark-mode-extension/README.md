@@ -28,6 +28,18 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Close already ordered stock - 1.8.74
+
+**Quick Edits > Order Stock** shows **Already ordered**, unchecks the order,
+and closes its matching tabs in the original Chrome window when CRM inventory
+or matching purchase receipts confirm stock for every active product tab.
+Other skips, including orders with remaining locked or manual stock, stay open.
+Tabs with unsaved edits, dialogs, changed stock, or uncertain requests stay open
+for review.
+
+Resolve open edits, reload CRM Order Assistant at `chrome://extensions`, and
+refresh open CRM order pages. The local Automation app can stay running.
+
 ## CRM frame recovery - 1.8.73
 
 When **Scan this window** or the checks before **Edit Selected** or **Push Back**
@@ -778,10 +790,10 @@ as the order page's **Order All**. All eligible requests start without waiting
 for another order to finish. Locked, disabled, removed, manual-order, Add Box,
 and already ordered stock are excluded. A one-line stock result replaces each
 product-tab count. Hover over the result for product-tab details. Starting an
-edit clears the stock results from the popup. All matching tabs
-for a fully confirmed order close in the source window after the result is
-recorded. A matching tab with changed stock, a draft, or a dialog keeps the order
-open. Tabs in other windows stay open. Failed or uncertain requests stay open
+edit clears the stock results from the popup. Once the extension records that
+all stock is confirmed or was already ordered, matching tabs close in the
+source window. A matching tab with changed stock, a draft, or a dialog keeps
+the order open. Tabs in other windows stay open. Failed or uncertain requests stay open
 for review. **Rescan** removes the closed orders from the list.
 
 Submission intents and confirmations are retained in extension session storage,
