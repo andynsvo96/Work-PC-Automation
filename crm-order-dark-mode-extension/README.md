@@ -495,12 +495,12 @@ The progress bar counts orders shown on the current report page. It shows how
 many are ready, how many remain, and an estimated time once enough orders have
 loaded. The extension loads available preview sources in the background while
 the report stays in place. For previews CRM only starts when they enter view,
-the extension moves through the needed rows automatically and returns to the
-starting position when preparation finishes or you turn it off. Wait for the
-progress bar to finish before reviewing. Later orders can load while an
-earlier preview is still pending. **Next order needing attention** jumps
-through orders with unconfirmed previews. Revealing hidden orders or changing
-report pages prepares the new set.
+the extension makes one pass through the needed rows and returns to the
+starting position while the images finish loading. Earlier pending previews
+do not delay that pass. The final count distinguishes image errors from
+previews the extension could not verify. **Next unresolved order** jumps
+through those orders. Revealing hidden orders or changing report pages
+prepares the new set.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM report.
 The local app can stay running.

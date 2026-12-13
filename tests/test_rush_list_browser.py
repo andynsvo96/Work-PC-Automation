@@ -98,12 +98,12 @@ class RushListBrowserTests(unittest.TestCase):
         self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8") for name in scripts))
         self.driver.execute_async_script("requestAnimationFrame(() => requestAnimationFrame(arguments[0]));")
 
-    def show_preview_preload(self, count, *, options_enabled=True, broken_order=0, native_only=False, stalled_order=0):
+    def show_preview_preload(self, count, *, options_enabled=True, broken_order=0, native_only=False, stalled_orders=()):
         route = ("/report/967?fixture=selection" if count == 300
                  else f"/app?fixture=selection&previewOrders={count}#/report/967")
         self.driver.get(self.base_url + route)
         self.driver.execute_script("""
-            const [count, optionsEnabled, brokenOrder, nativeOnly, stalledOrder] = arguments;
+            const [count, optionsEnabled, brokenOrder, nativeOnly, stalledOrders] = arguments;
             localStorage.removeItem("fixture-extension:crmListHideIssues");
             localStorage.removeItem("fixture-extension:crmReport967Preload");
             sessionStorage.removeItem("crmReport967PreviewApply");
@@ -147,7 +147,7 @@ class RushListBrowserTests(unittest.TestCase):
                     const image = document.createElement("img");
                     image.style.cssText = `display:block; width:15px; height:${nativeOnly && number === count ? 110 : 18}px`;
                     target.append(image);
-                    if (number === stalledOrder && tile === 0) continue;
+                    if (stalledOrders.includes(number) && tile === 0) continue;
                     if (nativeOnly) observer.observe(image);
                     else if (number === brokenOrder && tile === 1) image.dataset.src = "/missing-preview";
                     else if (tile === 1) image.dataset.srcset = imageUrl + " 1x";
@@ -161,7 +161,7 @@ class RushListBrowserTests(unittest.TestCase):
             pane.scrollTop = 17;
             window.fixturePreviewScrollPositions = [];
             pane.addEventListener("scroll", () => fixturePreviewScrollPositions.push(pane.scrollTop));
-        """, count, options_enabled, broken_order, native_only, stalled_order)
+        """, count, options_enabled, broken_order, native_only, list(stalled_orders))
         self.load_list_tools(30, 12, 0, preload=True)
         return WebDriverWait(self.driver, 5).until(
             lambda d: d.find_element(By.ID, "crm-list-preload-button"))
@@ -188,7 +188,7 @@ class RushListBrowserTests(unittest.TestCase):
     def test_report_preload_enables_both_types_and_flags_failed_orders(self):
         button = self.show_preview_preload(12, options_enabled=False, broken_order=11)
         panel = self.driver.find_element(By.ID, "crm-list-preload-status")
-        WebDriverWait(self.driver, 12).until(lambda _: "11 of 12 orders ready · 1 need attention" in panel.text)
+        WebDriverWait(self.driver, 12).until(lambda _: "11 of 12 orders ready · 1 with image errors" in panel.text)
         self.assertEqual(self.driver.execute_script("return fixturePreviewApplies;"),
                          [["designPreviews", "customerArtwork", "enlargePreviews"]])
         panel.find_element(By.TAG_NAME, "button").click()
@@ -224,11 +224,25 @@ class RushListBrowserTests(unittest.TestCase):
         """), [17, True, 10])
 
     def test_report_preload_keeps_loading_later_orders_while_an_early_tile_stalls(self):
-        self.show_preview_preload(24, stalled_order=1)
+        self.show_preview_preload(24, stalled_orders=(1,))
         panel = self.driver.find_element(By.ID, "crm-list-preload-status")
         WebDriverWait(self.driver, 8).until(lambda _: "23 of 24 ready" in panel.text)
         self.assertIn("1 remaining", panel.text)
-        WebDriverWait(self.driver, 12).until(lambda _: "23 of 24 orders ready · 1 need attention" in panel.text)
+        WebDriverWait(self.driver, 12).until(lambda _: "23 of 24 orders ready · 1 unverified" in panel.text)
+
+    def test_report_preload_sweeps_292_native_orders_without_waiting_on_early_tiles(self):
+        self.show_preview_preload(292, native_only=True, stalled_orders=range(1, 38))
+        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
+        WebDriverWait(self.driver, 16).until(lambda _: "255 of 292 ready" in panel.text and self.driver.execute_script(
+            "return document.querySelector('#report-container').scrollTop;") == 17)
+        self.assertEqual(self.driver.execute_script("""
+            const pane = document.querySelector("#report-container");
+            const positions = fixturePreviewScrollPositions.filter(position => position > 17);
+            return [pane.scrollTop, positions.every((position, index) =>
+                        index === 0 || position >= positions[index - 1]),
+                    document.querySelector("tr.image-preview:last-child img:last-child").naturalWidth];
+        """), [17, True, 10])
+        WebDriverWait(self.driver, 12).until(lambda _: "255 of 292 orders ready · 37 unverified" in panel.text)
 
     def highlighted(self):
         return self.driver.execute_script("return [...document.querySelectorAll('.crm-list-rush')].map(row => row.id).sort();")

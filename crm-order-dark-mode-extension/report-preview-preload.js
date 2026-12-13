@@ -1,10 +1,10 @@
 // Report 967 exposes some preview image URLs before their tiles enter the pane.
 // Use those directly and let CRM handle previews that require visibility.
 const CRM_REPORT_PRELOAD_KEY = "crmReport967Preload";
-const CRM_REPORT_PREVIEW_BATCH_SIZE = 6;
-const CRM_REPORT_PREVIEW_ACTIVE_LIMIT = 18;
-const CRM_REPORT_PREVIEW_TIMEOUT = 12000;
-const CRM_REPORT_PREVIEW_LOADING = '[aria-busy="true"], .loading, .loading-overlay, .lazyloading';
+const CRM_REPORT_PREVIEW_BATCH_SIZE = 12;
+const CRM_REPORT_PREVIEW_SCROLL_DELAY = 80;
+const CRM_REPORT_PREVIEW_SETTLE_TIME = 10000;
+const CRM_REPORT_PREVIEW_LOADING = '[aria-busy="true"], .loading-overlay, .lazyloading';
 const CRM_REPORT_PREVIEW_DEFERRED = ["data-src", "data-original", "data-lazy-src"];
 
 function crmReportPreviewRows(order) {
@@ -123,13 +123,14 @@ function crmReportPreviewDelay(signal, delay) {
   });
 }
 
-async function crmExposeReportPreview(run, order) {
-  const previews = crmReportPreviewRows(order);
-  const first = previews[0] ?? order;
-  const last = () => crmReportPreviewRows(order).at(-1) ?? order;
+async function crmSweepReportPreviews(run, orders, onProgress) {
+  const firstOrder = orders[0];
+  const lastOrder = orders.at(-1);
+  const first = crmReportPreviewRows(firstOrder)[0] ?? firstOrder;
+  const last = () => crmReportPreviewRows(lastOrder).at(-1) ?? lastOrder;
   const { signal, scrollers } = run;
   const scroller = scrollers[0];
-  if (!scroller || !order.isConnected || signal.aborted) return;
+  if (!scroller || !first.isConnected || signal.aborted) return;
   const viewport = () => {
     let top = 0;
     let bottom = document.documentElement.clientHeight;
@@ -145,17 +146,19 @@ async function crmExposeReportPreview(run, order) {
   if (first.getBoundingClientRect().top >= top && last().getBoundingClientRect().bottom <= bottom) return;
   run.startScroll ??= scrollers.map(element => [element, element.scrollTop, element.scrollLeft]);
   first.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
-  await crmReportPreviewDelay(signal, 120);
+  await crmReportPreviewDelay(signal, CRM_REPORT_PREVIEW_SCROLL_DELAY);
   ({ top, bottom } = viewport());
-  const step = Math.floor((bottom - top) * 0.7);
-  // Expose extra tabs within a tall preview as well as the first tile.
-  while (step >= 25 && !signal.aborted && order.isConnected && last().getBoundingClientRect().bottom > bottom + 1) {
+  const step = Math.floor((bottom - top) * 0.85);
+  // Pass each viewport once with overlap. Wait for network requests after the
+  // sweep so an early unresolved preview cannot hold the report near the top.
+  while (step >= 25 && !signal.aborted && lastOrder.isConnected && last().getBoundingClientRect().bottom > bottom + 1) {
     const before = scroller.scrollTop;
     const lastBottom = last().getBoundingClientRect().bottom;
     scroller.scrollBy({ top: step, behavior: "instant" });
     if (scroller.scrollTop === before) return;
-    await crmReportPreviewDelay(signal, 120);
+    await crmReportPreviewDelay(signal, CRM_REPORT_PREVIEW_SCROLL_DELAY);
     if (last().getBoundingClientRect().bottom >= lastBottom - 1) return;
+    onProgress();
   }
 }
 
@@ -214,11 +217,11 @@ class CrmReportPreviewPreload {
     this.status = document.createElement("span");
     this.jump = document.createElement("button");
     this.jump.type = "button";
-    this.jump.textContent = "Next order needing attention";
+    this.jump.textContent = "Next unresolved order";
     this.jump.addEventListener("click", () => {
       const run = this.run;
-      if (!run?.failed.length) return;
-      const order = run.failed[run.nextFailure++ % run.failed.length];
+      if (!run?.unresolved.length) return;
+      const order = run.unresolved[run.nextFailure++ % run.unresolved.length];
       order.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     });
     this.panel.append(this.progress, this.status, this.jump);
@@ -279,7 +282,8 @@ class CrmReportPreviewPreload {
     const controller = new AbortController();
     const run = {
       controller, signal: controller.signal, scrollers, href: this.href,
-      total: orders.length, failed: [], nextFailure: 0, ready: new Set(), startedAt: performance.now()
+      total: orders.length, failed: new Set(), unresolved: [], nextFailure: 0,
+      ready: new Set(), startedAt: performance.now()
     };
     this.run = run;
     this.render();
@@ -306,47 +310,69 @@ class CrmReportPreviewPreload {
     try {
       // Allow the initial report and native Apply to populate their rows.
       await crmReportPreviewDelay(run.signal, 350);
-      const pending = new Map();
-      let next = 0;
-      while ((next < orders.length || pending.size) && !run.signal.aborted) {
-        for (let count = 0; count < CRM_REPORT_PREVIEW_BATCH_SIZE && next < orders.length &&
-          pending.size < CRM_REPORT_PREVIEW_ACTIVE_LIMIT; count++) {
-          pending.set(orders[next++], { startedAt: performance.now(), exposed: false });
-        }
-        for (const [order, entry] of pending) {
-          if (run.signal.aborted) return;
-          const { needsViewport, inFlight, updated } = crmStartReportPreviewImages(order);
-          const state = updated ? "pending" : crmReportPreviewOrderState(order);
-          const elapsed = performance.now() - entry.startedAt;
+      const pending = new Set();
+      const scan = (candidates = pending) => {
+        for (const order of candidates) {
+          const state = crmReportPreviewOrderState(order);
           if (state === "ready") run.ready.add(order);
-          else if (state === "failed" || elapsed >= CRM_REPORT_PREVIEW_TIMEOUT) run.failed.push(order);
-          else {
-            if (!entry.exposed && (needsViewport || !inFlight && elapsed >= 600)) {
-              entry.exposed = true;
-              await crmExposeReportPreview(run, order);
-              entry.startedAt = performance.now();
-            }
-            continue;
-          }
+          else if (state === "failed") run.failed.add(order);
+          else continue;
           pending.delete(order);
         }
         this.render();
-        if (next < orders.length || pending.size) await crmReportPreviewDelay(run.signal, 100);
+      };
+      // Pace the starts without reserving a batch slot until each image loads.
+      for (let offset = 0; offset < orders.length && !run.signal.aborted; offset += CRM_REPORT_PREVIEW_BATCH_SIZE) {
+        const batch = orders.slice(offset, offset + CRM_REPORT_PREVIEW_BATCH_SIZE);
+        for (const order of batch) {
+          crmStartReportPreviewImages(order);
+          pending.add(order);
+        }
+        await crmReportPreviewDelay(run.signal, 50);
+        if (!run.signal.aborted) scan(batch);
       }
       if (run.signal.aborted) return;
-      for (const order of run.ready) {
-        if (crmReportPreviewOrderState(order) === "ready") continue;
-        run.ready.delete(order);
-        run.failed.push(order);
-      }
-      run.failed = run.failed.filter(order => {
-        if (crmReportPreviewOrderState(order) !== "ready") return true;
-        run.ready.add(order);
-        return false;
+
+      const native = [...pending].filter(order => {
+        const { needsViewport, inFlight, updated } = crmStartReportPreviewImages(order);
+        return needsViewport || !inFlight && !updated;
       });
-      run.failed.sort((left, right) =>
-        left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
-      this.restoreScroll(run);
+      if (native.length) {
+        run.sweeping = true;
+        let lastScan = performance.now();
+        await crmSweepReportPreviews(run, native, () => {
+          if (performance.now() - lastScan < 500) return;
+          lastScan = performance.now();
+          scan();
+        });
+        this.restoreScroll(run);
+        run.sweeping = false;
+      }
+
+      const maxWait = performance.now() + 40000;
+      run.deadline = performance.now() + CRM_REPORT_PREVIEW_SETTLE_TIME;
+      while (pending.size && !run.signal.aborted) {
+        const previous = pending.size;
+        scan();
+        if (pending.size < previous) {
+          run.deadline = Math.min(maxWait, performance.now() + CRM_REPORT_PREVIEW_SETTLE_TIME);
+        }
+        if (!pending.size || performance.now() >= run.deadline) break;
+        await crmReportPreviewDelay(run.signal, 240);
+      }
+      if (run.signal.aborted) return;
+      // A slow tile may have finished or replaced an earlier failed image
+      // while the rest of the report was loading.
+      run.ready.clear();
+      run.failed.clear();
+      for (const order of orders) {
+        const state = crmReportPreviewOrderState(order);
+        if (state === "ready") run.ready.add(order);
+        else {
+          run.unresolved.push(order);
+          if (state === "failed") run.failed.add(order);
+        }
+      }
       run.done = true;
       this.render();
     } catch (error) {
@@ -367,24 +393,28 @@ class CrmReportPreviewPreload {
     const run = this.run;
     this.panel.hidden = !this.enabled && !this.preferenceFailed;
     this.progress.hidden = !run;
-    this.jump.hidden = !run?.done || !run.failed.length;
+    this.jump.hidden = !run?.done || !run.unresolved.length;
     if (run) {
       const ready = run.ready.size;
-      const checked = ready + run.failed.length;
+      const checked = ready + run.failed.size;
       const remaining = run.total - checked;
       this.progress.max = run.total;
-      this.progress.value = checked;
+      this.progress.value = run.done ? run.total : checked;
       const elapsed = (performance.now() - run.startedAt) / 1000;
-      const seconds = Math.ceil(remaining * elapsed / checked);
-      const eta = checked < 3 || elapsed < 1 ? "Estimating…"
-        : seconds < 60 ? `~${seconds} sec left` : `~${Math.ceil(seconds / 60)} min left`;
-      const review = run.failed.length ? ` · ${run.failed.length} need attention` : "";
-      if (remaining) {
-        message = `Loading previews · ${ready} of ${run.total} ready${review} · ${remaining} remaining · ${eta}`;
-      } else if (!run.done) {
-        message = "Checking loaded previews…";
+      const waitSeconds = run.deadline ? (run.deadline - performance.now()) / 1000 : Infinity;
+      const seconds = Math.max(1, Math.ceil(Math.min(waitSeconds, remaining * elapsed / checked)));
+      const eta = run.sweeping ? "Scanning report" : checked < 3 || elapsed < 1 || seconds > 60
+        ? "Estimating…" : `~${seconds} sec left`;
+      const errors = run.failed.size ? ` · ${run.failed.size} with image errors` : "";
+      if (run.done) {
+        const unverified = run.unresolved.length - run.failed.size;
+        message = run.unresolved.length
+          ? `${ready} of ${run.total} orders ready${errors}${unverified ? ` · ${unverified} unverified` : ""}`
+          : `All ${run.total} orders ready`;
+      } else if (remaining) {
+        message = `Loading previews · ${ready} of ${run.total} ready${errors} · ${remaining} remaining · ${eta}`;
       } else {
-        message = review ? `${ready} of ${run.total} orders ready${review}` : `All ${run.total} orders ready`;
+        message = "Checking loaded previews…";
       }
     }
     if (this.preferenceFailed) message = `${message ? `${message} · ` : ""}Preference could not be saved`;
