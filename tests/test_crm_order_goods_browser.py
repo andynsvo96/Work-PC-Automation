@@ -86,7 +86,9 @@ class StockOrderingBrowserTests(unittest.TestCase):
             page_two = request.args.get("page") == "2"
             second = ('<tr><td><a href="/app#/order/5000002">Lite</a></td></tr>'
                       '<tr data-id="5000004"><td>Sales Notes only</td></tr>'
-                      '<tr data-id="5000005"><td>Unreadable notes</td></tr>') if page_two else ''
+                      '<tr data-id="5000005"><td>Unreadable notes</td></tr>'
+                      '<tr data-id="5000006"><td>Notes available after reopening</td></tr>'
+                      '<tr data-id="5749541"><td>Saved Automated Notes</td></tr>') if page_two else ''
             next_page = '' if page_two else '<ul class="pagination"><li><a href="?page=2" rel="next">Next</a></li></ul>'
             return ('<table id="report-table"><tbody><tr data-id="5758933"><td><a href="/order/5758933">Order</a></td></tr>'
                     '<tr class="image-preview"><td><a href="/order/5000003">Preview</a></td></tr>'
@@ -95,8 +97,34 @@ class StockOrderingBrowserTests(unittest.TestCase):
         @app.get("/order/<order_id>")
         def order_page(order_id):
             order_pages.append(order_id)
-            if order_id == '5000004' or (order_id == '5000005' and order_pages.count(order_id) == 1):
-                notes = 'Unrendered Automated Notes' if order_id == '5000005' else ''
+            if order_id == '5749541':
+                return order_html + """
+                  <script>
+                    resource.id = '5749541'; orderScope.copyOrder = () => {};
+                    Object.assign(resource.designs[0].designItems[0],
+                      {style: 'TT73', colorName: 'SPORT PURPLE', label: 'Fixture Quarter-Zip'});
+                    resource.automatedSalesNotes = 'Unable to order stock for H-Fixture - ' +
+                      'The following products do not have available inventory: TT73 - SPORT PURPLE - Small';
+                    orderScope.$eval = expression => {
+                      if (expression !== 'order.getResource().automatedSalesNotes | newLines | noteFormat') throw Error(expression);
+                      return '<div class="notes-envelope"><div class="notes-user">Auto Ordering ' +
+                        '<span class="notes-date">Dec 13, 2026 @ 05:00 PM</span></div>' +
+                        '<div class="notes-body">' + resource.automatedSalesNotes + '</div></div>';
+                    };
+                  </script>
+                  <div id="order-notes-sales-notes">
+                    <div ng-if="isViewingAutomatedSalesNotes() === false;">
+                      <strong>Sales Notes</strong>
+                      <div ng-bind-html="order.getResource().filteredSalesNotes">
+                        <div class="notes-envelope"><div class="notes-user">Auto Ordering</div>
+                        <div class="notes-body">Unable to order stock - The following products do not have available inventory: TT73 - SPORT PURPLE - XL</div></div>
+                      </div>
+                    </div>
+                  </div>"""
+            if order_id == '5000004' or (order_id == '5000005' and order_pages.count(order_id) <= 2) or (
+                order_id == '5000006' and order_pages.count(order_id) == 1
+            ):
+                notes = '' if order_id == '5000004' else 'Unrendered Automated Notes'
                 return order_html + f"""
                   <script>
                     resource.id = '{order_id}'; orderScope.copyOrder = () => {{}};
@@ -132,7 +160,7 @@ class StockOrderingBrowserTests(unittest.TestCase):
                 }};
               </script>"""
 
-        with make_server("127.0.0.1", 0, app) as fixture_server, tempfile.TemporaryDirectory() as state:
+        with make_server("127.0.0.1", 0, app, threaded=True) as fixture_server, tempfile.TemporaryDirectory() as state:
             thread = Thread(target=fixture_server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -140,28 +168,35 @@ class StockOrderingBrowserTests(unittest.TestCase):
                       mock.patch.object(scan, "write_status_payload")):
                     success, message, result = scan.scan_orders(self.driver, state)
                     retry_ok, retry_message, retry_result = scan.scan_orders(self.driver, state, ["5000005"])
+                    repeat_ok, repeat_message, repeat_result = scan.scan_orders(self.driver, state, ["5749541"])
             finally:
                 fixture_server.shutdown()
                 thread.join()
             self.assertFalse(success, message)
-            self.assertEqual(order_pages, ["5758933", "5000002", "5000004", "5000005", "5000005"])
-            self.assertEqual(result["scanned_count"], 3)
-            self.assertEqual(result["added_count"], 1)
+            self.assertEqual(order_pages, ["5758933", "5000002", "5000004", "5000005", "5000005",
+                                           "5000006", "5000006", "5749541", "5000005", "5749541"])
+            self.assertEqual(result["scanned_count"], 5)
+            self.assertEqual(result["added_count"], 3)
             self.assertEqual(result["order_details"], [{
                 "order_id": "5000005", "function_label": "Stock Issue Scan", "success": False,
                 "status": "Needs review", "message": "Sales Notes > Automated Notes could not be read on the loaded CRM order.",
             }])
             self.assertTrue(retry_ok, retry_message)
             self.assertEqual(retry_result, {"order_details": [], "scanned_count": 1, "added_count": 1})
+            self.assertTrue(repeat_ok, repeat_message)
+            self.assertEqual(repeat_result, {"order_details": [], "scanned_count": 1, "added_count": 0})
             for query in requests:
                 self.assertEqual(query["salesNotes"], ["do not have available inventory"])
                 self.assertEqual(query["vendorName[]"], ["", "Mach 6 Manufacturing"])
                 self.assertEqual(query["_token"], ["fixture-token"])
             self.assertEqual(len(requests), 2)
-            row, = load_rows(state)
+            row, saved = load_rows(state)
             self.assertEqual((row["style"], row["color"], row["sizes"], row["description"]),
                              ("ST350", "Neon Pink", ["S"], "Performance Tee"))
-            self.assertEqual({entry["order_id"] for entry in row["scans"]}, {"5758933", "5000005"})
+            self.assertEqual({entry["order_id"] for entry in row["scans"]}, {"5758933", "5000005", "5000006"})
+            self.assertEqual((saved["style"], saved["color"], saved["sizes"], saved["description"]),
+                             ("TT73", "SPORT PURPLE", ["Small"], "Fixture Quarter-Zip"))
+            self.assertEqual([entry["order_id"] for entry in saved["scans"]], ["5749541"])
 
     def test_ordering_only_submits_without_refreshing_or_reading_error_messages(self):
         self.driver.execute_script("""

@@ -14,16 +14,20 @@ from crm_shipping_bypasser import _po_from_tab_label
 
 
 NOTES_TOGGLE = "#order-notes-sales-notes a[ng-click*='toggleAutomatedSalesNotes']"
-NOTES_SCRIPT = r"""
+NOTE_CARDS_SCRIPT = r"""
+function readNoteCards(notes) {
+  return Array.from(notes.querySelectorAll('.notes-envelope'), card => ({
+    author: (card.querySelector('.notes-user')?.firstChild?.textContent || '').trim(),
+    date: (card.querySelector('.notes-date')?.textContent || '').trim(),
+    text: (card.querySelector('.notes-body')?.textContent || '').trim()
+  }));
+}
+"""
+NOTES_SCRIPT = NOTE_CARDS_SCRIPT + r"""
 const panel = document.querySelector('#order-notes-sales-notes');
 const notes = Array.from(panel?.querySelectorAll('[ng-bind-html*="automatedSalesNotes"]') || []).find(node =>
   node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
-if (!notes) return null;
-return Array.from(notes.querySelectorAll('.notes-envelope'), card => ({
-  author: (card.querySelector('.notes-user')?.firstChild?.textContent || '').trim(),
-  date: (card.querySelector('.notes-date')?.textContent || '').trim(),
-  text: (card.querySelector('.notes-body')?.textContent || '').trim()
-}));
+return notes ? readNoteCards(notes) : null;
 """
 DESIGNS_SCRIPT = r"""
 if (String(r.id) !== arguments[0] || s.editMode || s.savingOrder || !Array.isArray(r.designs)) return null;
@@ -54,9 +58,15 @@ def _visible_toggle(driver, text):
                  if link.is_displayed() and link.text.lower().startswith(text)), None)
 
 
-def read_notes(driver, *, confirmed_empty=None):
-    def loaded(page):
+def read_notes(driver, *, confirmed_empty=None, saved_cards=None):
+    def read_cards(page):
         cards = page.execute_script(NOTES_SCRIPT)
+        if not cards and saved_cards is not None:
+            return saved_cards(page)
+        return cards
+
+    def loaded(page):
+        cards = read_cards(page)
         if cards:
             return cards, None
         link = _visible_toggle(page, "automated notes")
@@ -73,7 +83,7 @@ def read_notes(driver, *, confirmed_empty=None):
         return []
     goods._click_with_fallback(driver, link)
     try:
-        return WebDriverWait(driver, 8).until(lambda page: page.execute_script(NOTES_SCRIPT))
+        return WebDriverWait(driver, 8).until(read_cards)
     finally:
         sales = _visible_toggle(driver, "sales notes")
         if sales is not None:

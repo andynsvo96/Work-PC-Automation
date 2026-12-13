@@ -459,10 +459,12 @@ shortages appear with the suggestion **Scanned from the CRM list** and a blank
 solution. Repeated notes and scans add each order, style, color, and size once.
 The Reachout Report links each scanned order. Scans leave the email count and
 last reachout date intact. Orders with no Automated Notes count as scanned after
-CRM confirms the notes are empty. **Queue > View Report** shows the number of
-orders read and affected sizes added, along with the reason each order needs
-review. The next scan loads the worker fix. Refresh the dashboard to load the
-updated report.
+CRM confirms the notes are empty. If the notes panel is unavailable, the worker
+can read the verified order's saved Automated Notes directly. It reopens the order
+once if the notes still time out or CRM replaces the notes control during the read.
+**Queue > View Report** shows the number of orders read and affected sizes added,
+along with the reason each order needs review. The next scan or Retry loads the
+worker change. Refresh the dashboard to load the updated report.
 
 Click **Retry** on a failed or canceled Stock Issue Scan in the Queue. Retry
 reuses the same entry and reads the orders marked **Needs review**. If the scan

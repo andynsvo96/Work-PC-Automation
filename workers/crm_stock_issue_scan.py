@@ -8,7 +8,7 @@ import re
 import sys
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from selenium.common.exceptions import WebDriverException
+from selenium.common.exceptions import StaleElementReferenceException, TimeoutException, WebDriverException
 from selenium.webdriver.support.ui import WebDriverWait
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from automation_runtime import RESULT_FILE, safe_driver_quit, safe_get_with_partial_load, write_result_payload, write_status_payload
 from crm_auto_splitter import SplitterError
 from crm_order_goods import AUTOMATED_NOTES_STOCK_ISSUE_TEXT
-from crm_push_back_813 import NOTE_HEADER, NOTE_SECTION, read_notes
+from crm_push_back_813 import NOTE_CARDS_SCRIPT, NOTE_HEADER, NOTE_SECTION, read_notes
 from crm_validate_address import PROFILE_PATH, _build_crm_session_driver, _order_scope, _wait_for_order_scope, login_if_needed
 from runtime_paths import STATE_DIR
 from stock_issue_data import CRM_SCAN_SUGGESTION, affected_stock, record_scan
@@ -81,6 +81,21 @@ const sales = document.querySelector('#order-notes-sales-notes [ng-if*="isViewin
 // CRM omits the toggle when its Automated Notes field is empty.
 return !!sales?.getClientRects().length && Array.from(sales.childNodes).some(node =>
   node.nodeType === Node.COMMENT_NODE && node.nodeValue.trim() === 'ngIf: order.getResource().automatedSalesNotes');
+"""
+SAVED_AUTOMATED_NOTES = NOTE_CARDS_SCRIPT + r"""
+if (String(r.id) !== arguments[0] || s.editMode || s.savingOrder ||
+    typeof r.automatedSalesNotes !== 'string' || !r.automatedSalesNotes.trim() ||
+    typeof s.$eval !== 'function') return null;
+try {
+  // Use CRM's note formatting without displaying the notes or changing the order.
+  const html = s.$eval('order.getResource().automatedSalesNotes | newLines | noteFormat');
+  const template = document.createElement('template');
+  template.innerHTML = String(html ?? '');
+  const cards = readNoteCards(template.content);
+  return cards.length && cards.every(card => card.author && card.text) ? cards : null;
+} catch {
+  return null;
+}
 """
 
 
@@ -165,6 +180,14 @@ def _needs_review(order_id, message):
             "status": "Needs review", "message": message}
 
 
+def _read_order_notes(driver, order_id):
+    return read_notes(
+        driver,
+        confirmed_empty=lambda page: _order_scope(page, NO_AUTOMATED_NOTES, order_id),
+        saved_cards=lambda page: _order_scope(page, SAVED_AUTOMATED_NOTES, order_id),
+    )
+
+
 def scan_orders(driver, state_dir, order_ids=None):
     orders = order_ids
     if orders is None:
@@ -183,7 +206,12 @@ def scan_orders(driver, state_dir, order_ids=None):
             failure_message = "The CRM order did not finish loading or its identity could not be verified."
             _wait_for_order_scope(driver, order_id)
             failure_message = "Sales Notes > Automated Notes could not be read on the loaded CRM order."
-            cards = read_notes(driver, confirmed_empty=lambda page: _order_scope(page, NO_AUTOMATED_NOTES, order_id))
+            try:
+                cards = _read_order_notes(driver, order_id)
+            except (TimeoutException, StaleElementReferenceException):
+                _open_crm_page(driver, order_url, f"CRM order {order_id} Automated Notes recovery")
+                _wait_for_order_scope(driver, order_id)
+                cards = _read_order_notes(driver, order_id)
             failure_message = "The CRM order or its products could not be verified after reading Automated Notes."
             products = _order_scope(driver, PRODUCTS, order_id)
             if products is None:
