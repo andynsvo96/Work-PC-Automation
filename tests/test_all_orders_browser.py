@@ -457,6 +457,12 @@ class AllOrdersBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         self.driver.execute_script("""
           for (const id of [1, 2]) document.getElementById('tab-'+id).contentWindow.CRMAllOrdersPage = null;
+          const reload = fixtureApi.tabs.reload;
+          let reloads = 0;
+          fixtureApi.tabs.reload = async id => {
+            await reload(id);
+            if (id === 1 && ++reloads === 1) document.getElementById('tab-1').contentWindow.CRMAllOrdersPage = null;
+          };
           const edited = document.getElementById('tab-2').contentWindow;
           edited.fixtureScope.$apply(() => {
             edited.fixtureScope.editModeOn();
@@ -465,13 +471,13 @@ class AllOrdersBrowserTests(unittest.TestCase):
         """)
         self.popup()
         self.driver.find_element(By.ID, "orders-scan").click()
-        self.wait.until(lambda d: "1 of 2 orders included" in d.find_element(By.ID, "orders-count").text)
+        WebDriverWait(self.driver, 25).until(lambda d: "1 of 2 orders included" in d.find_element(By.ID, "orders-count").text)
         self.assertIn("Check for unsaved edits", self.driver.find_element(By.CSS_SELECTOR, ".order-row.error").text)
         self.driver.switch_to.default_content()
         self.assertEqual(self.driver.execute_script("""
           return [fixtureTabs.find(tab => tab.id === 1).doc, fixtureTabs.find(tab => tab.id === 2).doc,
             document.getElementById('tab-2').contentWindow.fixtureResource.addSalesNotes];
-        """), ["doc-1-reload", "doc-2", "Keep manual draft"])
+        """), ["doc-1-reload-reload", "doc-2", "Keep manual draft"])
 
     def test_popup_starts_production_changes_together_and_waits_for_each_shipping_check(self):
         self.driver.get(self.url + "/harness")

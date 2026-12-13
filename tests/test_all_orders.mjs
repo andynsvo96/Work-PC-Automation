@@ -42,7 +42,7 @@ function fixture(options = {}) {
         const page = pages.get(id);
         assert.equal(page.editMode, false, "never refresh an unsaved editor");
         page.reloads++; page.doc += "-reload"; events.push(["reload", id]);
-        if (page.recoversOnReload) page.missingFrame = false;
+        if (page.reloads >= page.recoverOnReload) page.missingFrame = false;
       },
       async remove(ids) {
         for (const id of ids) {
@@ -542,15 +542,63 @@ test("an ambiguous frame or sleeping tab is excluded before any native write", a
   assert.equal(f.events.filter(([op]) => op === "begin").length, 0);
 });
 
-test("scan refreshes a missing frame once and leaves an unsafe editor untouched", async () => {
+test("scan stops refreshing as soon as the frame returns and leaves an unsafe editor untouched", async () => {
   const f = fixture();
-  Object.assign(f.pages.get(1), { missingFrame: true, recoversOnReload: true });
+  Object.assign(f.pages.get(1), { missingFrame: true, recoverOnReload: 1 });
   Object.assign(f.pages.get(2), { missingFrame: true, unsafeReload: true });
   const state = await f.run("scan");
   assert.equal(state.orders[0].selected, true);
   assert.equal(state.orders[0].documentId, "doc-1-reload");
   assert.equal(state.orders[1].selected, false);
+  assert.match(state.orders[1].message, /Manual review required/);
   assert.deepEqual(f.events.filter(([op]) => op === "reload"), [["reload", 1]]);
+});
+
+test("scan retries a missing CRM frame twice before requiring manual review", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture({ sleep: async ms => { now += ms; } });
+  Object.assign(f.pages.get(1), { missingFrame: true, recoverOnReload: 2 });
+  f.pages.get(2).missingFrame = true;
+  const state = await f.run("scan");
+  assert.deepEqual([f.pages.get(1).reloads, f.pages.get(2).reloads], [2, 2]);
+  assert.equal(state.orders[0].selected, true);
+  assert.equal(state.orders[0].documentId, "doc-1-reload-reload");
+  assert.equal(state.orders[1].selected, false);
+  assert.match(state.orders[1].message, /after 2 refresh attempts\. Manual review required/);
+  assert.ok(!f.events.some(([op]) => ["begin", "apply", "save"].includes(op)));
+});
+
+test("a native editor opened after the first refresh blocks the second refresh", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture({ sleep: async ms => { now += ms; } });
+  const page = f.pages.get(1);
+  page.missingFrame = true;
+  const reload = f.api.tabs.reload;
+  f.api.tabs.reload = async id => {
+    await reload(id);
+    page.editMode = true;
+  };
+  const state = await f.run("scan");
+  assert.equal(page.reloads, 1);
+  assert.equal(page.editMode, true);
+  assert.match(state.orders[0].message, /Check for unsaved edits.*Manual review required/);
+});
+
+test("Edit Selected shares an order's refresh limit across its primary and duplicate tabs", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture({ sleep: async ms => { now += ms; } });
+  await f.run("scan");
+  Object.assign(f.pages.get(1), { missingFrame: true, recoverOnReload: 2 });
+  Object.assign(f.pages.get(2), { missingFrame: true, recoverOnReload: 1 });
+  f.pages.get(4).missingFrame = true;
+  const state = await f.run("prepare");
+  assert.deepEqual([f.pages.get(1).reloads, f.pages.get(2).reloads, f.pages.get(4).reloads], [2, 1, 0]);
+  assert.equal(state.orders[0].status, "error");
+  assert.match(state.orders[0].message, /after 2 refresh attempts\. Manual review required/);
+  assert.deepEqual(f.events.filter(([op]) => op === "begin"), [["begin", 2]]);
 });
 
 test("a CRM page retaining the previous adapter must refresh before any native edit", async () => {

@@ -307,6 +307,13 @@ and refresh the order page.
   and refresh open CRM order pages. The local app can stay running. See the
   [All Orders toolbar guide](crm-order-dark-mode-extension/README.md#all-orders-toolbar---1872).
 
+- **CRM frame recovery:** CRM Order Assistant **1.8.73** refreshes an affected
+  order tab up to twice when the editor cannot find its CRM frame during a scan
+  or before opening an editor. Orders still unreadable or unsafe to refresh
+  require manual review. Resolve any open edits, reload the extension at
+  `chrome://extensions`, and refresh open CRM order pages. The local app can
+  stay running. See the [frame recovery guide](crm-order-dark-mode-extension/README.md#crm-frame-recovery---1873).
+
 - **Parallel single-order Queue:** compatible live orders submitted one at a time can
   start immediately in free worker slots, up to the existing **1–8 worker**
   setting in **Settings > System & workers**. The pool supports Copyright,

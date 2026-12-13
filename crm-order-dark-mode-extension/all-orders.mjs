@@ -5,6 +5,7 @@ import { canRefreshOrderPage } from "./order-refresh.mjs";
 export const EDITOR_PREFIX = "crm-all-orders-editor:";
 const nativeWaitMs = 120000;
 const nativePollMs = 1000;
+const frameRefreshLimit = 2;
 const pendingApplyMessage = "CRM is still checking shipping. Select Recheck orders when it finishes.";
 const pendingSaveMessage = "Waiting for CRM to confirm this save. Select Check save status to see the latest result.";
 const pendingBatchMessage = "Some saves are still unconfirmed. Select Check save status to see the latest results.";
@@ -337,10 +338,22 @@ export class AllOrdersController {
 
   async inspect(order, state, oldDocuments) { return this.execute(order, state, { op: "inspect" }, true, oldDocuments); }
 
-  async inspectForScan(order, state) {
+  async inspectWithFrameRecovery(order, state, recovery = { remaining: frameRefreshLimit }) {
     try { return await this.inspect(order, state); }
     catch (error) { if (!error.frameUnavailable) throw error; }
-    return this.reloadOrderTab(order, state, "The CRM order frame is missing or ambiguous. Check for unsaved edits before refreshing this order.");
+    const missingFrame = "The CRM order frame is missing or ambiguous.";
+    const unsafe = `${missingFrame} Check for unsaved edits, open dialogs, or pending work before refreshing this order.`;
+    if (ownsUnfinishedEditor(order) || (state.phase !== "scanned" && order.status === "error")) {
+      throw Error(`${unsafe} Manual review required.`);
+    }
+    while (recovery.remaining > 0) {
+      recovery.remaining--;
+      try { return await this.reloadOrderTab(order, state, unsafe); }
+      catch (error) {
+        if (!error.frameUnavailable) throw Error(`${error.message} Manual review required.`, { cause: error });
+      }
+    }
+    throw Error(`${missingFrame} Still unavailable after ${frameRefreshLimit} refresh attempts. Manual review required.`);
   }
 
   async reloadOrderTab(order, state, unsafeMessage) {
@@ -363,7 +376,9 @@ export class AllOrdersController {
       }
       await this.sleep(250);
     } while (Date.now() < until);
-    throw Error("The CRM order frame is still missing or ambiguous after refresh. Review this order and scan again.");
+    const error = Error("The CRM order frame is still missing or ambiguous after refresh. Review this order and scan again.");
+    error.frameUnavailable = true;
+    throw error;
   }
 
   async refresh(state) {
@@ -431,7 +446,7 @@ export class AllOrdersController {
     delete state.batchId;
     await Promise.all(state.orders.map(async order => {
       try {
-        const read = await this.inspectForScan(order, state);
+        const read = await this.inspectWithFrameRecovery(order, state);
         order.snapshot = read.snapshot;
         if (read.editMode || read.busy || read.pending) throw Error("Already editing or busy. Resolve this order's native editor before including it.");
         order.message = productTabCount(read.snapshot);
@@ -567,14 +582,15 @@ export class AllOrdersController {
     await Promise.all(orders.map(async order => {
       if (order.status === "prepared") return;
       try {
-        const read = await this.inspect(order, state);
+        const recovery = { remaining: frameRefreshLimit };
+        const read = await this.inspectWithFrameRecovery(order, state, recovery);
         if (read.editMode || read.busy || read.pending) throw Error("This order is already editing or busy.");
         if (pushBack) {
           try { nextProductionDate(read.snapshot); }
           catch (error) { excludeOrder(order, error); return; }
         }
         for (const tabId of order.duplicates) {
-          const duplicate = await this.inspect({ ...order, tabId }, state);
+          const duplicate = await this.inspectWithFrameRecovery({ ...order, tabId }, state, recovery);
           if (duplicate.editMode || duplicate.busy || duplicate.pending) throw Error("A duplicate tab for this order has unsaved edits. Resolve it first.");
         }
         order.status = "entering";

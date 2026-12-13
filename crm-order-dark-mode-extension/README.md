@@ -28,6 +28,17 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## CRM frame recovery - 1.8.73
+
+When **Scan this window** or the checks before **Edit Selected** or **Push Back**
+cannot find the order's CRM frame uniquely, the All Orders editor refreshes the
+affected order tab up to twice. If the frame returns, the action continues. The
+order row shows **Manual review required** if both attempts fail or if unsaved
+edits, open dialogs, or pending work prevent a safe refresh.
+
+Resolve open edits, reload CRM Order Assistant at `chrome://extensions`, and
+refresh open CRM order pages. The local Automation app can stay running.
+
 ## All Orders toolbar - 1.8.72
 
 Select the orders you want to work on and click **Edit Selected**. Use
@@ -113,8 +124,8 @@ CRM confirms every submitted product tab for an order, the extension closes
 its order tabs in that window if they are still safe to close. **Rescan** removes
 the closed orders so you can work on the remaining tabs.
 
-**Scan** refreshes an order once when its CRM frame is missing or ambiguous
-and the page can be refreshed safely. **Apply changes** unchecks each order that
+**Scan** can [refresh an order](#crm-frame-recovery---1873) when its CRM frame is
+missing or ambiguous. **Apply changes** unchecks each order that
 fails validation or applying and continues with the remaining selections. The
 excluded order stays open for review. During a date change, the extension
 clicks **OK** on CRM's **Ground Shipping is not available for this date**
