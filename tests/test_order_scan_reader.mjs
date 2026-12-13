@@ -24,17 +24,30 @@ function fixture() {
   const rows = [{ innerText: 'Design 1 Total: 1 pieces $12.00' }, { innerText: 'Design 2 Total: 2 pieces $24.00' }];
   const listeners = new Map();
   const responses = [];
+  const inventories = [];
   const location = { pathname: '/order/1234567', hash: '' };
   const context = vm.createContext({ location, setTimeout, clearTimeout, document: {
-    querySelectorAll(selector) { return selector === 'tr' ? rows : [{}]; },
+    querySelectorAll(selector) {
+      if (selector === 'tr') return rows;
+      if (selector === '#order-design-details [order-inventory]') return inventories;
+      return [{}];
+    },
     addEventListener(name, listener) { listeners.set(name, listener); },
     removeEventListener(name, listener) { if (listeners.get(name) === listener) listeners.delete(name); },
     dispatchEvent(event) { responses.push(event); listeners.get(event.type)?.(event); },
   }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } } });
-  context.window = { angular: { element: () => ({ scope: () => scope }) } };
+  context.window = { angular: { element: node => ({ scope: () => scope, isolateScope: () => node.inventory }) } };
   vm.runInContext(source + copyright + embroidery + bridge, context);
   const read = expression => JSON.parse(JSON.stringify(vm.runInContext(expression, context)));
-  return { context, resource, scope, rows, location, listeners, responses, read, reads: () => reads };
+  function addInventory(index, status) {
+    const provider = { id: null, ...status };
+    inventories.push({ inventory: {
+      design: () => resource.designs[index], order: () => ({ getResource: () => resource }),
+      itemCount: 1, providers: [provider],
+    } });
+    return provider;
+  }
+  return { context, resource, scope, rows, location, listeners, responses, read, reads: () => reads, addInventory };
 }
 
 function installPicker(f) {
@@ -95,6 +108,52 @@ test('stock picker uses its actual read-only bridge and combines products withou
   assert.equal(f.reads(), 2);
 });
 
+test('the picker excludes confirmed tabs before merging matching products and sizes', async () => {
+  const f = fixture();
+  installPicker(f);
+  f.addInventory(0, { allStockOrdered: true, forceDisplay: true });
+  f.addInventory(1, { stockOrdered: true });
+  const result = JSON.parse(JSON.stringify(await vm.runInContext('scanAllStockIssueProducts()', f.context)));
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].design_item_ids, ['design-item-11']);
+  assert.deepEqual(result[0].available_sizes, ['L']);
+  assert.deepEqual(result[0].tab_numbers, [1]);
+  assert.equal(result[0].total_quantity, 1);
+  assert.equal(f.reads(), 2);
+});
+
+test('a tab ordered between reads stops the picker before presenting a stale list', async () => {
+  const f = fixture();
+  installPicker(f);
+  const provider = f.addInventory(1, { stockOrdered: false });
+  const getResource = f.scope.order.getResource;
+  f.scope.order.getResource = () => {
+    if (f.reads() === 1) provider.stockOrdered = true;
+    return getResource();
+  };
+  await assert.rejects(vm.runInContext('scanAllStockIssueProducts()', f.context), /products changed during the scan/);
+});
+
+test('the visible fallback skips confirmed tabs when product details are unavailable', async () => {
+  const f = fixture();
+  installPicker(f);
+  delete f.resource.designs[0].designItems[0].color;
+  f.addInventory(1, { goodsPreviouslyOrdered: true });
+  const result = await vm.runInContext(`
+    const clicked = [];
+    function activeStockIssueDesignTabNumber() { return 2; }
+    clickStockIssueDesignTab = tab => { clicked.push(tab); };
+    stockIssueDelay = async () => {};
+    function scanCurrentStockIssueDesignTab(tab) {
+      if (tab !== 1) throw new Error('Unexpected ordered tab scan');
+      return [{tab_number: tab, design_item_id: 'design-item-11', available_sizes: ['L'], total_quantity: 1}];
+    }
+    scanAllStockIssueProducts().then(products => ({products, clicked}));
+  `, f.context);
+  assert.deepEqual([...result.clicked], [1, 2]);
+  assert.deepEqual([...result.products[0].tab_numbers], [1]);
+});
+
 test('a stock change between reads stops the picker before it can return a stale selection', async () => {
   const f = fixture();
   installPicker(f);
@@ -120,7 +179,7 @@ test('deleted tabs/items and zero quantities are excluded; tab numbers retain th
 test('positive stock with unreadable size allocation cannot disappear from the selection', () => {
   const f = fixture();
   f.resource.designs[1].designItems[0].sizes[1].quantity = 0;
-  assert.equal(f.read('CRMOrderScanReader.stockProducts()'), null);
+  assert.equal(f.read('CRMOrderScanReader.stockProducts()').products, null);
   f.resource.designs[1].designItems[0].splitIntoSizes = 0;
   const row = f.read('CRMOrderScanReader.stockProducts()').products[1];
   assert.equal(row.total_quantity, 2);
@@ -131,11 +190,11 @@ test('missing fields request the complete legacy scan instead of returning a par
   for (const field of ['style', 'ourLabel', 'color', 'id', 'sizes']) {
     const f = fixture();
     delete f.resource.designs[1].designItems[0][field];
-    assert.equal(f.read('CRMOrderScanReader.stockProducts()'), null, field);
+    assert.equal(f.read('CRMOrderScanReader.stockProducts()').products, null, field);
   }
   const f = fixture();
   delete f.resource.designs[1].designItems;
-  assert.equal(f.read('CRMOrderScanReader.stockProducts()'), null);
+  assert.equal(f.read('CRMOrderScanReader.stockProducts()').products, null);
 });
 
 test('stock retains Style Sub fields and blocks ambiguous substitutions', () => {
@@ -146,7 +205,7 @@ test('stock retains Style Sub fields and blocks ambiguous substitutions', () => 
   const row = f.read('CRMOrderScanReader.stockProducts()').products[0];
   assert.deepEqual([row.style, row.description, row.color], ['Custom', 'Custom Tee', 'Navy']);
   item.styleSubs.push({ style: 'Other' });
-  assert.equal(f.read('CRMOrderScanReader.stockProducts()'), null);
+  assert.equal(f.read('CRMOrderScanReader.stockProducts()').products, null);
 });
 
 test('duplicate stock IDs, wrong orders, unsaved edits, and active saves stop the scan', () => {
@@ -204,5 +263,5 @@ test('stock bridge handles embedded orders on demand and returns only the stock 
   assert.equal(response.id, 'request-2');
   assert.equal(response.scan.order_id, '1234567');
   assert.equal(response.scan.products.length, 2);
-  assert.deepEqual(Object.keys(response.scan).sort(), ['order_id', 'products', 'tabs']);
+  assert.deepEqual(Object.keys(response.scan).sort(), ['order_id', 'ordered_tabs', 'products', 'tabs']);
 });

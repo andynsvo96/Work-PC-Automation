@@ -101,6 +101,38 @@ class OrderQolBrowserTests(unittest.TestCase):
         WebDriverWait(self.driver, 5).until(lambda d: d.find_elements(By.CSS_SELECTOR, "#crm-order-all-header button"))
         return self.driver.find_element(By.CSS_SELECTOR, "#crm-order-all-header button")
 
+    def test_stock_issue_picker_hides_ordered_tabs_from_the_size_choices(self):
+        self.show()
+        self.driver.execute_script("""
+            const fourth = structuredClone(resource.designs[2]);
+            fourth.id = '103';
+            fourth.designItems[0].id = '503';
+            resource.designs.push(fourth);
+            inventoryScopes.push({...inventoryScopes[2], design: () => fourth,
+                providers: [{id: null, allStockOrdered: true}]});
+            inventoryScopes[1].providers[0].stockOrdered = true;
+            const products = [['6110C', 'M'], ['3023CL', 'M'], ['2296', 'YXXL'], ['1301W', 'L']];
+            products.forEach(([style, size], index) => {
+                Object.assign(resource.designs[index].designItems[0], {
+                    style, ourLabel: 'Fixture garment', color: 'BLACK', splitIntoSizes: 1,
+                    sizes: [{sizeCode: size, quantity: 1}],
+                });
+            });
+            resource.fulfillmentDate = '2026-12-15';
+            renderFixture();
+        """)
+        self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8")
+            for name in ("order-scan-reader.js", "order-scan-bridge.js")))
+        self.driver.find_element(By.ID, "crm-order-stock-issue-button").click()
+        picker = self.driver.find_element(By.ID, "crm-stock-issue-dialog")
+        picker.find_element(By.XPATH, './/label[normalize-space()="Extension Required"]').click()
+        groups = WebDriverWait(self.driver, 5).until(lambda _: picker.find_elements(
+            By.CSS_SELECTOR, ".crm-stock-reachout-section:not([hidden]) .crm-stock-reachout-product"))
+        self.assertEqual([group.find_element(By.TAG_NAME, "legend").text.split()[0] for group in groups],
+                         ["6110C", "2296"])
+        self.assertEqual([group.find_element(By.CSS_SELECTOR, ".crm-stock-reachout-sizes label").text
+                          for group in groups], ["M", "YXXL"])
+
     def show_reorder(self, flags=""):
         self.driver.get(self.url + "/app?history-fixture" + flags + "#/order/1234567")
         self.driver.execute_script("sessionStorage.clear();")

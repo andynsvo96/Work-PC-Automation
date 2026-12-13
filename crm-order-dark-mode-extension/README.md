@@ -1545,9 +1545,8 @@ product also appears on a design that still needs stock, that design's sizes
 remain selectable. Reload CRM Order Assistant at `chrome://extensions` and
 refresh the CRM order page. The Automation app can stay running.
 
-A size assigned
-to one issue is disabled in the other sections for that product and color.
-Clear its assignment to make it selectable again.
+A size assigned to one issue is disabled in the other sections for that
+product and color. Clear its assignment to make it selectable again.
 
 For a combined reachout, select **Stock Swap** and at least one other issue to
 start the quote comparison. The scan includes every verified replacement by
