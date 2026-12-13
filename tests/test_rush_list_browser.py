@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
@@ -578,6 +579,50 @@ class RushListBrowserTests(unittest.TestCase):
                 self.assertEqual(eye.get_attribute("aria-pressed"), pressed)
                 self.assertEqual(self.driver.find_element(By.ID, "stock-issue-rush").is_displayed(), pressed == "false")
                 self.assertTrue(self.driver.find_element(By.ID, "tan-one").is_displayed())
+
+    def test_holding_shift_selects_only_visible_applicable_orders_between_clicks(self):
+        self.show_list(31, "/report/select-applicable")
+        self.driver.execute_script("document.querySelector('#native-neon').before(document.querySelector('#hidden-tan'));")
+        self.driver.find_element(By.ID, "crm-list-hide-issues-button").click()
+        WebDriverWait(self.driver, 5).until(lambda d: not d.find_element(By.ID, "brown").is_displayed())
+
+        outside = self.driver.find_element(By.CSS_SELECTOR, "#purple td:last-child")
+        ActionChains(self.driver).key_down(Keys.CONTROL).click(outside).key_up(Keys.CONTROL).perform()
+        self.assertIn("1234602", self.selected_order_ids())
+        first = self.driver.find_element(By.CSS_SELECTOR, "#tan-one td:last-child")
+        last = self.driver.find_element(By.CSS_SELECTOR, "#native-neon td:last-child")
+        ActionChains(self.driver, duration=0).key_down(Keys.SHIFT).click(first).click(last).key_up(Keys.SHIFT).perform()
+
+        status = self.driver.find_element(By.CSS_SELECTOR, "#crm-select-applicable-controls [role='status']")
+        WebDriverWait(self.driver, 5).until(lambda _: status.text == "3 orders selected")
+        expected = ["1234601", "1234603", "1234605"]
+        self.assertEqual(self.selected_order_ids(), expected)
+        self.assertEqual(self.driver.find_element(By.ID, "selection-count").text, "3 orders selected")
+        self.assertFalse(self.driver.execute_script("return fixtureClicks.some(click => click.shiftKey);"))
+        self.assertEqual(self.driver.execute_script("return fixtureMessages;"), [])
+        self.assertEqual(self.run_list_action("crm-open-selected-button"), "3 tabs opened")
+        self.assertEqual(self.driver.execute_script("return fixtureMessages.at(-1).orderIds;"), expected)
+
+    def test_shift_range_skips_visible_issues_when_selecting_upward_across_groups(self):
+        self.show_list(31, "/app?fixture=selection#/report/967")
+        self.driver.execute_script("document.querySelector('#purple').before(document.querySelector('#tuesday-group'));")
+        self.assertTrue(self.driver.find_element(By.ID, "pale-green").is_displayed())
+        self.driver.find_element(By.CSS_SELECTOR, "#purple td:last-child").click()
+        last = self.driver.find_element(By.CSS_SELECTOR, "#tan-selected td:last-child")
+        ActionChains(self.driver).key_down(Keys.SHIFT).click(last).key_up(Keys.SHIFT).perform()
+
+        status = self.driver.find_element(By.CSS_SELECTOR, "#crm-select-applicable-controls [role='status']")
+        WebDriverWait(self.driver, 5).until(lambda _: status.text == "4 orders selected")
+        self.assertEqual(self.selected_order_ids(), ["1234603", "1234605", "1234606", "1234611"])
+
+    def test_other_reports_keep_native_shift_selection(self):
+        self.show_list(31, "/report/select-applicable")
+        self.driver.execute_script("document.querySelector('.dashhead-title').firstChild.data = 'Another CRM report';")
+        first = self.driver.find_element(By.CSS_SELECTOR, "#tan-one td:last-child")
+        ActionChains(self.driver).key_down(Keys.SHIFT).click(first).key_up(Keys.SHIFT).perform()
+
+        self.assertTrue(self.driver.execute_script("return fixtureClicks.at(-1).shiftKey;"))
+        self.assertIn("1234602", self.selected_order_ids())
 
     def test_open_selected_uses_current_native_selection_without_toggling_rows(self):
         self.show_list(31, "/report/select-applicable")

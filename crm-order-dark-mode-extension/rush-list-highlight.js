@@ -39,6 +39,9 @@ let crmListHideIssues = null;
 let crmListIssuePreferenceRevision = 0;
 let crmListIssueSavePending = false;
 let crmListFilteredTable = null;
+let crmListRangeAnchor = null;
+let crmListFirstShiftClick = null;
+let crmListRangeRequest = null;
 let crmListPrintNotesRoute = "";
 let crmListPrintNotesButton = null;
 let crmListPrintNotesHidden = false;
@@ -260,6 +263,18 @@ async function crmWaitForListState(ready) {
   }
 }
 
+async function crmSetListRowSelected(row, selected, isCurrent = crmIsOrderListRoute) {
+  await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
+  if (!row.isConnected || !isCurrent()) throw new Error("The CRM list changed. Try again on the updated list.");
+  if (crmListRowIsSelected(row) === selected) return;
+  // Let CRM update its selection model and preview together.
+  row.dispatchEvent(new MouseEvent("click", {
+    bubbles: true, cancelable: true, view: window, button: 0,
+    ctrlKey: true, metaKey: true, shiftKey: false
+  }));
+  await crmWaitForListState(() => crmListRowIsSelected(row) === selected);
+}
+
 async function crmSelectApplicableRows(rows) {
   const originalIds = rows.map(row => row.getAttribute("data-id"));
   const selectedRows = new Set(rows.filter(crmListRowIsApplicable));
@@ -268,13 +283,7 @@ async function crmSelectApplicableRows(rows) {
   for (const row of rows) {
     const selected = selectedRows.has(row);
     if (crmListRowIsSelected(row) === selected) continue;
-    await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
-    if (!row.isConnected || !crmIsOrderListRoute()) throw new Error("The CRM list changed. Try again on the updated list.");
-    row.dispatchEvent(new MouseEvent("click", {
-      bubbles: true, cancelable: true, view: window, button: 0,
-      ctrlKey: true, metaKey: true, shiftKey: false
-    }));
-    await crmWaitForListState(() => crmListRowIsSelected(row) === selected);
+    await crmSetListRowSelected(row, selected);
   }
   await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
   const currentRows = new Set(crmListSelectableRows());
@@ -285,6 +294,92 @@ async function crmSelectApplicableRows(rows) {
     throw new Error("The CRM list changed or selection could not be verified. Try again on the updated list.");
   }
   return [...selectedRows];
+}
+
+function crmListHasIssueFilterTitle(title) {
+  return title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE;
+}
+
+async function crmSelectListRange({ table, title, anchor, row, id, url }) {
+  const isCurrent = () => window.location.href === url && table.isConnected && title.isConnected
+    && crmListHasIssueFilterTitle(title) && table.contains(row) && row.getAttribute("data-id") === id;
+  await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
+  if (!isCurrent() || !row.matches(CRM_LIST_ORDER_ROW_SELECTOR)) throw new Error("The CRM list changed. Try again on the updated list.");
+  const rows = Array.from(table.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR));
+  const ids = new Map(rows.map(item => [item, item.getAttribute("data-id")]));
+  const end = rows.indexOf(row);
+  const anchorIndex = ids.get(anchor.row) === anchor.id ? rows.indexOf(anchor.row) : -1;
+  const start = anchorIndex < 0 ? end : anchorIndex;
+  const range = rows.slice(Math.min(start, end), Math.max(start, end) + 1);
+  const isEligible = item => item.getClientRects().length && getComputedStyle(item).visibility === "visible"
+    && crmListRowHasOrderLink(item) && crmListRowIsApplicable(item);
+  const isCurrentRow = item => isCurrent() && table.contains(item) && item.getAttribute("data-id") === ids.get(item);
+  const selected = new Set(range.filter(isEligible));
+
+  // Clear old selections, including hidden rows, before adding anything in range.
+  for (const item of rows) {
+    if (!selected.has(item) && crmListRowIsSelected(item)) {
+      await crmSetListRowSelected(item, false, () => isCurrentRow(item));
+    }
+  }
+  for (const item of selected) {
+    if (!crmListRowIsSelected(item)) {
+      await crmSetListRowSelected(item, true, () => isCurrentRow(item) && isEligible(item));
+    }
+  }
+  await crmWaitForListState(() => !document.querySelector("#preview-pane.loading"));
+  const currentRows = Array.from(table.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR));
+  if (!isCurrent() || currentRows.length !== rows.length
+      || rows.some((item, index) => item !== currentRows[index] || item.getAttribute("data-id") !== ids.get(item)
+        || crmListRowIsSelected(item) !== selected.has(item))
+      || range.some(item => Boolean(isEligible(item)) !== selected.has(item))) {
+    throw new Error("The CRM list changed or selection could not be verified. Try again on the updated list.");
+  }
+  return selected.size;
+}
+
+async function crmHandleListRangeClick(event) {
+  const target = event.target;
+  if (!event.isTrusted || event.button !== 0 || !crmIsOrderListRoute() || !(target instanceof Element)
+      || target.closest("a, button, input, select, textarea, label, [contenteditable]")) return;
+  const row = target.closest(CRM_LIST_ORDER_ROW_SELECTOR);
+  const table = row?.closest("#report-table");
+  const title = table?.closest(".middle-pane")?.querySelector(".dashhead .dashhead-title");
+  if (!crmListHasIssueFilterTitle(title)) return;
+
+  const endpoint = { row, id: row.getAttribute("data-id"), url: window.location.href };
+  if (!event.shiftKey && !crmListRangeRequest) {
+    crmListRangeAnchor = endpoint;
+    return;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!event.shiftKey || (crmListActionBusy && !crmListRangeRequest)) return;
+
+  // A second click during the same Shift hold starts from the first Shift-click.
+  const anchor = crmListFirstShiftClick || crmListRangeAnchor;
+  const validAnchor = anchor?.url === endpoint.url && table.contains(anchor.row)
+    && anchor.row.getAttribute("data-id") === anchor.id;
+  if (!crmListFirstShiftClick || !validAnchor) crmListFirstShiftClick = endpoint;
+  crmListRangeRequest = { ...endpoint, table, title, anchor: validAnchor ? anchor : endpoint };
+  if (crmListActionBusy) return;
+
+  const status = document.querySelector("#crm-select-applicable-controls [role='status']");
+  crmSetListActionBusy(true);
+  try {
+    while (crmListRangeRequest) {
+      const request = crmListRangeRequest;
+      if (status) status.textContent = "Selecting orders in range…";
+      const count = await crmSelectListRange(request);
+      if (status) status.textContent = count ? `${count} ${count === 1 ? "order" : "orders"} selected` : "No applicable orders in this range.";
+      if (crmListRangeRequest === request) crmListRangeRequest = null;
+    }
+  } catch (error) {
+    if (status) status.textContent = error.message;
+  } finally {
+    crmListRangeRequest = null;
+    crmSetListActionBusy(false);
+  }
 }
 
 const CRM_LIST_ACTION_GROUPS = [
@@ -318,6 +413,7 @@ async function crmRunListAction(controls, action) {
   try {
     let rows = crmListSelectableRows();
     if (action.selectApplicable) {
+      crmListRangeAnchor = null;
       status.textContent = "Selecting applicable orders…";
       rows = await crmSelectApplicableRows(rows);
     } else {
@@ -404,7 +500,7 @@ function crmRefreshListIssueFilter(table, heading) {
   const title = heading?.querySelector(".dashhead-title");
   let button = document.getElementById("crm-list-hide-issues-button");
   const showToggle = crmListHideIssues !== null
-    && title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE;
+    && crmListHasIssueFilterTitle(title);
   if (showToggle) {
     if (button?.parentElement !== title) {
       button?.remove();
@@ -631,9 +727,21 @@ function crmStartRushListTools() {
       ...Object.values(CRM_LIST_DATE_FIELDS).flatMap(field => field.attributes)
     ]
   });
-  for (const event of ["hashchange", "popstate", "pageshow", "focus"]) {
+  for (const event of ["hashchange", "popstate"]) {
+    window.addEventListener(event, () => {
+      crmListRangeAnchor = null;
+      crmListFirstShiftClick = null;
+      crmQueueRushListRefresh();
+    });
+  }
+  for (const event of ["pageshow", "focus"]) {
     window.addEventListener(event, crmQueueRushListRefresh);
   }
+  window.addEventListener("blur", () => { crmListFirstShiftClick = null; });
+  document.addEventListener("keyup", event => {
+    if (event.key === "Shift" && !event.shiftKey) crmListFirstShiftClick = null;
+  }, true);
+  document.addEventListener("click", crmHandleListRangeClick, true);
   for (const event of ["click", "change"]) {
     document.addEventListener(event, ({ target }) => {
       if (target instanceof Element && target.closest(`${CRM_LIST_IMAGE_FORM} #advanceUserOptionsList`)) crmQueueRushListRefresh();

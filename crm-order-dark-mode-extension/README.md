@@ -489,6 +489,12 @@ only the orders eligible for **Open Applicable** and **Select Applicable**.
 Starting with **1.8.50**, this also hides Production Date headers for groups
 containing only excluded orders. Click the crossed-out eye to restore the issue
 rows, their image previews, and the date headers.
+
+To select a range on this report, click the first order row, then hold **Shift**
+and click the last row. You can also hold **Shift** for both clicks. The range
+replaces the current selection and includes only visible orders that qualify
+for **Select Applicable**. It skips issue orders even when the eye shows them.
+
 Clicking the eye leaves your selections in place. The issue-opening buttons can
 still open hidden issue rows on the current report page. Starting with **1.8.27**,
 the eye remembers your choice in the current Chrome profile across refreshes and

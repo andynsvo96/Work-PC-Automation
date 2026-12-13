@@ -93,8 +93,9 @@
       if (!event.ctrlKey && !event.metaKey) fixtureSelection.clear();
       const id = row.dataset.id;
       if (event.shiftKey) {
+        // CRM's range logic can include rows hidden by the extension's CSS.
         for (const item of document.querySelectorAll('#report-table tr.selectable')) {
-          if (item.getClientRects().length) fixtureSelection.add(item.dataset.id);
+          fixtureSelection.add(item.dataset.id);
         }
       } else if (fixtureSelection.has(id)) fixtureSelection.delete(id);
       else fixtureSelection.add(id);
