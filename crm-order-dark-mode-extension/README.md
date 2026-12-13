@@ -217,7 +217,7 @@ and preview it again before queueing.
 Reload CRM Order Assistant at `chrome://extensions` and refresh your open CRM
 orders. The local Automation app can stay running.
 
-## SanMar delivery estimates and cutoffs - 1.8.60
+## SanMar delivery estimates and cutoffs
 
 On SanMar, open **Check inventory and pricing** to see **Est. Delivery** and
 **Order By** under each warehouse. At the warehouse's cutoff, the order moves
@@ -239,6 +239,24 @@ reference. Richmond takes 1 business day, Cincinnati takes 2, Jacksonville,
 Minneapolis, and Dallas take 3, Phoenix takes 4, and Reno and Seattle take 5.
 Confirm the delivery date for your address at checkout. Phoenix's 4 p.m.
 Arizona cutoff is displayed as 6 p.m. EST or 7 p.m. EDT. [SanMar cutoff times](https://www.sanmar.com/resources/shipping-cutoff-times)
+
+In **1.8.75**, the drawer replaces **No Companions Available** with **View as**.
+On products with companions, **View as** appears alongside their selector.
+**Rush Order Tees** starts selected and shows the usual warehouse order and NJ
+pickup. Select **Mach6** for standard UPS Ground estimates to San Diego, CA
+92154. The drawer sorts by earliest arrival, with closer warehouses first on
+ties, and keeps entered quantities with their warehouse. The view selection
+carries over when the drawer updates and returns to Rush Order Tees on page reload.
+
+Mach6 applies a 4 p.m. cutoff in each warehouse's local time, including
+Robbinsville for shipping. The planning estimates use two transit business days
+from Phoenix and Reno, three from Seattle and Dallas, four from Minneapolis,
+Cincinnati and Robbinsville, and five from Jacksonville and Richmond. Confirm
+the actual delivery date with the Mach6 ship-to address at checkout.
+[SanMar cutoff times](https://www.sanmar.com/resources/shipping-cutoff-times) ·
+[UPS Ground maps](https://www.ups.com/maps/) ·
+[Phoenix map example](https://imlss.com/assets/Locations/Location%20map/Phoenix%20Shipping%20Map.pdf) ·
+[New Jersey transit data](https://pick3pl.com/ground-shipping-from-new-jersey)
 
 Reload CRM Order Assistant at `chrome://extensions`, allow access to
 `www.sanmar.com` if Chrome asks, and refresh open SanMar tabs. The local

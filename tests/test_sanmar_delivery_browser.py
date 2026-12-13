@@ -6,8 +6,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from selenium import webdriver
-from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
@@ -36,7 +36,7 @@ DRAWER = '''<div id="offcanvas-drawer"><div><span>Companions:</span>
     '<td><input type="number" value="7" data-testid="inventory-warehouse-input-cell"></td></tr>'
     for code, name in WAREHOUSES.items()
 ) + '</tbody><tfoot><tr><td colspan="2">Open Backorders</td></tr></tfoot></table></form></div>'
-MACH6_ORDER = ["12", "4", "1", "3", "7", "2", "6", "31", "5", "99"]
+MACH6_ORDER = ["12", "4", "1", "3", "7", "2", "5", "6", "31", "99"]
 
 
 @unittest.skipUnless(os.environ.get("SANMAR_FIXTURE_CHROMEDRIVER"), "Set SANMAR_FIXTURE_CHROMEDRIVER for local Chrome tests")
@@ -207,7 +207,7 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
         self.view_picker().select_by_visible_text("Mach6")
         WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order() == MACH6_ORDER)
         self.assertEqual(self.rows(), {
-            "12": ["Est. Delivery: Tue 12/8", "Order By: 6:00 PM EST"],
+            "12": ["Est. Delivery: Wed 12/9", "Order By: 6:00 PM EST"],
             "4": ["Est. Delivery: Wed 12/9", "Order By: 7:00 PM EST"],
             "1": ["Est. Delivery: Thu 12/10", "Order By: 7:00 PM EST"],
             "3": ["Est. Delivery: Thu 12/10", "Order By: 5:00 PM EST"],
@@ -215,7 +215,7 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
             "2": ["Est. Delivery: Fri 12/11", "Order By: 4:00 PM EST"],
             "6": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
             "31": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
-            "5": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
+            "5": ["Est. Delivery: Fri 12/11", "Order By: 4:00 PM EST"],
             "99": ["Est. Delivery: Unavailable", ""],
         })
         self.assertEqual(self.driver.execute_script("""
@@ -237,13 +237,19 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
         self.view_picker().select_by_visible_text("Mach6")
         WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order() == MACH6_ORDER)
         self.tick("2026-12-07T21:00:00Z")
-        self.assertEqual(self.rows()["5"], ["Est. Delivery: Tue 12/15", "Ships next business day"])
+        self.assertEqual(self.rows()["5"], ["Est. Delivery: Mon 12/14", "Ships next business day"])
         self.assertEqual(self.rows()["7"], ["Est. Delivery: Fri 12/11", "Order By: 5:00 PM EST"])
+
+        phoenix = self.driver.find_element(By.CSS_SELECTOR, 'tr:has([data-code="12"]) input')
+        self.driver.execute_script("arguments[0].focus();", phoenix)
         self.tick("2026-12-07T23:00:00Z")
-        self.assertEqual(self.rows()["12"], ["Est. Delivery: Wed 12/9", "Ships next business day"])
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Thu 12/10", "Ships next business day"])
         self.assertEqual(self.rows()["4"], ["Est. Delivery: Wed 12/9", "Order By: 7:00 PM EST"])
+        self.assertEqual(self.driver.switch_to.active_element, phoenix)
+        self.driver.execute_script("arguments[0].blur();", phoenix)
+        WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order()[:2] == ["4", "12"])
         self.tick("2026-12-24T20:00:00Z")
-        self.assertEqual(self.rows()["12"], ["Est. Delivery: Tue 12/29", "Ships next business day"])
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Wed 12/30", "Ships next business day"])
 
         self.replace_drawer(view="mach6")
         self.assertEqual(self.view_picker().first_selected_option.text, "Mach6")

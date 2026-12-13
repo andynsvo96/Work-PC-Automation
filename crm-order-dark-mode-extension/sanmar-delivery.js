@@ -31,7 +31,7 @@
 
   // Planning estimates for standard UPS Ground to San Diego, CA 92154, in proximity order.
   const mach6Routes = new Map([
-    ["12", 1], // Phoenix, AZ
+    ["12", 2], // Phoenix, AZ
     ["4", 2], // Reno, NV
     ["1", 3], // Seattle, WA
     ["3", 3], // Dallas, TX
@@ -39,7 +39,7 @@
     ["2", 4], // Cincinnati, OH
     ["6", 5], // Jacksonville, FL
     ["31", 5], // Richmond, VA
-    ["5", 5], // Robbinsville, NJ
+    ["5", 4], // Robbinsville, NJ
   ].map(([code, transitDays], proximity) => [code, { transitDays, proximity }]));
 
   // SanMar lists 4 p.m. warehouse local time for standard UPS Ground at all nine locations.
@@ -226,7 +226,7 @@
     for (const cell of grid.querySelectorAll(titleSelector)) {
       const code = cell.querySelector(buttonSelector)?.dataset.code;
       const warehouse = warehouses.get(code);
-      const route = mach6 && mach6Routes.get(code);
+      const route = mach6 && warehouse && mach6Routes.get(code);
       const delivery = mach6 ? route && {
         clock: warehouse.clock, cutoffHour: mach6CutoffHour, transitDays: route.transitDays,
       } : warehouse;
