@@ -7,6 +7,7 @@ const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
 const CRM_LIST_EMPTY_GROUP_ATTR = "data-crm-list-empty-production-group";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
 const CRM_LIST_IMAGE_FORM = "form#advanceUserOptionsListForm";
+const CRM_LIST_PRINT_NOTES_CELL_ATTR = "data-crm-list-print-notes-hidden";
 const CRM_LIST_PRODUCTION_CUTOFF_HOUR = 13;
 const CRM_LIST_APPLICABLE_COLORS = new Set([
   "rgb(243, 196, 156)", // Tan.
@@ -38,6 +39,10 @@ let crmListHideIssues = null;
 let crmListIssuePreferenceRevision = 0;
 let crmListIssueSavePending = false;
 let crmListFilteredTable = null;
+let crmListPrintNotesRoute = "";
+let crmListPrintNotesButton = null;
+let crmListPrintNotesHidden = false;
+let crmListHiddenPrintNotesCells = new Set();
 
 function crmListDateKey(value) {
   const dates = new Set();
@@ -105,6 +110,16 @@ function crmListOrderId(link) {
   }
 }
 
+function crmListCellAtColumn(row, column) {
+  let offset = 0;
+  for (const cell of row.cells) {
+    if (offset === column && cell.colSpan === 1) return cell;
+    offset += cell.colSpan;
+    if (offset > column) break;
+  }
+  return null;
+}
+
 function crmListDateValues(row, kind) {
   const { attributes, bindings, label } = CRM_LIST_DATE_FIELDS[kind];
   const values = [];
@@ -130,11 +145,8 @@ function crmListDateValues(row, kind) {
       let column = 0;
       for (const cell of header.cells) {
         if (new RegExp(`\\b${label}\\b`, "i").test(cell.textContent) && cell.colSpan === 1) {
-          let offset = 0;
-          for (const dataCell of row.cells) {
-            if (offset === column && dataCell.colSpan === 1) values.push(dataCell.textContent);
-            offset += dataCell.colSpan;
-          }
+          const dataCell = crmListCellAtColumn(row, column);
+          if (dataCell) values.push(dataCell.textContent);
         }
         column += cell.colSpan;
       }
@@ -486,13 +498,67 @@ function crmRefreshListPreviewToggle(pane) {
   button.disabled = crmListPreviewIsDisabled(controls);
 }
 
+function crmRefreshListPrintNotes(table, route) {
+  if (crmListPrintNotesRoute !== route) {
+    crmListPrintNotesRoute = route;
+    crmListPrintNotesHidden = false;
+  }
+  const link = table?.tHead?.querySelector('th[data-column-name="printAreaNotes"] > a');
+  const header = link?.parentElement;
+  if (crmListPrintNotesButton?.parentElement !== header) {
+    crmListPrintNotesButton?.remove();
+    crmListPrintNotesButton = null;
+    if (header) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "crm-list-print-notes-toggle";
+      button.textContent = link.textContent.trim();
+      button.addEventListener("keydown", event => {
+        if (event.key === " " || event.key === "Enter") event.stopPropagation();
+      });
+      button.addEventListener("click", () => {
+        crmListPrintNotesHidden = !crmListPrintNotesHidden;
+        crmQueueRushListRefresh();
+      });
+      header.append(button);
+      crmListPrintNotesButton = button;
+    }
+  }
+
+  const hiddenCells = new Set();
+  if (header) {
+    crmListPrintNotesButton.setAttribute("aria-pressed", String(crmListPrintNotesHidden));
+    crmListPrintNotesButton.title = crmListPrintNotesHidden ? "Show print area notes" : "Hide print area notes";
+    if (crmListPrintNotesHidden && header.colSpan === 1) {
+      const column = Array.from(header.parentElement.cells).slice(0, header.cellIndex)
+        .reduce((offset, cell) => offset + cell.colSpan, 0);
+      for (const body of table.tBodies) {
+        for (const row of body.rows) {
+          if (!row.matches(CRM_LIST_ORDER_ROW_SELECTOR)) continue;
+          const cell = crmListCellAtColumn(row, column);
+          if (cell) {
+            cell.toggleAttribute(CRM_LIST_PRINT_NOTES_CELL_ATTR, true);
+            hiddenCells.add(cell);
+          }
+        }
+      }
+    }
+  }
+  for (const cell of crmListHiddenPrintNotesCells) {
+    if (!hiddenCells.has(cell)) cell.removeAttribute(CRM_LIST_PRINT_NOTES_CELL_ATTR);
+  }
+  crmListHiddenPrintNotesCells = hiddenCells;
+}
+
 function crmRefreshListControls() {
   const existing = document.getElementById("crm-select-applicable-controls");
-  const table = crmIsOrderListRoute() ? document.getElementById("report-table") : null;
+  const route = crmIsOrderListRoute() ? crmListRoute() : "";
+  const table = route ? document.getElementById("report-table") : null;
   const pane = table?.closest(".middle-pane");
   const heading = pane?.querySelector(".dashhead");
   crmRefreshListIssueFilter(table, heading);
   crmRefreshListPreviewToggle(pane);
+  crmRefreshListPrintNotes(table, route);
   if (!heading) {
     existing?.remove();
     document.querySelector(".crm-list-tools-heading")?.classList.remove("crm-list-tools-heading");
@@ -560,7 +626,10 @@ function crmStartRushListTools() {
   const observer = new MutationObserver(crmQueueRushListRefresh);
   observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true, attributes: true,
-    attributeFilter: ["href", "class", "style", "data-id", ...Object.values(CRM_LIST_DATE_FIELDS).flatMap(field => field.attributes)]
+    attributeFilter: [
+      "href", "class", "style", "data-id", "data-column-name", "colspan",
+      ...Object.values(CRM_LIST_DATE_FIELDS).flatMap(field => field.attributes)
+    ]
   });
   for (const event of ["hashchange", "popstate", "pageshow", "focus"]) {
     window.addEventListener(event, crmQueueRushListRefresh);

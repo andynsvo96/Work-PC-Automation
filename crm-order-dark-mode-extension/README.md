@@ -28,6 +28,16 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Print area notes on CRM lists - 1.8.67
+
+Click **Notes - Print Area** in a CRM list header to hide the print area notes
+and make room for customer artwork. The heading is crossed out while notes
+are hidden. Click it again to show the notes. Notes start visible when you
+reload the page or open another report.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists.
+The local Automation app can stay running.
+
 ## Window ordering and bulk date edits - 1.8.66
 
 **Order All in Window** shows stock results on the existing order rows. Once

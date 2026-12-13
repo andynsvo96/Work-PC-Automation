@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 
 
@@ -407,6 +408,76 @@ class RushListBrowserTests(unittest.TestCase):
         self.driver.execute_script("location.hash = '#/report/967';")
         button = wait.until(lambda d: d.find_element(By.ID, "crm-list-preview-button"))
         self.assertEqual(button.get_attribute("aria-pressed"), "true")
+
+    def test_print_area_notes_toggle_keeps_artwork_and_other_columns_in_view(self):
+        self.show_list(29, "/app?fixture=selection#/report/967")
+        self.driver.execute_script("""
+            const table = document.querySelector('#report-table');
+            table.style.whiteSpace = 'nowrap';
+            table.innerHTML = `
+                <thead><tr><th>Order ID</th>
+                    <th data-column-name="printAreaNotes"><a href="?sort=printAreaNotes">Notes - Print Area</a></th>
+                    <th>Quantity</th><th>Notes</th>
+                </tr></thead>
+                <tbody>
+                    <tr id="production"><td colspan="26">Production Date: 2026-12-14</td></tr>
+                    <tr class="selectable" data-id="1234601">
+                        <td><a href="/order/1234601">1234601</a></td>
+                        <td id="print-notes"><strong>FRONT</strong> ${'Long print instructions. '.repeat(200)}</td>
+                        <td id="quantity">1</td><td id="order-notes">Order notes</td>
+                    </tr>
+                    <tr class="image-preview"><td colspan="26">
+                        <div style="display:flex"><span style="width:70%">Design Studio</span><span id="artwork">Customer Artwork</span></div>
+                    </td></tr>
+                </tbody>`;
+            table.closest('#report-container').addEventListener('keydown', event => {
+                if (event.key === ' ' || event.key === 'Enter') event.preventDefault();
+            });
+        """)
+        wait = WebDriverWait(self.driver, 5)
+        button_selector = (By.CSS_SELECTOR, ".crm-list-print-notes-toggle")
+        button = wait.until(lambda d: d.find_element(*button_selector))
+        self.assertEqual(button.accessible_name, "Notes - Print Area")
+        self.assertEqual(button.get_attribute("aria-pressed"), "false")
+        self.assertEqual(button.value_of_css_property("text-decoration-line"), "none")
+        notes = self.driver.find_element(By.ID, "print-notes")
+        artwork = self.driver.find_element(By.ID, "artwork")
+        visible_width = self.driver.execute_script("return window.innerWidth;")
+        self.assertGreater(artwork.rect["x"], visible_width)
+        original_width = notes.rect["width"]
+
+        url = self.driver.current_url
+        button.click()
+        wait.until(lambda _: button.get_attribute("aria-pressed") == "true")
+        self.assertEqual(button.value_of_css_property("text-decoration-line"), "line-through")
+        self.assertEqual(notes.value_of_css_property("content-visibility"), "hidden")
+        self.assertLess(notes.rect["width"], original_width)
+        self.assertLess(artwork.rect["x"] + artwork.rect["width"], visible_width)
+        self.assertEqual(self.driver.current_url, url)
+        self.assertTrue(self.driver.find_element(By.ID, "production").is_displayed())
+        self.assertEqual(self.driver.find_element(By.ID, "order-notes").text, "Order notes")
+        self.assertEqual(self.driver.find_element(By.ID, "quantity").rect["x"],
+                         self.driver.find_element(By.CSS_SELECTOR, "#report-table th:nth-child(3)").rect["x"])
+
+        self.driver.execute_script("""
+            document.querySelector('#report-table tbody').insertAdjacentHTML('beforeend',
+                '<tr class="selectable" data-id="1234602"><td>1234602</td><td id="new-notes">New print notes</td><td>2</td><td>Other notes</td></tr>');
+        """)
+        new_notes = self.driver.find_element(By.ID, "new-notes")
+        wait.until(lambda _: new_notes.value_of_css_property("content-visibility") == "hidden")
+        button.send_keys(Keys.SPACE)
+        wait.until(lambda _: button.get_attribute("aria-pressed") == "false")
+        self.assertEqual(new_notes.value_of_css_property("content-visibility"), "visible")
+        self.assertEqual(notes.value_of_css_property("content-visibility"), "visible")
+
+        button.send_keys(Keys.ENTER)
+        wait.until(lambda _: button.get_attribute("aria-pressed") == "true")
+        self.driver.execute_script("location.hash = '#/order/1234601';")
+        wait.until(lambda d: not d.find_elements(*button_selector))
+        self.assertEqual(notes.value_of_css_property("content-visibility"), "visible")
+        self.driver.execute_script("location.hash = '#/report/967';")
+        button = wait.until(lambda d: d.find_element(*button_selector))
+        self.assertEqual(button.get_attribute("aria-pressed"), "false")
 
     def test_eye_shows_only_applicable_rows_and_restores_the_report_view(self):
         self.show_list(31, "/report/select-applicable")

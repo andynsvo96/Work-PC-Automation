@@ -48,6 +48,22 @@
 
   #crm-list-preview-button[aria-pressed="mixed"] { border-style: dashed; }
 
+  th:has(> .crm-list-print-notes-toggle) > a { display: none; }
+
+  .crm-list-print-notes-toggle {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #1ca8dd;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .crm-list-print-notes-toggle[aria-pressed="true"] { text-decoration: line-through; }
+
+  /* Collapse the note content while keeping later cells under their headers. */
+  td[data-crm-list-print-notes-hidden] { content-visibility: hidden; }
+
   #crm-list-hide-issues-button {
     display: inline-flex;
     align-items: center;
@@ -121,5 +137,6 @@
 @media print {
   #crm-select-applicable-controls,
   #crm-list-preview-button,
-  #crm-list-hide-issues-button { display: none; }
+  #crm-list-hide-issues-button,
+  .crm-list-print-notes-toggle { display: none; }
 }
