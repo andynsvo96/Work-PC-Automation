@@ -1132,7 +1132,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         self.driver.execute_script("document.getElementById('popup').remove();")
         self.driver.find_element(By.ID, "invoice").click()
-        wait.until(lambda d: not d.find_element(By.ID, "invoice").is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, "#invoice[data-crm-order-picker-hidden]"))
         self.driver.find_element(By.CSS_SELECTOR, ".crm-order-picker-toolbar button").click()
         hide_section("order-cartons")
 
@@ -1313,7 +1313,8 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertIn("Click to hide Design Name", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
         self.assertTrue(self.driver.find_element(By.CLASS_NAME, "crm-order-picker-outline").is_displayed())
         link.click()
-        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, name).is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, name + "[data-crm-order-picker-hidden]"))
+        self.assertTrue(link.is_displayed())
         ActionChains(self.driver).send_keys(Keys.ESCAPE).perform()
         self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, preview).is_displayed())
@@ -1336,6 +1337,59 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Unhide Design Name"]').click()
         self.driver.switch_to.default_content()
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, name).is_displayed())
+
+    def test_picker_previews_and_restores_saved_crm_visibility(self):
+        self.show()
+        wait = WebDriverWait(self.driver, 5)
+        self.driver.execute_async_script("""
+          const done = arguments[arguments.length - 1];
+          const selector = ':scope button#invoice';
+          const invoice = CRMOrderSections.customElementKey(selector, '');
+          const design = CRMOrderSections.customKey('design', 'Design Name');
+          document.getElementById('order-promos').classList.add('ng-hide');
+          chrome.storage.local.set({
+            [invoice]: {scope: 'element', selector, fingerprint: '', label: 'Invoice'},
+            [design]: {scope: 'design', label: 'Design Name'},
+            'crmOrderHiddenDetail:event-date': true,
+            'crmOrderHiddenSection:order-cartons': {hiddenAt: Date.now()},
+            'crmOrderHiddenSection:order-promos': true,
+          }).then(done);
+        """)
+        targets = {
+            "Invoice": "#invoice",
+            "Design Name": '.tab-pane.active a[href="#design-preview"]',
+            "Event Date": "#fixture-event-date",
+            "Carton Tracking": "#order-cartons",
+        }
+        wait.until(lambda d: all(not d.find_element(By.CSS_SELECTOR, selector).is_displayed()
+                                 for selector in targets.values()))
+        self.open_hidden_sections_popup()
+        self.driver.find_element(By.ID, "pick-order-element").click()
+        self.driver.switch_to.default_content()
+        self.driver.execute_script("document.getElementById('popup').remove();")
+        self.assertFalse(self.driver.find_element(By.ID, "order-promos").is_displayed())
+
+        toolbar = wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar"))
+        for label, selector in targets.items():
+            node = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, selector + "[data-crm-order-picker-hidden]"))
+            self.assertTrue(node.is_displayed(), label)
+            self.assertEqual(node.value_of_css_property("outline-color"), "rgba(239, 68, 68, 1)")
+            self.assertIn("rgba(239, 68, 68, 0.25)", node.value_of_css_property("background-image"))
+            ActionChains(self.driver).move_to_element(node).perform()
+            self.assertIn(f"Click to unhide {label}", toolbar.text)
+            if label != "Invoice":
+                node.click()
+                wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, selector + "[data-crm-order-picker-hidden]"))
+
+        toolbar.find_element(By.TAG_NAME, "button").click()
+        self.assertFalse(self.driver.find_element(By.ID, "invoice").is_displayed())
+        self.assertEqual(self.driver.find_elements(By.CSS_SELECTOR, "[data-crm-order-picker-hidden]"), [])
+        self.assertTrue(self.driver.current_url.endswith("/order/1234567"))
+        self.driver.refresh()
+        self.inject()
+        wait.until(lambda d: not d.find_element(By.ID, "invoice").is_displayed())
+        for label, selector in list(targets.items())[1:]:
+            self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed(), label)
 
     def show_salesforce_visibility(self):
         # Reuse the fixture's Chrome storage and popup messaging on loopback.
@@ -1521,14 +1575,21 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.assertEqual(toolbar.accessible_name, "CRM list element picker")
         button = self.driver.find_element(By.ID, "show-images")
         button.click()
-        wait.until(lambda _: not button.is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, "#show-images[data-crm-order-picker-hidden]"))
         self.assertEqual(self.driver.execute_script("return fixtureHeaderClicks;"), 0)
 
         quantity = self.driver.find_element(By.CSS_SELECTOR, "#report-table td:last-child")
         quantity.click()
-        wait.until(lambda _: not quantity.is_displayed())
+        marked_quantity = "#report-table td:last-child[data-crm-order-picker-hidden]"
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, marked_quantity))
         self.driver.execute_script("document.querySelector('#report-table tr').dataset.id = '7654321';")
-        wait.until(lambda _: quantity.is_displayed())
+        wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, marked_quantity))
+
+        button.click()
+        wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, "#show-images[data-crm-order-picker-hidden]"))
+        self.assertEqual(self.driver.execute_script("return fixtureHeaderClicks;"), 0)
+        button.click()
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, "#show-images[data-crm-order-picker-hidden]"))
 
         self.driver.execute_script("location.hash = '#/order/1234567';")
         wait.until(lambda d: not d.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar") and button.is_displayed())
@@ -1581,7 +1642,7 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("document.getElementById('popup').remove();")
         self.driver.switch_to.frame(self.driver.find_element(By.ID, "embedded-order"))
         self.driver.find_element(By.CSS_SELECTOR, quantity).click()
-        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, quantity).is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, quantity + "[data-crm-order-picker-hidden]"))
         self.open_hidden_sections_popup()
         picker = self.driver.find_element(By.ID, "pick-order-element")
         wait.until(lambda d: picker.get_attribute("aria-pressed") == "true")
@@ -1613,10 +1674,11 @@ class OrderQolBrowserTests(unittest.TestCase):
             ActionChains(self.driver).move_to_element(element).perform()
             self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
             element.click()
-            wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, selector).is_displayed())
+            wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector + "[data-crm-order-picker-hidden]"))
             self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, download).is_displayed())
         self.driver.find_element(By.CSS_SELECTOR, ".crm-order-picker-toolbar button").click()
         self.assertEqual(self.driver.find_elements(By.CLASS_NAME, "crm-order-picker-toolbar"), [])
+        self.assertTrue(all(not self.driver.find_element(By.CSS_SELECTOR, selector).is_displayed() for selector in controls.values()))
         self.assertEqual(self.driver.execute_script("return fixtureDesignActionClicks;"), [])
         self.assertEqual(self.driver.execute_script("""
           return [...document.querySelectorAll('.tab-pane.active .col-md-3 > br')].map(node => getComputedStyle(node).display);
@@ -1666,7 +1728,7 @@ class OrderQolBrowserTests(unittest.TestCase):
             ActionChains(self.driver).move_to_element(element).perform()
             self.assertIn(f"Click to hide {label}", self.driver.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").text)
             element.click()
-            wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, selector).is_displayed())
+            wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, selector + "[data-crm-order-picker-hidden]"))
         self.assertEqual(self.driver.execute_script("return fixtureNativeClicks;"), 0)
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#order-cartons .panel-heading").is_displayed())
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, ".edit-btn").is_displayed())
@@ -1697,12 +1759,12 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.switch_to.default_content()
         self.driver.execute_script("document.getElementById('popup').remove();")
         self.driver.find_element(By.CSS_SELECTOR, second).click()
-        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, second).is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, second + "[data-crm-order-picker-hidden]"))
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, first).is_displayed())
         self.driver.execute_script("""
           document.querySelector('#order-promos .panel-body button:nth-of-type(2)').textContent = 'Show available promotions';
         """)
-        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, second).is_displayed())
+        wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, second + "[data-crm-order-picker-hidden]"))
         self.assertEqual(self.driver.find_element(By.CSS_SELECTOR, second).text, "Show available promotions")
 
     def test_edit_order_picker_hides_fields_and_controls_only_while_editing(self):
@@ -1720,9 +1782,13 @@ class OrderQolBrowserTests(unittest.TestCase):
         self.driver.execute_script("document.getElementById('popup').remove();")
         wait.until(lambda d: d.find_element(By.CLASS_NAME, "crm-order-picker-toolbar").is_displayed())
         self.driver.find_element(By.CSS_SELECTOR, event_date + " strong").click()
-        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, event_date).is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, event_date + "[data-crm-order-picker-hidden]"))
         self.driver.find_element(By.CSS_SELECTOR, control).click()
-        wait.until(lambda d: not d.find_element(By.CSS_SELECTOR, control).is_displayed())
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, control + "[data-crm-order-picker-hidden]"))
+        self.driver.find_element(By.CSS_SELECTOR, control).click()
+        wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, control + "[data-crm-order-picker-hidden]"))
+        self.driver.find_element(By.CSS_SELECTOR, control).click()
+        wait.until(lambda d: d.find_elements(By.CSS_SELECTOR, control + "[data-crm-order-picker-hidden]"))
         self.driver.find_element(By.CSS_SELECTOR, ".save-btn").click()
         self.assertTrue(self.driver.execute_script("return orderScope.editMode && fixtureNativeClicks === 0;"))
         ActionChains(self.driver).send_keys(Keys.ESCAPE).perform()

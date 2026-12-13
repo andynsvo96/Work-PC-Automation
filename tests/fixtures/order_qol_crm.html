@@ -254,10 +254,14 @@ window.chrome = {
       }
       fixtureStorageListeners.forEach(fn => fn(changes, 'local'));
     },
-    async remove(key) {
+    async remove(keys) {
       if (window.fixtureStorageFail) throw Error('Fixture storage failure');
-      localStorage.removeItem('fixture-extension:'+key);
-      fixtureStorageListeners.forEach(fn => fn({[key]: {}}, 'local'));
+      const changes = {};
+      for (const key of [].concat(keys)) {
+        localStorage.removeItem('fixture-extension:'+key);
+        changes[key] = {};
+      }
+      fixtureStorageListeners.forEach(fn => fn(changes, 'local'));
     }
   }, onChanged: { addListener(fn) { fixtureStorageListeners.push(fn); } } }
 };

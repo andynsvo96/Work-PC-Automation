@@ -122,13 +122,13 @@
   .nav-tabs > .crm-order-all-control { display: flex; align-items: center; margin: 3px 0 3px 8px; }
   html.crm-order-dark-mode .crm-edit-previews { background: #252526; color: #e2e8f0; }
   #view-orders-index .crm-order-hideable-heading { position: relative; padding-right: 42px !important; }
-  #view-orders-index [data-crm-order-section-hidden] { display: none !important; }
-  #view-orders-index:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))
+  :where(html:not([data-crm-order-picker-active])) #view-orders-index [data-crm-order-section-hidden] { display: none !important; }
+  :where(html:not([data-crm-order-picker-active])) #view-orders-index:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))
     [data-crm-order-custom-hidden="edit"] { display: none !important; }
-  [data-crm-order-custom-hidden="list"] { display: none !important; }
+  :where(html:not([data-crm-order-picker-active])) [data-crm-order-custom-hidden="list"] { display: none !important; }
   /* CRM keeps the date inputs mounted in view mode. Match their exact field
      wrappers and collapse the spacer after each hidden row when present. */
-  #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
+  :where(html:not([data-crm-order-picker-active])) #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
     [data-crm-order-custom-hidden="view"],
     [data-crm-order-hidden-details~="event-date"] #order-notes > .col-md-4 > div:has(> div > input[ng-model="order.getResource().eventDate"]),
     [data-crm-order-hidden-details~="stock-checked"] #order-notes > .col-md-4 > div:has(> select[ng-model="order.getResource().stockWarehouse_id"]),
@@ -141,7 +141,7 @@
       :is(.btn-file-input:has(> input[type="file"][ezt-on-change^="namesAndNumbersCSVUpload("]),
         br:has(~ .btn-file-input:last-child > input[type="file"][ezt-on-change^="namesAndNumbersCSVUpload("]):not(:has(~ :not(br, :last-child))))
   ) { display: none !important; }
-  #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
+  :where(html:not([data-crm-order-picker-active])) #view-orders-index:not(:has(#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *))) :is(
     [data-crm-order-hidden-details~="event-date"] #order-notes > .col-md-4 > div:has(> div > input[ng-model="order.getResource().eventDate"]),
     [data-crm-order-hidden-details~="stock-checked"] #order-notes > .col-md-4 > div:has(> select[ng-model="order.getResource().stockWarehouse_id"]),
     [data-crm-order-hidden-details~="design-tags"] #order-design-details .record-design-tags

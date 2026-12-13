@@ -319,6 +319,17 @@ or click **Done** to finish picking.
 After saving open edits, reload CRM Order Assistant at `chrome://extensions`
 and refresh open CRM order pages. The local Automation app can stay running.
 
+## Preview and restore hidden elements in the CRM picker
+
+Open **Order visibility** and click the eyedropper on a CRM order, in
+**Edit Order**, or on a CRM list. Hidden elements for the current view reappear
+with translucent red boxes. Click a red element to unhide it. Click a visible
+element to mark it red and hide it when you leave the picker. Each click saves
+the visibility choice in the current Chrome profile.
+
+After saving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh the CRM pages. The local Automation app can stay running.
+
 ## Toggle the element picker - 1.8.44
 
 On a CRM order in view mode, open **Order visibility** and click the

@@ -31,7 +31,8 @@
       const field = pointedField(event);
       const rects = field?.nodes.filter(node => !node.matches("br")).flatMap(node => [...node.getClientRects()]) || [];
       outline.hidden = !rects.length;
-      const message = field ? `Click to hide ${field.label}` : hint;
+      outline.classList.toggle("crm-order-picker-outline-unhide", Boolean(field?.unhideKeys));
+      const message = field ? `Click to ${field.unhideKeys ? "unhide" : "hide"} ${field.label}` : hint;
       if (caption.textContent !== message) caption.textContent = message;
       if (!rects.length) return;
       const left = Math.min(...rects.map(rect => rect.left));
@@ -56,20 +57,24 @@
       if (saving) return;
       const field = pointedField(event);
       if (!field) return;
-      const rule = preference(field);
-      if (!rule) {
+      const rule = field.unhideKeys ? null : preference(field);
+      if (!field.unhideKeys && !rule) {
         caption.textContent = "Point at a smaller element to pick it.";
         return;
       }
       saving = true;
       try {
-        const { key, value } = rule;
-        await chrome.storage.local.set({ [key]: value === true ? true : { ...value, hiddenAt: Date.now() } });
+        if (field.unhideKeys) {
+          await chrome.storage.local.remove(field.unhideKeys);
+        } else {
+          const { key, value } = rule;
+          await chrome.storage.local.set({ [key]: value === true ? true : { ...value, hiddenAt: Date.now() } });
+        }
         if (listeners.signal.aborted) return;
         outline.hidden = true;
         caption.textContent = hint;
       } catch (_error) {
-        if (!listeners.signal.aborted) caption.textContent = "Could not save the hide rule. Click to retry or press Esc.";
+        if (!listeners.signal.aborted) caption.textContent = "Could not save visibility. Click to retry or press Esc.";
       } finally {
         saving = false;
       }

@@ -1,9 +1,11 @@
 (() => {
   "use strict";
-  const { customScopes, customPrefix, customKey, customElementKey, readCustomRule, details } = globalThis.CRMOrderSections;
+  const { customScopes, customPrefix, customKey, customElementKey, readCustomRule, sections, details } = globalThis.CRMOrderSections;
   const builtInLabels = new Set(details.map(detail => detail.label.toLowerCase()));
   const pickableDetails = details.filter(detail => detail.pickSelector);
   const hideAttribute = "data-crm-order-custom-hidden";
+  const previewAttribute = "data-crm-order-picker-hidden";
+  const activeAttribute = "data-crm-order-picker-active";
   const editButton = '#main-header .save-btn[ng-click="saveOrder();"]:not(.ng-hide, .ng-hide *)';
   const rootSelector = "#view-orders-index";
   const controlSelector = 'a, button, label, input, select, textarea, svg, [role="button"], .btn-file-input';
@@ -166,25 +168,54 @@
     const context = pickerContext();
     if (picker && !pickerIsCurrent(context)) picker.stop();
     const { root, mode } = context;
-    const rules = [...savedRules.values()].filter(rule => (rule.mode || "view") === mode);
-    const fields = root && mode !== "list" && (picker || rules.some(rule => rule.scope !== "element"))
+    const rules = [...savedRules].filter(([, rule]) => (rule.mode || "view") === mode);
+    const fields = root && mode !== "list" && (picker || rules.some(([, rule]) => rule.scope !== "element"))
       ? findFields(root, Boolean(picker), mode) : [];
     if (picker) picker.fields = fields;
     const hidden = new Set();
-    for (const field of fields) {
-      if (savedRules.has(field.key)) for (const node of field.nodes) hidden.add(node);
+    const previews = new Map();
+    function preview({ key, label, nodes }) {
+      for (const node of nodes) {
+        if (node.matches("br")) continue;
+        const existing = previews.get(node);
+        if (existing) existing.unhideKeys.push(key);
+        else previews.set(node, { label, nodes, unhideKeys: [key] });
+      }
     }
-    if (root) for (const rule of rules) {
+    for (const field of fields) {
+      if (field.value.scope === "element") continue;
+      if (savedRules.has(field.key)) {
+        for (const node of field.nodes) hidden.add(node);
+        if (picker) preview(field);
+      } else if (picker && field.value === true && orderVisibilityValues.get(field.key) === true) {
+        preview(field);
+      }
+    }
+    if (root) for (const [key, rule] of rules) {
       if (rule.scope !== "element") continue;
       try {
         for (const node of root.querySelectorAll(rule.selector)) {
-          if (canHideElement(root, node) && (!rule.fingerprint || rule.fingerprint === elementFingerprint(node, mode))) hidden.add(node);
+          if (!canHideElement(root, node) || (rule.fingerprint && rule.fingerprint !== elementFingerprint(node, mode))) continue;
+          hidden.add(node);
+          if (picker) preview({ key, label: rule.label, nodes: [node] });
         }
       } catch (_error) { /* An unavailable selector leaves the element visible. */ }
     }
     for (const node of marked) if (!hidden.has(node)) node.removeAttribute(hideAttribute);
     for (const node of hidden) if (node.getAttribute(hideAttribute) !== mode) node.setAttribute(hideAttribute, mode);
     marked = hidden;
+    if (!picker) return;
+    if (mode !== "list") for (const section of sections) {
+      if (!isSectionHidden(orderVisibilityValues.get(section.key))) continue;
+      for (const node of orderSectionPanels(section)) {
+        if (root.contains(node) && node.hasAttribute("data-crm-order-section-hidden")) {
+          preview({ ...section, nodes: [node] });
+        }
+      }
+    }
+    for (const node of picker.previews.keys()) if (!previews.has(node)) node.removeAttribute(previewAttribute);
+    for (const node of previews.keys()) if (!node.hasAttribute(previewAttribute)) node.setAttribute(previewAttribute, "");
+    picker.previews = previews;
   }
 
   function queueRefresh() {
@@ -198,6 +229,10 @@
   function pointedField(event) {
     if (!(event.target instanceof Element) || !picker.root.contains(event.target) ||
         event.target.closest(`${ignoredSelector}, ${protectedSelector}`)) return null;
+    for (let node = event.target; node !== picker.root; node = node.parentElement) {
+      const preview = picker.previews.get(node);
+      if (preview) return preview;
+    }
     const specific = picker.fields.find(({ nodes }) => nodes.some(
       node => !node.matches("br") && node.contains(event.target) && node.getClientRects().length
     ));
@@ -208,14 +243,21 @@
   }
 
   function startPicking({ root, mode }) {
-    picker = { root, mode, url: location.href, fields: mode === "list" ? [] : findFields(root, true, mode) };
+    picker = { root, mode, url: location.href, previews: new Map() };
     picker.stop = globalThis.CRMElementPicker.start({
       ariaLabel: mode === "list" ? "CRM list element picker" : "Order element picker",
+      hint: "Click to hide an element or restore one marked in red. Press Esc when finished.",
       isCurrent: () => pickerIsCurrent(pickerContext()),
       pointedField,
       preference: field => field.target ? elementRule(root, field.target, field.label, mode) : field,
-      onStop: () => { picker = null; }
+      onStop: () => {
+        document.documentElement.removeAttribute(activeAttribute);
+        for (const node of picker.previews.keys()) node.removeAttribute(previewAttribute);
+        picker = null;
+      }
     });
+    document.documentElement.setAttribute(activeAttribute, "");
+    refresh();
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
@@ -234,9 +276,8 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    const customChanges = Object.keys(changes).filter(key => key.startsWith(customPrefix));
-    if (!customChanges.length) return;
-    for (const key of customChanges) {
+    for (const key of Object.keys(changes)) {
+      if (!key.startsWith(customPrefix)) continue;
       if (!rulesLoaded) changedWhileLoading.add(key);
       const rule = readCustomRule(key, changes[key].newValue);
       if (rule) savedRules.set(key, rule);
@@ -256,7 +297,8 @@
   });
   new MutationObserver(queueRefresh).observe(document.documentElement, {
     subtree: true, childList: true, characterData: true, attributes: true,
-    attributeFilter: ["class", "id", "data-id", "ng-click", "role", "aria-label", "title"]
+    attributeFilter: ["class", "id", "data-id", "ng-click", "role", "aria-label", "title",
+      "data-crm-order-hidden-details", "data-crm-order-section-hidden"]
   });
   window.addEventListener("hashchange", queueRefresh);
   window.addEventListener("popstate", queueRefresh);

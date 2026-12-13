@@ -2,6 +2,12 @@
   .crm-order-picker-toolbar { position: fixed; left: 16px; bottom: 16px; z-index: 2147483647; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 9px 12px; border-radius: 6px; border: 1px solid #9ed3ff; background: #16334b; color: white; font: 14px/1.4 system-ui, sans-serif; box-shadow: 0 3px 12px #0005; }
   .crm-order-picker-toolbar button { padding: 4px 9px; border: 1px solid #9ed3ff; border-radius: 4px; background: #f3f9ff; color: #16334b; font: inherit; cursor: pointer; }
   .crm-order-picker-outline { position: fixed; z-index: 2147483646; pointer-events: none; box-sizing: border-box; outline: 2px solid #1689d9; border-radius: 2px; background: #5bbcff2b; }
+  [data-crm-order-picker-active] [data-crm-order-picker-hidden] {
+    outline: 2px solid #ef4444 !important;
+    outline-offset: -2px;
+    background-image: linear-gradient(#ef444440, #ef444440) !important;
+  }
+  .crm-order-picker-outline-unhide { outline-color: #ef4444; background: #ef44442b; }
   .crm-order-picker-outline[hidden] { display: none; }
 }
 @media print {
