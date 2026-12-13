@@ -494,20 +494,6 @@ still open hidden issue rows on the current report page. Starting with **1.8.27*
 the eye remembers your choice in the current Chrome profile across refreshes and
 when you return to the report. Issue rows are visible by default.
 
-### Preload all report previews
-
-On **Non High Value Goods - Unreviewed DS Orders** (report 967), the download
-icon beside the eye turns preview preloading on or off. It starts **On** and
-remembers your choice in this Chrome profile. On this report, preload uses CRM's
-**Design Previews** and **Customer Artwork** options together. Turn preloading
-off before changing those options if you want to review with a different setup.
-
-The extension loads available preview sources in the background while the
-report stays in place. For previews CRM only starts when they enter view, the
-extension makes one pass through the needed rows and returns to the starting
-position while the images finish loading. Revealing hidden orders or changing
-report pages prepares the new set.
-
 Reload CRM Order Assistant at `chrome://extensions` and refresh the CRM report.
 The local app can stay running.
 

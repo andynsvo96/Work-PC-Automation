@@ -66,7 +66,7 @@
     },
     {
       "matches": ["https://crm2.legacy.printfly.com/*"],
-      "js": ["report-preview-preload.js", "rush-list-highlight.js"],
+      "js": ["rush-list-highlight.js"],
       "css": ["rush-list-highlight.css"],
       "run_at": "document_start",
       "all_frames": true

@@ -452,16 +452,6 @@ function crmListPreviewIsDisabled({ inputs, apply }) {
     || inputs.some(input => input.matches(":disabled"));
 }
 
-function crmApplyListPreviewOptions({ inputs, apply }, enabled) {
-  for (const input of inputs) {
-    if (input.checked === enabled) continue;
-    input.checked = enabled;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  }
-  apply.click();
-}
-
 function crmCreateListPreviewToggle(form) {
   const button = document.createElement("button");
   button.id = "crm-list-preview-button";
@@ -475,7 +465,15 @@ function crmCreateListPreviewToggle(form) {
     if (!crmIsOrderListRoute()) return;
     const controls = crmListPreviewControls(form);
     if (!controls || crmListPreviewIsDisabled(controls)) return;
-    crmApplyListPreviewOptions(controls, !controls.inputs.every(input => input.checked));
+    const { inputs, apply } = controls;
+    const enabled = !inputs.every(input => input.checked);
+    for (const input of inputs) {
+      if (input.checked === enabled) continue;
+      input.checked = enabled;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    apply.click();
     crmQueueRushListRefresh();
   });
   return button;
@@ -560,9 +558,6 @@ function crmRefreshListControls() {
   const heading = pane?.querySelector(".dashhead");
   crmRefreshListIssueFilter(table, heading);
   crmRefreshListPreviewToggle(pane);
-  if (typeof crmRefreshReportPreviewPreload === "function") {
-    crmRefreshReportPreviewPreload(route, table, pane, heading);
-  }
   crmRefreshListPrintNotes(table, route);
   if (!heading) {
     existing?.remove();
@@ -628,14 +623,7 @@ async function crmLoadListIssuePreference() {
 }
 
 function crmStartRushListTools() {
-  const observer = new MutationObserver(records => {
-    // Preview tiles can change several times each as CRM loads them. The
-    // adjacent order row is what controls list highlighting and eligibility.
-    if (records.some(({ target }) => {
-      const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
-      return !element?.closest("tr.image-preview");
-    })) crmQueueRushListRefresh();
-  });
+  const observer = new MutationObserver(crmQueueRushListRefresh);
   observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: [

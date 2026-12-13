@@ -64,8 +64,7 @@
   /* Collapse the note content while keeping later cells under their headers. */
   td[data-crm-list-print-notes-hidden] { content-visibility: hidden; }
 
-  #crm-list-hide-issues-button,
-  #crm-list-preload-button {
+  #crm-list-hide-issues-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -79,12 +78,6 @@
   #crm-list-hide-issues-button[aria-pressed="false"] .crm-list-eye-off,
   #crm-list-hide-issues-button[aria-pressed="true"] .crm-list-eye {
     display: none;
-  }
-
-  #crm-list-preload-button[aria-pressed="false"] {
-    background: transparent;
-    border-color: currentColor;
-    color: #62c8ef;
   }
 
   #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row],
@@ -145,6 +138,5 @@
   #crm-select-applicable-controls,
   #crm-list-preview-button,
   #crm-list-hide-issues-button,
-  #crm-list-preload-button,
   .crm-list-print-notes-toggle { display: none; }
 }
