@@ -6,8 +6,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from selenium import webdriver
+from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,14 +25,18 @@ WAREHOUSES = {
     "1": "Seattle, WA",
     "99": "Unknown Warehouse",
 }
-GRID = '<form id="inventory-grid-form"><table class="inventory-grid"><tbody>' + "".join(
+DRAWER = '''<div id="offcanvas-drawer"><div><span>Companions:</span>
+    <div data-testid="drawer-companions-select"><div class="vs__dropdown-header">No Companions Available</div></div>
+    </div><form id="inventory-grid-form"><table class="inventory-grid">
+    <thead><tr><th>Size</th><th>M</th></tr></thead><tbody>''' + "".join(
     f'<tr data-testid="inventory-warehouse-row"><th data-testid="inventory-warehouse-title-cell">'
     f'<button type="button" data-testid="inventory-warehouse-show-cutoff-modal-button" '
     f'data-code="{code}">{name}</button><br>'
     + ('<span class="d-inline-block font-size-xs">(Primary)</span>' if code == "5" else "") + '</th>'
     '<td><input type="number" value="7" data-testid="inventory-warehouse-input-cell"></td></tr>'
     for code, name in WAREHOUSES.items()
-) + '</tbody></table></form>'
+) + '</tbody><tfoot><tr><td colspan="2">Open Backorders</td></tr></tfoot></table></form></div>'
+MACH6_ORDER = ["12", "4", "1", "3", "7", "2", "6", "31", "5", "99"]
 
 
 @unittest.skipUnless(os.environ.get("SANMAR_FIXTURE_CHROMEDRIVER"), "Set SANMAR_FIXTURE_CHROMEDRIVER for local Chrome tests")
@@ -78,9 +83,17 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
         self.assertEqual(self.rows(), {})
         self.replace_drawer()
 
-    def replace_drawer(self):
-        self.driver.execute_script("document.querySelector('main').innerHTML = arguments[0];", GRID)
-        WebDriverWait(self.driver, 3).until(lambda _: len(self.rows()) == 9)
+    def replace_drawer(self, view="rush-order-tees"):
+        self.driver.execute_script("document.querySelector('main').innerHTML = arguments[0];", DRAWER)
+        WebDriverWait(self.driver, 3).until(lambda _: len(self.rows()) == (10 if view == "mach6" else 9))
+
+    def view_picker(self):
+        return Select(self.driver.find_element(By.CSS_SELECTOR, ".crm-sanmar-view-as select"))
+
+    def warehouse_order(self):
+        return self.driver.execute_script("""
+            return Array.from(document.querySelectorAll('#inventory-grid-form tbody [data-code]'), button => button.dataset.code);
+        """)
 
     def tick(self, instant):
         return self.driver.execute_async_script("""
@@ -177,3 +190,67 @@ class SanMarDeliveryBrowserTests(unittest.TestCase):
         self.tick("2026-12-31T16:00:00Z")
         self.assertEqual(self.rows()["5"], ["Est. Pickup: Mon 1/4", "Pickup next business day"])
         self.assertEqual(self.rows()["31"], ["Est. Delivery: Tue 1/5", "Ships next business day"])
+
+    def test_mach6_switch_sorts_and_preserves_the_native_stock_form(self):
+        self.start("2026-12-07T17:59:59Z")
+        self.assertEqual(self.view_picker().first_selected_option.text, "Rush Order Tees")
+        self.assertEqual(self.warehouse_order(), list(WAREHOUSES))
+        companions = self.driver.find_element(By.CSS_SELECTOR, '[data-testid="drawer-companions-select"]')
+        self.assertFalse(companions.is_displayed())
+        self.driver.execute_script("""
+            const row = document.querySelector('[data-code="12"]').closest('tr');
+            window.phoenixInput = row.querySelector('input');
+            window.phoenixInput.value = '17';
+            window.phoenixInput.addEventListener('input', () => window.phoenixChanged = true);
+        """)
+
+        self.view_picker().select_by_visible_text("Mach6")
+        WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order() == MACH6_ORDER)
+        self.assertEqual(self.rows(), {
+            "12": ["Est. Delivery: Tue 12/8", "Order By: 6:00 PM EST"],
+            "4": ["Est. Delivery: Wed 12/9", "Order By: 7:00 PM EST"],
+            "1": ["Est. Delivery: Thu 12/10", "Order By: 7:00 PM EST"],
+            "3": ["Est. Delivery: Thu 12/10", "Order By: 5:00 PM EST"],
+            "7": ["Est. Delivery: Fri 12/11", "Order By: 5:00 PM EST"],
+            "2": ["Est. Delivery: Fri 12/11", "Order By: 4:00 PM EST"],
+            "6": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
+            "31": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
+            "5": ["Est. Delivery: Mon 12/14", "Order By: 4:00 PM EST"],
+            "99": ["Est. Delivery: Unavailable", ""],
+        })
+        self.assertEqual(self.driver.execute_script("""
+            const table = document.querySelector('#inventory-grid-form table');
+            const phoenixInput = table.tBodies[0].rows[0].querySelector('input');
+            phoenixInput.dispatchEvent(new Event('input', { bubbles: true }));
+            return [phoenixInput === window.phoenixInput, phoenixInput.value, window.phoenixChanged,
+                    table.tHead.textContent, table.tFoot.textContent];
+        """), [True, "17", True, "SizeM", "Open Backorders"])
+
+        self.view_picker().select_by_visible_text("Rush Order Tees")
+        WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order() == list(WAREHOUSES))
+        self.assertEqual(self.rows()["5"], ["Est. Pickup: Today", "Order By: 1:00 PM EST"])
+        self.assertNotIn("99", self.rows())
+        self.assertEqual(self.driver.execute_script("return window.phoenixInput.value;"), "17")
+
+    def test_mach6_cutoffs_and_rebuilt_drawer_with_real_companions(self):
+        self.start("2026-12-07T20:59:59Z")
+        self.view_picker().select_by_visible_text("Mach6")
+        WebDriverWait(self.driver, 3).until(lambda _: self.warehouse_order() == MACH6_ORDER)
+        self.tick("2026-12-07T21:00:00Z")
+        self.assertEqual(self.rows()["5"], ["Est. Delivery: Tue 12/15", "Ships next business day"])
+        self.assertEqual(self.rows()["7"], ["Est. Delivery: Fri 12/11", "Order By: 5:00 PM EST"])
+        self.tick("2026-12-07T23:00:00Z")
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Wed 12/9", "Ships next business day"])
+        self.assertEqual(self.rows()["4"], ["Est. Delivery: Wed 12/9", "Order By: 7:00 PM EST"])
+        self.tick("2026-12-24T20:00:00Z")
+        self.assertEqual(self.rows()["12"], ["Est. Delivery: Tue 12/29", "Ships next business day"])
+
+        self.replace_drawer(view="mach6")
+        self.assertEqual(self.view_picker().first_selected_option.text, "Mach6")
+        self.assertEqual(self.warehouse_order(), MACH6_ORDER)
+        self.driver.execute_script("""
+            document.querySelector('.vs__dropdown-header').firstChild.data = 'Options (1)';
+        """)
+        companions = self.driver.find_element(By.CSS_SELECTOR, '[data-testid="drawer-companions-select"]')
+        WebDriverWait(self.driver, 3).until(lambda _: companions.is_displayed())
+        self.assertEqual(self.view_picker().first_selected_option.text, "Mach6")

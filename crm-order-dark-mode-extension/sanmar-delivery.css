@@ -22,3 +22,30 @@
   color: #12624e;
   font-weight: 600;
 }
+
+#offcanvas-drawer :has(> .crm-sanmar-view-as[data-replaces-companions]) > :is(span, [data-testid="drawer-companions-select"]) {
+  display: none !important;
+}
+
+#offcanvas-drawer :has(> .crm-sanmar-view-as) {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+#offcanvas-drawer .crm-sanmar-view-as {
+  display: inline-flex;
+  gap: 0.75rem;
+  align-items: center;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+#offcanvas-drawer .crm-sanmar-view-as select {
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #adb5bd;
+  border-radius: 0.25rem;
+  background-color: #fff;
+  color: #343a40;
+  font: inherit;
+}
