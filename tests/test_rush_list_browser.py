@@ -98,17 +98,17 @@ class RushListBrowserTests(unittest.TestCase):
         self.driver.execute_script("\n".join((EXTENSION / name).read_text(encoding="utf-8") for name in scripts))
         self.driver.execute_async_script("requestAnimationFrame(() => requestAnimationFrame(arguments[0]));")
 
-    def show_preview_preload(self, count, *, options_enabled=True, broken_order=0):
+    def show_preview_preload(self, count, *, options_enabled=True, broken_order=0, native_only=False, stalled_order=0):
         route = ("/report/967?fixture=selection" if count == 300
                  else f"/app?fixture=selection&previewOrders={count}#/report/967")
         self.driver.get(self.base_url + route)
         self.driver.execute_script("""
-            const [count, optionsEnabled, brokenOrder] = arguments;
+            const [count, optionsEnabled, brokenOrder, nativeOnly, stalledOrder] = arguments;
             localStorage.removeItem("fixture-extension:crmListHideIssues");
             localStorage.removeItem("fixture-extension:crmReport967Preload");
             sessionStorage.removeItem("crmReport967PreviewApply");
             const pane = document.querySelector("#report-container");
-            pane.style.cssText = "height: 240px; overflow: auto";
+            pane.style.cssText = `height: 240px; overflow: ${nativeOnly ? "hidden" : "auto"}`;
             const body = pane.querySelector("tbody");
             body.replaceChildren();
             const form = document.querySelector("#advanceUserOptionsListForm");
@@ -120,14 +120,14 @@ class RushListBrowserTests(unittest.TestCase):
                 fixturePreviewApplies.push([...new FormData(form).keys()]);
             }, true);
 
-            // CRM-style deferred previews use the actual scroll pane. Each
-            // order has two preview types and the last order has another tab.
+            // Native-only previews keep URLs in the loader until visible.
+            // Other rows declare standard lazy image sources on the tiles.
             const imageUrl = "data:image/svg+xml," + encodeURIComponent(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
             const observer = new IntersectionObserver(entries => {
                 for (const {target, isIntersecting} of entries) {
                     if (!isIntersecting) continue;
-                    target.src = target.dataset.src;
+                    target.src = imageUrl;
                     observer.unobserve(target);
                 }
             }, {root: pane});
@@ -145,19 +145,28 @@ class RushListBrowserTests(unittest.TestCase):
                 const target = previews.insertCell();
                 for (let tile = 0; tile < (number === count ? 4 : 2); tile++) {
                     const image = document.createElement("img");
-                    image.style.cssText = "display:block; width:15px; height:18px";
-                    image.dataset.src = number === brokenOrder && tile === 1 ? "/missing-preview" : imageUrl;
+                    image.style.cssText = `display:block; width:15px; height:${nativeOnly && number === count ? 110 : 18}px`;
                     target.append(image);
-                    observer.observe(image);
+                    if (number === stalledOrder && tile === 0) continue;
+                    if (nativeOnly) observer.observe(image);
+                    else if (number === brokenOrder && tile === 1) image.dataset.src = "/missing-preview";
+                    else if (tile === 1) image.dataset.srcset = imageUrl + " 1x";
+                    else if (tile === 0) image.dataset.original = imageUrl;
+                    else {
+                        image.loading = "lazy";
+                        image.src = imageUrl;
+                    }
                 }
             }
             pane.scrollTop = 17;
-        """, count, options_enabled, broken_order)
+            window.fixturePreviewScrollPositions = [];
+            pane.addEventListener("scroll", () => fixturePreviewScrollPositions.push(pane.scrollTop));
+        """, count, options_enabled, broken_order, native_only, stalled_order)
         self.load_list_tools(30, 12, 0, preload=True)
         return WebDriverWait(self.driver, 5).until(
             lambda d: d.find_element(By.ID, "crm-list-preload-button"))
 
-    def test_report_preload_reaches_all_300_orders_and_restores_scroll(self):
+    def test_report_preload_loads_all_300_orders_without_moving_the_report(self):
         button = self.show_preview_preload(300)
         self.assertEqual(button.get_attribute("aria-pressed"), "true")
         self.assertEqual(button.find_element(By.XPATH, "preceding-sibling::*[1]").get_attribute("id"),
@@ -167,13 +176,14 @@ class RushListBrowserTests(unittest.TestCase):
         WebDriverWait(self.driver, 5).until(lambda _: "left" in panel.text)
         self.assertEqual(progress.get_property("max"), 300)
         self.assertLess(progress.get_property("value"), 300)
-        WebDriverWait(self.driver, 90).until(lambda _: "All 300 orders ready" in panel.text)
+        WebDriverWait(self.driver, 20).until(lambda _: "All 300 orders ready" in panel.text)
         self.assertEqual(progress.get_property("value"), 300)
         self.assertEqual(self.driver.execute_script("""
             const images = [...document.querySelectorAll("tr.image-preview img")];
             return [images.filter(image => image.complete && image.naturalWidth > 0).length,
-                    document.querySelector("#report-container").scrollTop, fixtureClicks.length];
-        """), [602, 17, 0])
+                    document.querySelector("#report-container").scrollTop, fixtureClicks.length,
+                    fixturePreviewScrollPositions.every(position => position === 17)];
+        """), [602, 17, 0, True])
 
     def test_report_preload_enables_both_types_and_flags_failed_orders(self):
         button = self.show_preview_preload(12, options_enabled=False, broken_order=11)
@@ -190,7 +200,7 @@ class RushListBrowserTests(unittest.TestCase):
             "return localStorage.getItem('fixture-extension:crmReport967Preload');"), "false")
 
     def test_report_preload_toggle_stops_the_sweep_and_stays_off_after_reload(self):
-        button = self.show_preview_preload(60)
+        button = self.show_preview_preload(60, native_only=True)
         wait = WebDriverWait(self.driver, 5)
         wait.until(lambda d: d.execute_script("return document.querySelector('#report-container').scrollTop;") > 17)
         button.click()
@@ -202,6 +212,23 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(wait.until(lambda d: d.find_element(By.ID, "crm-list-preload-button"))
                          .get_attribute("aria-pressed"), "false")
         self.assertFalse(self.driver.find_element(By.ID, "crm-list-preload-status").is_displayed())
+
+    def test_report_preload_reaches_native_tiles_in_a_custom_scroll_pane(self):
+        self.show_preview_preload(16, native_only=True)
+        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
+        WebDriverWait(self.driver, 15).until(lambda _: "All 16 orders ready" in panel.text)
+        self.assertEqual(self.driver.execute_script("""
+            return [document.querySelector("#report-container").scrollTop,
+                    fixturePreviewScrollPositions.some(position => position > 17),
+                    document.querySelector("tr.image-preview:last-child img:last-child").naturalWidth];
+        """), [17, True, 10])
+
+    def test_report_preload_keeps_loading_later_orders_while_an_early_tile_stalls(self):
+        self.show_preview_preload(24, stalled_order=1)
+        panel = self.driver.find_element(By.ID, "crm-list-preload-status")
+        WebDriverWait(self.driver, 8).until(lambda _: "23 of 24 ready" in panel.text)
+        self.assertIn("1 remaining", panel.text)
+        WebDriverWait(self.driver, 12).until(lambda _: "23 of 24 orders ready · 1 need attention" in panel.text)
 
     def highlighted(self):
         return self.driver.execute_script("return [...document.querySelectorAll('.crm-list-rush')].map(row => row.id).sort();")
