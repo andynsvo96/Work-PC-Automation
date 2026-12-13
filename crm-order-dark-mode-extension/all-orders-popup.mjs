@@ -1,4 +1,4 @@
-import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, dateLabels, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, dateLabels, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack, hasOrderError, canDeselectOrderError, sortOrderRows } from "./all-orders-model.mjs";
 
 const byId = id => document.getElementById("orders-" + id);
 const colors = { "hd digital": "#ff5686", "screen printing": "#5bbad3", embroidery: "#69bd45", "direct to garment": "#7e51a1" };
@@ -249,9 +249,15 @@ function renderDates() {
 function showQuickEdits(open, focus = false) {
   byId("quick-options").hidden = !open;
   byId("quick-toggle").setAttribute("aria-expanded", String(open));
-  if (focus) byId(open ? "push-back" : "quick-toggle").focus();
+  if (focus) {
+    const target = open ? byId("quick-options").querySelector("button:enabled") : byId("quick-toggle");
+    target?.focus();
+  }
 }
-function renderButtons() {
+function stockResults() {
+  return new Map((state.stock?.orders || []).map(order => [order.orderId, order]));
+}
+function renderButtons(stock = stockResults()) {
   if (!state) return;
   const busy = state.busy || localRequest;
   const selected = state.orders.filter(order => order.selected);
@@ -259,11 +265,16 @@ function renderButtons() {
   const pendingApply = selected.some(order => order.status === "apply-pending");
   byId("scan").disabled = busy;
   byId("order-all").disabled = busy || !selected.length;
+  byId("refresh").disabled = busy || !selected.length;
+  const pushBack = byId("push-back");
+  pushBack.disabled = localRequest || !canPushBack(state);
+  pushBack.title = state.phase !== "complete" && state.draft.dates?.production ?
+    "Clear the staged Production Date to use Push Back." : "Move each selected Production Date one calendar day later, before its Due Date.";
   const quickToggle = byId("quick-toggle");
-  quickToggle.disabled = localRequest || !canPushBack(state);
-  quickToggle.title = state.phase !== "complete" && state.draft.dates?.production ?
-    "Clear the staged Production Date to use Quick Edits." : "Quick Edits";
+  quickToggle.disabled = busy || !selected.length;
   if (quickToggle.disabled) showQuickEdits(false);
+  byId("deselect-errors").disabled = busy || !selected.some(order => canDeselectOrderError(state, order, stock.get(order.orderId)));
+  byId("sort").disabled = busy;
   byId("edit").disabled = busy || !selected.length || !["scanned", "prepared"].includes(state.phase) || selected.every(order => order.status === "prepared");
   byId("apply").disabled = busy || !selected.length || !editable || !hasChanges(state.draft) || selected.some(order => order.status !== "prepared");
   byId("apply").hidden = pendingApply;
@@ -320,13 +331,15 @@ function render() {
   stockStatus.hidden = !state.stock;
   stockStatus.textContent = state.stock?.message || "";
   stockStatus.classList.toggle("error", state.stock?.phase === "review");
-  const stockOrders = new Map((state.stock?.orders || []).map(order => [order.orderId, order]));
+  const stockOrders = stockResults();
+  byId("sort").value = state.sortMode || "errors";
   const list = byId("list"); list.replaceChildren();
-  for (const order of state.orders) {
+  for (const order of sortOrderRows(state.orders, stockOrders, state.sortMode)) {
     const { orderId } = order;
     const closed = order.status === "stock-closed";
-    const row = node("div", undefined, "order-row " + (state.stock ? "stock-mode" :
-      order.status + (order.validationError ? " error" : "")));
+    const stock = stockOrders.get(orderId);
+    const row = node("div", undefined, "order-row " + (state.stock ? "stock-mode" : order.status));
+    row.classList.toggle("error", hasOrderError(order, stock));
     const check = node("input");
     check.type = "checkbox"; check.checked = order.selected;
     check.setAttribute("aria-label", "Include order " + orderId);
@@ -334,7 +347,12 @@ function render() {
     check.addEventListener("change", () => action("select", { orderId, selected: check.checked }));
     const link = closed ? node("span", "#" + orderId) : orderLink(order);
     if (!state.stock && order.duplicates.length) link.append(node("span", `${order.duplicates.length} duplicate tab${order.duplicates.length === 1 ? "" : "s"}`, "duplicate-label"));
-    const details = state.stock ? stockResult(stockOrders.get(orderId), order) : node("span", order.message);
+    let details = state.stock ? stockResult(stock, order) : node("span", order.message);
+    if (order.refreshError) {
+      const result = node("div");
+      result.append(details, node("div", `Refresh needs review. ${order.refreshError}`, "refresh-error"));
+      details = result;
+    }
     row.append(check, link, details); list.append(row);
   }
   byId("editor").hidden = !["prepared", "previewed", "applied", "review"].includes(state.phase) || !state.orders.some(order => order.snapshot && order.selected);
@@ -344,18 +362,21 @@ function render() {
     const input = byId("note-" + kind);
     if (input.value !== state.draft.notes[kind]) input.value = state.draft.notes[kind];
   }
-  renderButtons();
+  renderButtons(stockOrders);
   document.querySelector(".orders-scroll").scrollTop = scroll;
 }
 
-for (const [id, name] of Object.entries({ scan: "scan", edit: "prepare", "order-all": "order-all", expand: "expand", apply: "apply", recheck: "recheck", save: "save", cancel: "cancel", verify: "verify" })) {
+for (const [id, name] of Object.entries({ scan: "scan", edit: "prepare", "deselect-errors": "deselect-errors", expand: "expand", apply: "apply", recheck: "recheck", save: "save", cancel: "cancel", verify: "verify" })) {
   byId(id).addEventListener("click", () => action(name));
 }
+byId("sort").addEventListener("change", event => action("sort", { mode: event.target.value }));
 byId("quick-toggle").addEventListener("click", () => showQuickEdits(byId("quick-options").hidden, true));
-byId("push-back").addEventListener("click", () => {
-  showQuickEdits(false, true);
-  action("push-back");
-});
+for (const name of ["push-back", "order-all", "refresh"]) {
+  byId(name).addEventListener("click", () => {
+    showQuickEdits(false, true);
+    action(name);
+  });
+}
 document.addEventListener("click", event => {
   if (!byId("quick-edits").contains(event.target)) showQuickEdits(false);
 });

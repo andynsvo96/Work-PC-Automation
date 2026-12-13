@@ -7,7 +7,7 @@ Private Manifest V3 extension for the Automation project's CRM pages. It provide
 1. Open the dedicated CRM Chrome profile. From the Automation app, use the CRM Chrome-profile setup action if needed.
 2. Visit `chrome://extensions` in that profile and enable **Developer mode**.
 3. Choose **Load unpacked** and select this `crm-order-dark-mode-extension` folder.
-4. Pin **CRM Order Assistant** and open its toolbar popup. Use **Edit All Orders** for CRM orders in that window, or the **Dark mode** toggle at the top right for styling. The order page also provides single-order Manual Process, Cancel, Reachout, and Stock Issue controls.
+4. Pin **CRM Order Assistant** and open its toolbar popup. Use **Edit Selected** for CRM orders in that window, or the **Dark mode** toggle at the top right for styling. The order page also provides single-order Manual Process, Cancel, Reachout, and Stock Issue controls.
 
 Preferences are stored locally in that Chrome profile and survive extension reloads. Clearing Chrome extension data removes them.
 
@@ -28,9 +28,29 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## All Orders toolbar - 1.8.72
+
+Select the orders you want to work on and click **Edit Selected**. Use
+**Deselect Errors** to uncheck selected orders with errors and keep their results
+visible. The button turns red when there are selected errors you can uncheck.
+
+The **Quick Edits** arrow contains **Push Back**, **Order Stock**, and **Refresh**.
+**Refresh** reloads the checked orders' CRM tabs, including duplicates in the
+original Chrome window. Tabs with unsaved edits, open dialogs, or pending work
+stay open for review. Selections and stock results stay visible after a refresh.
+
+The sort control to the right of **Expand editor** offers **Errors first**,
+**Successful first**, and **Order number**. Errors first is the default and uses
+ascending order numbers when there are no errors. Successful first prioritizes
+confirmed stock or completed saves. The chosen sort follows the window's batch
+between the popup and expanded editor.
+
+Resolve open edits, reload CRM Order Assistant at `chrome://extensions`, and
+refresh open CRM order pages. The local Automation app can stay running.
+
 ## Close confirmed stock orders - 1.8.71
 
-**Order All Selected** unchecks each fully confirmed order and closes its
+**Quick Edits > Order Stock** unchecks each fully confirmed order and closes its
 matching CRM tabs in the original Chrome window as soon as that order finishes.
 This includes matching duplicates opened while CRM was ordering. **Stock ordered
 · Tab open** means a tab still needs attention. Hover over the result for the
@@ -39,7 +59,7 @@ order pages after resolving open edits.
 
 ## Push Back after Order All Selected - 1.8.70
 
-After **Order All Selected** finishes, use **Quick Edits > Push Back** on checked
+After **Order Stock** finishes, use **Quick Edits > Push Back** on checked
 orders whose tabs stayed open, including orders that show **No purchase plan**.
 Push Back can start a fresh date edit after **Save All** and reads the current
 dates from each order. Reload CRM Order Assistant at `chrome://extensions` and
@@ -47,7 +67,7 @@ refresh open CRM order pages after resolving any open edits.
 
 ## Push Back quick edit - 1.8.69
 
-In **All Orders editor**, use the square arrow beside **Order All Selected**
+In **All Orders editor**, use the square arrow beside **Deselect Errors**
 and choose **Push Back**. Each checked order moves one calendar day later from
 its own Production Date. Orders with missing dates or a new Production Date on
 or after their Due Date are unchecked with a reason. The quick edit uses each
@@ -67,10 +87,10 @@ and refresh open CRM order pages. The local Automation app can stay running.
 ## Order All Selected - 1.8.68
 
 In the toolbar popup or expanded editor, check the orders you want to submit
-and click **Order All Selected**. The action skips unchecked orders, including
+and choose **Quick Edits > Order Stock**. The action skips unchecked orders, including
 orders automatically unchecked after an edit error. Each row shows one stock
 status in place of its product-tab count. Hover over a result for product-tab
-details. **Edit All Orders** clears the stock messages and brings back the
+details. **Edit Selected** clears the stock messages and brings back the
 product-tab counts. Confirmed orders still close when safe.
 
 Reload CRM Order Assistant at `chrome://extensions` and refresh the open CRM
@@ -575,7 +595,7 @@ and refresh open CRM order pages. The local app can stay running.
 
 ## Bulk order dates - 1.8.20
 
-In **All Orders editor**, select the orders, click **Edit All Orders**, and
+In **All Orders editor**, select the orders, click **Edit Selected**, and
 open **Due Date** or **Production Date** under **Order dates**. The calendar
 marks current dates in amber and shows their order numbers in the day's tooltip.
 The date button turns blue and shows the selected minimum for that field. Orders
@@ -727,7 +747,7 @@ behavior, live CRM workflows, and macOS remain unverified.
 ## Stock ordering from the popup
 
 Open the toolbar popup, check the CRM orders you want to submit, and click
-**Order All Selected**. Both single- and multi-product orders are supported.
+**Quick Edits > Order Stock**. Both single- and multi-product orders are supported.
 The expanded editor uses the selection from its original Chrome window. Other
 windows, reports, and websites are excluded.
 
@@ -757,7 +777,7 @@ Submission intents and confirmations are retained in extension session storage,
 as well as the existing order-page receipts. Confirmed, unchanged stock is
 excluded even if a later click chooses a stale duplicate tab or another window.
 Newly eligible product tabs can be ordered. An explicit **No purchase plan**
-response allows a new manual **Order All Selected** request after correcting
+response allows a new manual **Order Stock** request after correcting
 the order. An interrupted or unconfirmed request still protects the affected
 design from another window submission. Check that design in CRM before retrying
 from its order page. Other eligible designs can proceed. Closing and reopening
@@ -945,7 +965,7 @@ top right, and the local-app connection status is at the top left.
    editing anything. An already-editing, loading, frozen, discarded, or ambiguous
    order is excluded with its reason. Activate sleeping tabs and finish loading,
    or resolve their existing edits, before scanning again.
-2. Click **Edit All Orders**. Each included page's enabled native **Edit Order**
+2. Click **Edit Selected**. Each included page's enabled native **Edit Order**
    action starts together. Shared edits require every included order's editor to
    be ready. Resolve an entry failure or uncheck that failed order to continue.
    A duplicate tab with unsaved edits blocks that order as well. Orders may also
@@ -1003,7 +1023,7 @@ local Automation app. Version **1.8.0** adds Chrome's **scripting** permission t
 invoke the adapter in the selected CRM document; it adds no host access and no
 page-event or local-server write channel. The editing actions do not order stock
 or send messages, and do not alter the existing single-order queued workflows.
-Use **Order All Selected** to submit eligible stock for the checked orders.
+Use **Quick Edits > Order Stock** to submit eligible stock for the checked orders.
 
 Reload **CRM Order Assistant 1.8.0** at `chrome://extensions`, accept Chrome's
 permission prompt if shown, and refresh open CRM order pages before using it.

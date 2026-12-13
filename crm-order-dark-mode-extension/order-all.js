@@ -328,14 +328,20 @@
   // Only the extension's scripting coordinator calls this adapter. No page-event
   // or local-app write channel is added. The normal per-order button stays scoped
   // to multi-product orders; the window action also supports single-product orders.
-  window.CRMOrderAllPage = { async execute(command) {
-    const attempt = { submitted: false };
-    try {
-      if (command.op === "inspect") return inspectStock(command.orderId);
-      if (command.op === "order") return await start(command, attempt);
-      throw Error("Unknown stock action.");
-    } catch (error) { return { success: false, orderId: command.orderId, notSubmitted: !attempt.submitted, message: error.message }; }
-  } };
+  window.CRMOrderAllPage = {
+    hasPendingRequest() {
+      const ctx = context();
+      return inFlight || Boolean(ctx && inventoryBusy(ctx));
+    },
+    async execute(command) {
+      const attempt = { submitted: false };
+      try {
+        if (command.op === "inspect") return inspectStock(command.orderId);
+        if (command.op === "order") return await start(command, attempt);
+        throw Error("Unknown stock action.");
+      } catch (error) { return { success: false, orderId: command.orderId, notSubmitted: !attempt.submitted, message: error.message }; }
+    }
+  };
   new MutationObserver(schedule).observe(document, { subtree: true, childList: true,
     attributes: true, attributeFilter: ["class", "disabled", "hidden", "style"] });
   window.addEventListener("hashchange", schedule);

@@ -1,4 +1,4 @@
-import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack, closedEditorStatuses, ownsUnfinishedEditor } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack, canDeselectOrderError, orderSortModes, closedEditorStatuses, ownsUnfinishedEditor } from "./all-orders-model.mjs";
 import { assertStockIdle, runWindowOrderAll } from "./window-order-all.mjs";
 import { canRefreshOrderPage } from "./order-refresh.mjs";
 
@@ -141,6 +141,8 @@ export class AllOrdersController {
             order.status = "review";
             order.message = "Interrupted; check this order's stock in CRM.";
           }
+        } else if (state.operation === "refresh") {
+          state.message = "Refresh was interrupted. Check the selected tabs before refreshing again.";
         } else {
           state.phase = "review";
           state.message = "The batch was interrupted. Review the order pages or use Check save status. No edits or saves will be repeated automatically.";
@@ -172,6 +174,12 @@ export class AllOrdersController {
     if (action === "get" || action === "editor-source") return structuredClone(state);
     if (action === "expand") return this.expand(state, message.screen);
     if (state.busy) throw Error("Wait for the current All Orders action to finish.");
+    if (action === "sort") {
+      if (!orderSortModes.includes(message.mode)) throw Error("Choose an available order sort.");
+      state.sortMode = message.mode;
+      await this.persist(state);
+      return structuredClone(state);
+    }
     if (action === "draft") {
       if (!["scanned", "prepared", "previewed"].includes(state.phase)) throw Error("Read the orders before editing the draft.");
       if (!Number.isSafeInteger(message.revision) || message.revision <= state.revision) return structuredClone(state);
@@ -183,12 +191,22 @@ export class AllOrdersController {
       await this.persist(state);
       return structuredClone(state);
     }
-    if (action === "select") {
-      const order = state.orders.find(order => order.orderId === message.orderId);
-      if (!canChangeOrderSelection(state, order, message.selected)) {
-        throw Error("Orders can only be excluded after editing starts. Resolve their native editors and scan again to include them in a new batch.");
+    if (action === "select" || action === "deselect-errors") {
+      let changed;
+      if (action === "select") {
+        const order = state.orders.find(order => order.orderId === message.orderId);
+        if (!canChangeOrderSelection(state, order, message.selected)) {
+          throw Error("Orders can only be excluded after editing starts. Resolve their native editors and scan again to include them in a new batch.");
+        }
+        changed = [order];
+      } else {
+        const stock = new Map((state.stock?.orders || []).map(order => [order.orderId, order]));
+        changed = state.orders.filter(order => canDeselectOrderError(state, order, stock.get(order.orderId)));
+        if (!changed.length) return structuredClone(state);
       }
-      order.selected = message.selected === true;
+      for (const order of changed) order.selected = action === "select" && message.selected === true;
+      const excluded = action === "select" ? `Order ${changed[0].orderId} excluded.` :
+        `${changed.length} ${changed.length === 1 ? "order" : "orders"} with errors deselected.`;
       if (state.phase !== "scanned") {
         const included = this.selected(state);
         // Only known, unsubmitted editors may continue. Interrupted or mixed
@@ -203,13 +221,13 @@ export class AllOrdersController {
         delete state.preview;
         for (const row of state.orders) delete row.preview;
         state.validationError = included.some(row => row.validationError === true);
-        state.message = `Order ${order.orderId} excluded. Its native editor is unchanged. ` +
+        state.message = `${excluded} ` +
           (!included.length ? "No orders are included." : state.phase === "review" ? "Review the remaining order errors in CRM." : "Continue with the remaining included orders.");
-      }
+      } else if (action === "deselect-errors") state.message = excluded;
       await this.persist(state);
       return structuredClone(state);
     }
-    if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all", "push-back"].includes(action)) throw Error("Unknown All Orders action.");
+    if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all", "push-back", "refresh"].includes(action)) throw Error("Unknown All Orders action.");
     const selected = this.selected(state);
     if (action !== "scan" && !selected.length) throw Error("Select at least one CRM order.");
     if (action === "order-all") {
@@ -234,17 +252,19 @@ export class AllOrdersController {
     if (action === "recheck" && !pendingApply) throw Error("No included orders are waiting for a CRM shipping check.");
     if (action === "verify" && pendingApply) throw Error("Recheck the pending edits before checking saves.");
     if (action === "save" && state.phase !== "applied") throw Error("Apply and review the changes before Save All.");
-    if (action !== "scan" && action !== "order-all") delete state.stock;
+    if (!["scan", "order-all", "refresh"].includes(action)) delete state.stock;
+    if (action !== "refresh") for (const order of state.orders) delete order.refreshError;
     state.busy = true;
     state.operation = action;
     if (action !== "order-all") state.message = ({ scan: "Reading orders in this window…", prepare: "Opening native Edit Order on the included orders…",
       preview: "Validating every order…", apply: "Applying changes to the native editors…",
       recheck: "Rechecking pending CRM shipping checks…", save: "Saving orders through CRM…",
       verify: "Checking saved orders without submitting any changes…", cancel: "Canceling unsaved edits through CRM…",
-      "push-back": "Checking which orders can move by one day…" })[action];
+      "push-back": "Checking which orders can move by one day…", refresh: "Refreshing tabs for the selected orders…" })[action];
     await this.persist(state);
     const task = Promise.resolve().then(() => this.run(state, action)).catch(error => {
       if (action === "order-all") { state.stock.phase = "review"; state.stock.message = error.message; }
+      else if (action === "refresh") state.message = error.message;
       else { state.phase = "review"; state.message = error.message; }
     }).finally(async () => {
       state.busy = false;
@@ -253,6 +273,7 @@ export class AllOrdersController {
     }).catch(error => {
       const message = `The batch needs review because its status could not be retained: ${error.message}`;
       if (action === "order-all") { state.stock.phase = "review"; state.stock.message = message; }
+      else if (action === "refresh") state.message = message;
       else { state.phase = "review"; state.message = message; }
     });
     this.running.set(state.windowId, task);
@@ -319,11 +340,15 @@ export class AllOrdersController {
   async inspectForScan(order, state) {
     try { return await this.inspect(order, state); }
     catch (error) { if (!error.frameUnavailable) throw error; }
+    return this.reloadOrderTab(order, state, "The CRM order frame is missing or ambiguous. Check for unsaved edits before refreshing this order.");
+  }
+
+  async reloadOrderTab(order, state, unsafeMessage) {
     const tab = await this.tab(order, state.windowId);
     const frames = await this.api.scripting.executeScript({ target: { tabId: order.tabId, allFrames: true },
       world: "MAIN", func: canRefreshOrderPage, args: [order.orderId, true] });
     if (!frames.some(frame => frame.frameId === 0 && frame.documentId) || frames.some(frame => frame.result !== true)) {
-      throw Error("The CRM order frame is missing or ambiguous. Check for unsaved edits before refreshing this order.");
+      throw Error(unsafeMessage);
     }
     const current = await this.tab(order, state.windowId);
     if (current.pendingUrl || current.url !== tab.url) throw Error("This order navigated while its CRM frame was being checked.");
@@ -339,6 +364,38 @@ export class AllOrdersController {
       await this.sleep(250);
     } while (Date.now() < until);
     throw Error("The CRM order frame is still missing or ambiguous after refresh. Review this order and scan again.");
+  }
+
+  async refresh(state) {
+    const tabs = await this.api.tabs.query({ windowId: state.windowId });
+    let refreshed = 0, issues = 0;
+    await Promise.all(this.selected(state).map(async order => {
+      delete order.refreshError;
+      const copies = tabs.filter(tab => tab.windowId === state.windowId && orderIdFromUrl(tab.url) === order.orderId);
+      if (!copies.length) {
+        order.refreshError = "No matching tabs remain in this window.";
+        issues++;
+        return;
+      }
+      const outcomes = await Promise.allSettled(copies.map(async ({ id: tabId }) => {
+        const primary = tabId === order.tabId;
+        const unsafe = "Check for unsaved edits, open dialogs, or pending work in CRM.";
+        if (primary && ownsUnfinishedEditor(order)) throw Error(unsafe);
+        const read = await this.reloadOrderTab(primary ? order : { orderId: order.orderId, tabId }, state, unsafe);
+        if (primary && order.status === "scanned") {
+          order.snapshot = read.snapshot;
+          order.message = productTabCount(read.snapshot);
+        }
+        refreshed++;
+      }));
+      const failures = outcomes.filter(outcome => outcome.status === "rejected");
+      if (failures.length) {
+        issues += failures.length;
+        order.refreshError = failures[0].reason.message;
+      }
+    }));
+    state.message = `Refreshed ${refreshed} ${refreshed === 1 ? "tab" : "tabs"}.` +
+      (issues ? ` ${issues} ${issues === 1 ? "refresh needs" : "refreshes need"} review.` : "");
   }
 
   async assertClosedEditors(state) {
@@ -381,7 +438,7 @@ export class AllOrdersController {
       } catch (error) { order.status = "error"; order.selected = false; order.message = error.message; }
     }));
     state.phase = "scanned";
-    state.message = `${state.orders.length} unique CRM order${state.orders.length === 1 ? "" : "s"} found in this window. Choose orders, then Edit All Orders.`;
+    state.message = `${state.orders.length} unique CRM order${state.orders.length === 1 ? "" : "s"} found in this window. Choose orders, then Edit Selected.`;
   }
 
   async validate(state, draft = state.draft) {
@@ -580,6 +637,7 @@ export class AllOrdersController {
 
   async run(state, action, includedBefore = this.selected(state).length) {
     if (action === "order-all") return runWindowOrderAll(this, state);
+    if (action === "refresh") return this.refresh(state);
     if (action === "scan") return this.scan(state);
     if (action === "prepare") return this.prepare(state);
     if (action === "push-back") return this.pushBack(state);

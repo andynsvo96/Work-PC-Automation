@@ -2,8 +2,9 @@
 export function canRefreshOrderPage(expectedOrderId, recoveringFrame = false) {
   const route = `${location.pathname || ""}${location.hash || ""}`.match(/\/order\/(\d{7})\b/);
   if (!recoveringFrame && (!route || route[1] !== expectedOrderId)) return false;
-  if (recoveringFrame && route?.[1] === expectedOrderId &&
-      [`crm-order-process-active:${expectedOrderId}`, `crm-order-all-request:${expectedOrderId}`].some(key => sessionStorage.getItem(key))) return false;
+  if (recoveringFrame && (window.CRMOrderAllPage?.hasPendingRequest?.() ||
+      (route?.[1] === expectedOrderId && [`crm-order-process-active:${expectedOrderId}`,
+        `crm-order-all-request:${expectedOrderId}`].some(key => sessionStorage.getItem(key))))) return false;
   const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
   if ([...document.querySelectorAll('.modal, [role="dialog"], .ngdialog-content, [role="alertdialog"], .modal-dialog, .modal-content')].some(visible)) return false;
   if (window.__crmAllTabsHasPendingChanges?.()) return false;

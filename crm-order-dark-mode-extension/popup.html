@@ -57,18 +57,25 @@
       <p id="orders-status" role="status" aria-live="polite">Reading this window…</p>
       <div class="orders-toolbar">
         <button id="orders-scan" type="button">Scan this window</button>
-        <button id="orders-edit" class="primary" type="button" disabled>Edit All Orders</button>
-        <div class="orders-stock-actions">
-          <button id="orders-order-all" class="stock-action" type="button" disabled title="Order eligible stock for checked orders in this window. Orders in Edit Order are skipped.">Order All Selected</button>
-          <div id="orders-quick-edits" class="orders-quick-edits">
-            <button id="orders-quick-toggle" type="button" title="Quick Edits" aria-label="Quick Edits" aria-expanded="false" aria-controls="orders-quick-options" disabled></button>
-            <div id="orders-quick-options" class="orders-quick-options" hidden>
-              <button id="orders-push-back" type="button" title="Move each selected Production Date one calendar day later, before its Due Date.">Push Back</button>
-            </div>
+        <button id="orders-edit" class="primary" type="button" disabled>Edit Selected</button>
+        <button id="orders-deselect-errors" type="button" disabled>Deselect Errors</button>
+        <div id="orders-quick-edits" class="orders-quick-edits">
+          <button id="orders-quick-toggle" type="button" title="Quick Edits" aria-label="Quick Edits" aria-expanded="false" aria-controls="orders-quick-options" disabled></button>
+          <div id="orders-quick-options" class="orders-quick-options" hidden>
+            <button id="orders-push-back" type="button" title="Move each selected Production Date one calendar day later, before its Due Date.">Push Back</button>
+            <button id="orders-order-all" type="button" title="Order eligible stock for checked orders in this window. Orders in Edit Order are skipped.">Order Stock</button>
+            <button id="orders-refresh" type="button" title="Refresh the tabs for checked orders in this window when safe.">Refresh</button>
           </div>
         </div>
         <span id="orders-count"></span>
-        <button id="orders-expand" type="button" title="Open a taller, resizable editor for these same orders">Expand editor</button>
+        <div class="orders-view-actions">
+          <button id="orders-expand" type="button" title="Open a taller, resizable editor for these same orders">Expand editor</button>
+          <select id="orders-sort" aria-label="Sort orders" title="Sort orders" disabled>
+            <option value="errors">Errors first</option>
+            <option value="successful">Successful first</option>
+            <option value="number">Order number</option>
+          </select>
+        </div>
       </div>
       <div class="orders-scroll">
         <p id="orders-stock-status" role="status" aria-live="polite" hidden></p>

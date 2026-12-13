@@ -44,6 +44,15 @@ test("refresh guard defers for native dialogs and staged All Tabs edits", () => 
   assert.equal(fixture.safe(), false);
 });
 
+test("popup refresh leaves an in-flight native stock request alone", () => {
+  const fixture = page();
+  fixture.context.sessionStorage = { getItem: () => null };
+  fixture.context.window.CRMOrderAllPage = { hasPendingRequest: () => true };
+  assert.equal(fixture.context.canRefresh("1000001", true), false);
+  fixture.context.window.CRMOrderAllPage.hasPendingRequest = () => false;
+  assert.equal(fixture.context.canRefresh("1000001", true), true);
+});
+
 const source = await readFile(new URL("../crm-order-dark-mode-extension/content.js", import.meta.url), "utf8");
 const refreshFunction = source.slice(source.indexOf("function refreshOrderAfterProcessorCompletion("),
   source.indexOf("\nfunction setOrderProcessorResult("));

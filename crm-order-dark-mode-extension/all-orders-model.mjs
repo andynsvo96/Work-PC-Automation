@@ -4,6 +4,7 @@ export const SESSION_PREFIX = "crm-all-orders:";
 export const noteKinds = ["sales", "production", "art"];
 export const dateLabels = { due: "Due Date", production: "Production Date" };
 export const closedEditorStatuses = ["saved", "verified", "canceled", "skipped", "stock-closed"];
+export const orderSortModes = ["errors", "successful", "number"];
 export const ownsUnfinishedEditor = order => Boolean(order.original || order.expected) && !closedEditorStatuses.includes(order.status);
 export const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
 export const key = value => clean(value).toLowerCase();
@@ -65,7 +66,27 @@ export function canPushBack(state) {
 export function canChangeOrderSelection(state, order, selected) {
   if (state.busy || !order || order.status === "stock-closed") return false;
   return state.phase === "scanned" || (order.selected && selected === false &&
-    ["prepared", "previewed", "applied", "review"].includes(state.phase));
+    ["prepared", "previewed", "applied", "review", "complete"].includes(state.phase));
+}
+
+export function hasOrderError(order, stock) {
+  return order.validationError === true || Boolean(order.refreshError) ||
+    ["error", "review"].includes(order.status) || stock?.status === "review";
+}
+
+export function canDeselectOrderError(state, order, stock) {
+  return order.selected && hasOrderError(order, stock) && canChangeOrderSelection(state, order, false);
+}
+
+export function sortOrderRows(orders, stockOrders, mode = "errors") {
+  const priority = order => {
+    const stock = stockOrders.get(order.orderId);
+    if (mode === "errors") return Number(hasOrderError(order, stock));
+    if (mode === "successful") return Number(!hasOrderError(order, stock) &&
+      (stock ? stock.status === "confirmed" : ["saved", "verified"].includes(order.status)));
+    return 0;
+  };
+  return [...orders].sort((a, b) => priority(b) - priority(a) || Number(a.orderId) - Number(b.orderId));
 }
 
 export function editorGroups(orders) {

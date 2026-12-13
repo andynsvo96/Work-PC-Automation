@@ -150,6 +150,40 @@ test("only exact CRM order routes, including embedded routes, are eligible", () 
   }
 });
 
+test("Refresh reloads only safe tabs for selected orders in the source window", async () => {
+  const f = fixture();
+  await f.run("scan");
+  await f.request("select", { orderId: "1000002", selected: false });
+  await f.draft();
+  // Include a late duplicate, but leave a duplicate in another window alone.
+  f.pages.set(6, { ...f.pages.get(4), id: 6, doc: "doc-6", unsafeReload: true });
+  f.pages.set(7, { ...f.pages.get(4), id: 7, doc: "doc-7", windowId: 22 });
+  const state = await f.run("refresh");
+  assert.deepEqual(f.events.filter(([event]) => event === "reload"), [["reload", 1], ["reload", 4]]);
+  assert.match(state.message, /Refreshed 2 tabs\. 1 refresh needs review/);
+  assert.match(state.orders[0].refreshError, /unsaved edits/);
+  assert.equal(state.phase, "scanned");
+  assert.equal(state.draft.notes.sales, "Shared note");
+  assert.deepEqual(state.orders.map(order => order.selected), [true, false]);
+  const deselected = await f.request("deselect-errors");
+  assert.ok(deselected.orders.every(order => !order.selected));
+  assert.match(deselected.orders[0].refreshError, /unsaved edits/);
+  await assert.rejects(f.request("refresh"), /Select at least one CRM order/);
+});
+
+test("Deselect Errors preserves the remaining native editor and its draft", async () => {
+  const f = fixture();
+  await f.run("scan");
+  f.pages.get(2).failBegin = true;
+  await f.run("prepare");
+  await f.draft();
+  const after = await f.request("deselect-errors");
+  assert.deepEqual(after.orders.map(({ selected, status }) => [selected, status]), [[true, "prepared"], [false, "error"]]);
+  assert.equal(after.draft.notes.sales, "Shared note");
+  assert.equal(f.pages.get(1).editMode, true);
+  assert.equal((await f.run("apply")).phase, "applied");
+});
+
 test("only the extension popup may issue commands, including read commands", async () => {
   const f = fixture();
   for (const sender of [{}, { ...f.sender, tab: { id: 1 } }, { ...f.sender, url: CRM_ORIGIN + "/order/1000001" }, { ...f.sender, id: "other" }]) {

@@ -285,8 +285,8 @@ and refresh the order page.
   Each background order tab closes as soon as its skip or submission handling
   finishes. New worker runs load the change.
 
-- **Order All Selected:** In CRM Order Assistant **1.8.68**, the toolbar-popup
-  button orders eligible stock for checked orders in the source Chrome window,
+- **Order Stock:** In the CRM Order Assistant toolbar popup, **Quick Edits > Order Stock**
+  orders eligible stock for checked orders in the source Chrome window,
   including single-product orders. Orders in Edit Order, including editing
   duplicate tabs, are skipped. Each row shows one stock result in place of
   its product-tab count until you start editing. Fully confirmed order tabs
@@ -297,6 +297,15 @@ and refresh the order page.
   Reload the extension at `chrome://extensions` and refresh open CRM pages.
   The local app can stay running. See the
   [stock ordering guide](crm-order-dark-mode-extension/README.md#stock-ordering-from-the-popup).
+
+- **All Orders toolbar:** CRM Order Assistant **1.8.72** puts **Order Stock** and
+  **Refresh** in **Quick Edits**. **Refresh** reloads the checked CRM tabs in the
+  original Chrome window when safe. Use **Edit Selected** to edit the checked
+  orders and **Deselect Errors** to uncheck orders with errors. Sort by **Errors
+  first** (default), **Successful first**, or **Order number** next to **Expand
+  editor**. Resolve open edits, reload the extension at `chrome://extensions`,
+  and refresh open CRM order pages. The local app can stay running. See the
+  [All Orders toolbar guide](crm-order-dark-mode-extension/README.md#all-orders-toolbar---1872).
 
 - **Parallel single-order Queue:** compatible live orders submitted one at a time can
   start immediately in free worker slots, up to the existing **1–8 worker**
@@ -335,7 +344,7 @@ and refresh the order page.
 
 - **Popup header cleanup:** CRM Order Assistant **1.8.1** places the dark-mode toggle at the top right and the local-app bridge status at the top left. The separate extension title, window badge, and Extension settings section are removed. Reload the extension at `chrome://extensions` and refresh open CRM pages; no app restart is needed.
 
-- **All Orders popup editor:** CRM Order Assistant **1.8.3** opens an All Tabs-style editor from the extension icon for CRM orders in that Chrome window only. Select orders, use **Edit All Orders**, change print-area locations/methods or add/remove areas, and optionally append Sales, Production, and Art notes. Single-tab and multi-tab orders are included; existing note history cannot be edited or removed. **Apply changes** validates and updates the native editors, and **Save All** starts their native Save Order actions together without refreshing any tabs. Inspect the actual orders for confirmation; failed saves retain their editors. Popup drafts survive closing/reopening; interrupted work stops for review without automatic resubmission. The feature uses native CRM functions and requires no local app, Selenium worker, or queue. Reload the extension at `chrome://extensions` and reopen its popup; no app restart is needed. See the [All Orders guide](crm-order-dark-mode-extension/README.md#all-orders-popup-editor---180).
+- **All Orders popup editor:** CRM Order Assistant opens an All Tabs-style editor from the extension icon for CRM orders in that Chrome window only. Select orders, use **Edit Selected**, change print-area locations/methods or add/remove areas, and optionally append Sales, Production, and Art notes. Single-tab and multi-tab orders are included; existing note history cannot be edited or removed. **Apply changes** validates and updates the native editors, and **Save All** starts their native Save Order actions together without refreshing any tabs. Inspect the actual orders for confirmation; failed saves retain their editors. Popup drafts survive closing/reopening; interrupted work stops for review without automatic resubmission. The feature uses native CRM functions and requires no local app, Selenium worker, or queue. Reload the extension at `chrome://extensions` and reopen its popup; no app restart is needed. See the [All Orders guide](crm-order-dark-mode-extension/README.md#all-orders-popup-editor---180).
 
 - **All Tabs print-area title colors:** CRM Order Assistant **1.7.29** uses CRM's exact native title colors for HD Digital (pink), Screen Printing (blue), Embroidery (green), and Direct To Garment (purple). Colors follow staged method selections and new areas in both light and dark mode; other methods and rows keeping mixed methods stay uncolored. Reload the extension at `chrome://extensions` and refresh open CRM order pages; no local app restart is needed. See the [title color guide](crm-order-dark-mode-extension/README.md#all-tabs-print-area-title-colors---1729).
 
