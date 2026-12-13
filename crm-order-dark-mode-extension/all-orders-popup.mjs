@@ -1,4 +1,4 @@
-import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, dateLabels, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, CRM_ORIGIN, noteKinds, dateLabels, emptyDraft, editorGroups, commonChoices, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack } from "./all-orders-model.mjs";
 
 const byId = id => document.getElementById("orders-" + id);
 const colors = { "hd digital": "#ff5686", "screen printing": "#5bbad3", embroidery: "#69bd45", "direct to garment": "#7e51a1" };
@@ -155,6 +155,7 @@ function currentDates(orders, kind) {
 }
 function setDate(kind, date) {
   state.draft.dates ||= {};
+  if (kind === "production") delete state.draft.pushBack;
   if (date) state.draft.dates[kind] = date;
   else delete state.draft.dates[kind];
   openDate = undefined;
@@ -167,19 +168,20 @@ function renderDates() {
   const orders = state.orders.filter(order => order.selected);
   const editable = orders.length && orders.every(order => order.status === "prepared") &&
     ["prepared", "previewed"].includes(state.phase) && !state.busy && !localRequest;
-  if (!editable || state.draft.dates?.[openDate]) openDate = undefined;
+  if (!editable || state.draft.dates?.[openDate] || (openDate === "production" && state.draft.pushBack)) openDate = undefined;
   for (const [kind, label] of Object.entries(dateLabels)) {
     const current = currentDates(orders, kind);
     const draft = state.draft.dates?.[kind];
+    const pushBack = kind === "production" && state.draft.pushBack;
     const trigger = byId("date-" + kind);
     const [common] = current.keys();
     const allMatch = common && current.get(common).length === orders.length;
-    const value = draft ? "Minimum " + displayDate.format(dateAt(draft)) : allMatch ? displayDate.format(dateAt(common)) :
+    const value = pushBack ? "+1 day" : draft ? "Minimum " + displayDate.format(dateAt(draft)) : allMatch ? displayDate.format(dateAt(common)) :
       current.size ? "Mixed dates" : "No current date";
     trigger.textContent = label + " · " + value;
-    trigger.classList.toggle("new-date", Boolean(draft));
+    trigger.classList.toggle("new-date", Boolean(draft || pushBack));
     trigger.disabled = !editable;
-    trigger.title = editable ? (draft ? `Clear staged ${label}` : `Open ${label} calendar`) : "";
+    trigger.title = editable ? (draft || pushBack ? `Clear staged ${label}` : `Open ${label} calendar`) : "";
     trigger.setAttribute("aria-expanded", String(openDate === kind));
   }
   const calendar = byId("date-calendar");
@@ -244,6 +246,11 @@ function renderDates() {
   calendar.append(heading, days, legend);
   if (focused) [...calendar.querySelectorAll("button")].find(button => button.dataset.calendarKey === focused)?.focus({ preventScroll: true });
 }
+function showQuickEdits(open, focus = false) {
+  byId("quick-options").hidden = !open;
+  byId("quick-toggle").setAttribute("aria-expanded", String(open));
+  if (focus) byId(open ? "push-back" : "quick-toggle").focus();
+}
 function renderButtons() {
   if (!state) return;
   const busy = state.busy || localRequest;
@@ -252,6 +259,10 @@ function renderButtons() {
   const pendingApply = selected.some(order => order.status === "apply-pending");
   byId("scan").disabled = busy;
   byId("order-all").disabled = busy || !selected.length;
+  const quickToggle = byId("quick-toggle");
+  quickToggle.disabled = localRequest || !canPushBack(state);
+  quickToggle.title = state.draft.dates?.production ? "Clear the staged Production Date to use Quick Edits." : "Quick Edits";
+  if (quickToggle.disabled) showQuickEdits(false);
   byId("edit").disabled = busy || !selected.length || !["scanned", "prepared"].includes(state.phase) || selected.every(order => order.status === "prepared");
   byId("apply").disabled = busy || !selected.length || !editable || !hasChanges(state.draft) || selected.some(order => order.status !== "prepared");
   byId("apply").hidden = pendingApply;
@@ -338,13 +349,26 @@ function render() {
 for (const [id, name] of Object.entries({ scan: "scan", edit: "prepare", "order-all": "order-all", expand: "expand", apply: "apply", recheck: "recheck", save: "save", cancel: "cancel", verify: "verify" })) {
   byId(id).addEventListener("click", () => action(name));
 }
+byId("quick-toggle").addEventListener("click", () => showQuickEdits(byId("quick-options").hidden, true));
+byId("push-back").addEventListener("click", () => {
+  showQuickEdits(false, true);
+  action("push-back");
+});
+document.addEventListener("click", event => {
+  if (!byId("quick-edits").contains(event.target)) showQuickEdits(false);
+});
+byId("quick-edits").addEventListener("keydown", event => {
+  if (event.key !== "Escape" || byId("quick-options").hidden) return;
+  event.preventDefault();
+  showQuickEdits(false, true);
+});
 byId("add").addEventListener("click", () => {
   state.draft.additions.push({ location: "", method: "" }); persistDraft(); renderAreas(); renderButtons();
 });
 byId("discard").addEventListener("click", () => { state.draft = emptyDraft(); persistDraft(); render(); });
 for (const kind of Object.keys(dateLabels)) {
   byId("date-" + kind).addEventListener("click", () => {
-    if (state.draft.dates?.[kind]) {
+    if (state.draft.dates?.[kind] || (kind === "production" && state.draft.pushBack)) {
       setDate(kind, "");
       return;
     }

@@ -28,6 +28,25 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
+## Push Back quick edit - 1.8.69
+
+In **All Orders editor**, use the square arrow beside **Order All Selected**
+and choose **Push Back**. Each checked order moves one calendar day later from
+its own Production Date. Orders with missing dates or a new Production Date on
+or after their Due Date are unchecked with a reason. The quick edit uses each
+order's current Due Date as its cutoff and keeps that date in place.
+
+From the scanned list, Push Back opens the eligible orders, applies the new
+dates, and saves after CRM's shipping checks. If the orders are already in
+**Edit Order**, use **Save All** after reviewing the new dates. When other shared
+edits are pending, use **Apply changes** to apply them together. Clear any staged
+Production Date from the calendar before switching to Push Back. If CRM asks
+for review or needs more time to check shipping, use the listed order status
+and the editor's regular **Recheck orders** and **Save All** controls.
+
+After resolving open edits, reload CRM Order Assistant at `chrome://extensions`
+and refresh open CRM order pages. The local Automation app can stay running.
+
 ## Order All Selected - 1.8.68
 
 In the toolbar popup or expanded editor, check the orders you want to submit

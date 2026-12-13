@@ -44,13 +44,20 @@ export function normalizeDraft(value = {}) {
     if (!parsed || !Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) throw Error(`Choose a valid ${label}.`);
     draft.dates[kind] = date;
   }
+  if (value.pushBack === true && !draft.dates.production) draft.pushBack = true;
   return draft;
 }
 
 export function hasChanges(draft) {
   return Object.values(draft.changes).some(change => change.location || change.method || change.remove) ||
     draft.additions.length > 0 || noteKinds.some(kind => draft.notes[kind].trim()) ||
-    Object.keys(dateLabels).some(kind => draft.dates?.[kind]);
+    draft.pushBack === true || Object.keys(dateLabels).some(kind => draft.dates?.[kind]);
+}
+
+export function canPushBack(state) {
+  const selected = state.orders.filter(order => order.selected);
+  return !state.busy && selected.length > 0 && !state.draft.dates?.production && !state.draft.pushBack &&
+    (state.phase === "scanned" || (["prepared", "previewed"].includes(state.phase) && selected.every(order => order.status === "prepared")));
 }
 
 export function canChangeOrderSelection(state, order, selected) {

@@ -1,4 +1,4 @@
-import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection, closedEditorStatuses, ownsUnfinishedEditor } from "./all-orders-model.mjs";
+import { SESSION_PREFIX, emptyDraft, normalizeDraft, hasChanges, orderIdFromUrl, canChangeOrderSelection, canPushBack, closedEditorStatuses, ownsUnfinishedEditor } from "./all-orders-model.mjs";
 import { assertStockIdle, runWindowOrderAll } from "./window-order-all.mjs";
 import { canRefreshOrderPage } from "./order-refresh.mjs";
 
@@ -11,6 +11,32 @@ const pendingBatchMessage = "Some saves are still unconfirmed. Select Check save
 
 function productTabCount(snapshot) {
   return `${snapshot.tabCount} product tab${snapshot.tabCount === 1 ? "" : "s"}`;
+}
+
+function nextProductionDate(snapshot) {
+  const { production, due } = snapshot?.dates || {};
+  if (!production || !due) throw Error("Push Back skipped. A readable Production Date and Due Date are required.");
+  const next = new Date(production + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  const target = next.toISOString().split("T")[0];
+  if (next >= new Date(due + "T00:00:00Z")) throw Error(`Push Back skipped. Production Date ${target} must be before Due Date ${due}.`);
+  return target;
+}
+
+function draftForOrder(draft, order) {
+  if (!draft.pushBack) return draft;
+  return { ...draft, dates: { ...draft.dates, production: nextProductionDate(order.snapshot) } };
+}
+
+function excludeOrder(order, error) {
+  order.selected = false;
+  order.validationError = true;
+  order.message = error.message;
+  delete order.preview;
+}
+
+function uncheckedMessage(count) {
+  return count ? ` ${count} order${count === 1 ? " was" : "s were"} unchecked for review.` : "";
 }
 
 function savePhase(orders) {
@@ -183,7 +209,7 @@ export class AllOrdersController {
       await this.persist(state);
       return structuredClone(state);
     }
-    if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all"].includes(action)) throw Error("Unknown All Orders action.");
+    if (!["scan", "prepare", "preview", "apply", "recheck", "save", "verify", "cancel", "order-all", "push-back"].includes(action)) throw Error("Unknown All Orders action.");
     const selected = this.selected(state);
     if (action !== "scan" && !selected.length) throw Error("Select at least one CRM order.");
     if (action === "order-all") {
@@ -191,8 +217,13 @@ export class AllOrdersController {
       state.stock = { id: this.id(), phase: "ordering", message: "Reading stock on selected orders…",
         orders: selected.map(({ orderId, tabId }) => ({ orderId, tabId, duplicates: [], status: "reading", message: "Checking stock…", targets: [] })) };
     }
-    if (action === "prepare") {
-      if (!["scanned", "prepared"].includes(state.phase)) throw Error("Scan this window before entering Edit Order.");
+    if (action === "prepare" && !["scanned", "prepared"].includes(state.phase)) {
+      throw Error("Scan this window before entering Edit Order.");
+    }
+    if (action === "push-back" && !canPushBack(state)) {
+      throw Error("Push Back needs selected orders and an unstaged Production Date. Resolve any pending edits first.");
+    }
+    if (action === "prepare" || action === "push-back") {
       await assertStockIdle(this, state);
       await this.checkOtherBatches(state);
       state.batchId ||= this.id();
@@ -209,7 +240,8 @@ export class AllOrdersController {
     if (action !== "order-all") state.message = ({ scan: "Reading orders in this window…", prepare: "Opening native Edit Order on the included orders…",
       preview: "Validating every order…", apply: "Applying changes to the native editors…",
       recheck: "Rechecking pending CRM shipping checks…", save: "Saving orders through CRM…",
-      verify: "Checking saved orders without submitting any changes…", cancel: "Canceling unsaved edits through CRM…" })[action];
+      verify: "Checking saved orders without submitting any changes…", cancel: "Canceling unsaved edits through CRM…",
+      "push-back": "Checking which orders can move by one day…" })[action];
     await this.persist(state);
     const task = Promise.resolve().then(() => this.run(state, action)).catch(error => {
       if (action === "order-all") { state.stock.phase = "review"; state.stock.message = error.message; }
@@ -352,21 +384,23 @@ export class AllOrdersController {
     state.message = `${state.orders.length} unique CRM order${state.orders.length === 1 ? "" : "s"} found in this window. Choose orders, then Edit All Orders.`;
   }
 
-  async validate(state) {
+  async validate(state, draft = state.draft) {
     await Promise.all(this.selected(state).map(async order => {
       try {
         if (order.status !== "prepared") throw Error("This order has not entered Edit Order successfully.");
-        const result = await this.execute(order, state, { op: "preview", draft: state.draft });
+        const nativeDraft = draftForOrder(draft, order);
+        const result = await this.execute(order, state, { op: "preview", draft: nativeDraft });
         order.preview = result.summary;
         delete order.validationError;
+        if (draft.pushBack) {
+          order.message = `Production Date will move to ${nativeDraft.dates.production}.`;
+          return;
+        }
         order.message = `${result.summary.changed} area change${result.summary.changed === 1 ? "" : "s"}, ${result.summary.added} additions, ${result.summary.removed} removals; tabs ${result.summary.tabs.join(", ") || "unchanged"}; ${result.summary.notes.length} new note categories.`;
         if (result.summary.dates?.length) order.message += " Changing " + result.summary.dates.join(" and ") + ".";
         if (result.skipSave) order.message = "No changes needed for this order.";
       } catch (error) {
-        order.selected = false;
-        order.validationError = true;
-        order.message = error.message;
-        delete order.preview;
+        excludeOrder(order, error);
       }
     }));
   }
@@ -401,7 +435,8 @@ export class AllOrdersController {
       order.message = pendingSaveMessage;
     } else {
       order.status = "saved";
-      order.message = "Native Save Order completed. Inspect the order page.";
+      order.message = state.draft.pushBack ? `Production Date saved as ${order.expected.dates.production}.` :
+        "Native Save Order completed. Inspect the order page.";
     }
   }
 
@@ -433,7 +468,7 @@ export class AllOrdersController {
   async applyOrder(order, state, recheck = false) {
     try {
       const result = recheck ? await this.execute(order, state, { op: "apply-status" }) :
-        await this.waitForNativeStatus(order, state, { op: "apply", draft: state.draft });
+        await this.waitForNativeStatus(order, state, { op: "apply", draft: draftForOrder(state.draft, order) });
       if (result.pending) {
         order.status = "apply-pending";
         order.message = pendingApplyMessage;
@@ -443,7 +478,8 @@ export class AllOrdersController {
         order.status = "applied";
         order.message = order.skipSave ? "No changes needed. This order will be skipped." :
           result.dateWarning ? "Dates applied. Review this order's CRM date or shipping dialog before Save All." :
-          "Applied to the native editor; not saved yet.";
+          state.draft.pushBack ? `Production Date ${result.expected.dates.production} is ready for Save All.` :
+            "Applied to the native editor; not saved yet.";
       }
     } catch (error) {
       order.status = "review";
@@ -455,7 +491,7 @@ export class AllOrdersController {
 
   finishApplying(state, excluded) {
     const orders = this.selected(state);
-    const exclusions = excluded ? ` ${excluded} order${excluded === 1 ? " was" : "s were"} unchecked for review.` : "";
+    const exclusions = uncheckedMessage(excluded);
     if (orders.some(order => order.status === "apply-pending")) {
       state.phase = "review";
       state.message = "Some shipping checks are still pending. Select Recheck orders to see the latest results." + exclusions;
@@ -469,36 +505,75 @@ export class AllOrdersController {
     }
   }
 
-  async run(state, action) {
-    if (action === "order-all") return runWindowOrderAll(this, state);
-    if (action === "scan") return this.scan(state);
-    let orders = this.selected(state);
-    if (action === "prepare") {
-      await Promise.all(orders.map(async order => {
-        if (order.status === "prepared") return;
-        try {
-          const read = await this.inspect(order, state);
-          if (read.editMode || read.busy || read.pending) throw Error("This order is already editing or busy.");
-          for (const tabId of order.duplicates) {
-            const duplicate = await this.inspect({ ...order, tabId }, state);
-            if (duplicate.editMode || duplicate.busy || duplicate.pending) throw Error("A duplicate tab for this order has unsaved edits. Resolve it first.");
-          }
-          order.status = "entering";
-          await this.persist(state);
-          const result = await this.execute(order, state, { op: "begin" });
-          order.snapshot = result.snapshot;
-          order.original = result.original;
-          order.status = "prepared";
-          order.message = productTabCount(result.snapshot);
-        } catch (error) { order.status = "error"; order.message = error.message; }
-      }));
-      state.phase = "prepared";
-      state.message = orders.every(order => order.status === "prepared") ? "All included orders are in Edit Order. Choose your shared edits." :
-        "Some orders could not enter Edit Order. Resolve them or uncheck the failed orders before applying changes.";
+  async prepare(state, pushBack = false) {
+    const orders = this.selected(state);
+    await Promise.all(orders.map(async order => {
+      if (order.status === "prepared") return;
+      try {
+        const read = await this.inspect(order, state);
+        if (read.editMode || read.busy || read.pending) throw Error("This order is already editing or busy.");
+        if (pushBack) {
+          try { nextProductionDate(read.snapshot); }
+          catch (error) { excludeOrder(order, error); return; }
+        }
+        for (const tabId of order.duplicates) {
+          const duplicate = await this.inspect({ ...order, tabId }, state);
+          if (duplicate.editMode || duplicate.busy || duplicate.pending) throw Error("A duplicate tab for this order has unsaved edits. Resolve it first.");
+        }
+        order.status = "entering";
+        await this.persist(state);
+        const result = await this.execute(order, state, { op: "begin" });
+        order.snapshot = result.snapshot;
+        order.original = result.original;
+        order.status = "prepared";
+        order.message = productTabCount(result.snapshot);
+        delete order.validationError;
+      } catch (error) { order.status = "error"; order.message = error.message; }
+    }));
+    state.phase = "prepared";
+    state.message = orders.every(order => !order.selected || order.status === "prepared") ? "All included orders are in Edit Order. Choose your shared edits." :
+      "Some orders could not enter Edit Order. Resolve them or uncheck the failed orders before applying changes.";
+  }
+
+  async pushBack(state) {
+    const fromScan = state.phase === "scanned";
+    const includedBefore = this.selected(state).length;
+    if (fromScan) {
+      await this.prepare(state, true);
+      if (!this.selected(state).length) {
+        state.phase = "scanned";
+        delete state.batchId;
+        state.message = "Push Back skipped every selected order. See the order rows for details.";
+        return;
+      }
+    }
+    const hasSharedEdits = hasChanges(state.draft);
+    state.draft.pushBack = true;
+    state.revision++;
+    delete state.preview;
+    if (hasSharedEdits) {
+      await this.validate(state, { ...emptyDraft(), pushBack: true });
+      const remaining = this.selected(state).length;
+      state.phase = remaining ? "prepared" : "review";
+      state.message = (remaining ? "Push Back staged. Select Apply changes to apply it with your pending edits." :
+        "Push Back skipped every selected order. See the order rows for details.") + uncheckedMessage(includedBefore - remaining);
       return;
     }
+    await this.run(state, "apply", includedBefore);
+    if (fromScan && state.phase === "applied") {
+      state.message = "Saving updated Production Dates through CRM…";
+      await this.run(state, "save");
+      state.message += uncheckedMessage(includedBefore - this.selected(state).length);
+    }
+  }
+
+  async run(state, action, includedBefore = this.selected(state).length) {
+    if (action === "order-all") return runWindowOrderAll(this, state);
+    if (action === "scan") return this.scan(state);
+    if (action === "prepare") return this.prepare(state);
+    if (action === "push-back") return this.pushBack(state);
+    let orders = this.selected(state);
     if (action === "preview" || action === "apply") {
-      const includedBefore = orders.length;
       await this.validate(state);
       orders = this.selected(state);
       const excluded = includedBefore - orders.length;
@@ -514,7 +589,7 @@ export class AllOrdersController {
           "Every included order validates. Review the affected orders and tabs, then Apply changes.";
         return;
       }
-      if (state.draft.dates?.due || state.draft.dates?.production) {
+      if (state.draft.pushBack || state.draft.dates?.due || state.draft.dates?.production) {
         // Record every intent before starting native edits. A production date
         // can trigger a shipping-method check, including when restored after a due date change.
         for (const order of orders) order.status = "applying";

@@ -46,6 +46,13 @@ p { margin: 0; }
 #orders-status { min-height: 18px; margin-bottom: 9px; color: #bdcfdf; font-size: 12px; line-height: 1.4; }
 #orders-status.error { color: #ffaaa4; }
 .orders-toolbar { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid #3f454c; }
+.orders-stock-actions { display: flex; align-items: center; gap: 8px; }
+.orders-quick-edits { position: relative; }
+#orders-quick-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+#orders-quick-toggle::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+#orders-quick-toggle[aria-expanded="true"] { background: #404c58; }
+.orders-quick-options { position: absolute; z-index: 10; top: calc(100% + 4px); right: 0; min-width: 120px; padding: 4px; border: 1px solid #555f69; border-radius: 4px; background: #252c33; box-shadow: 0 4px 12px #0006; }
+.orders-quick-options button { width: 100%; text-align: left; white-space: nowrap; border-color: transparent; background: transparent; }
 #orders-count { margin-left: auto; color: #aab9c8; font-size: 12px; }
 button { border: 1px solid #555f69; background: #30363c; color: #eef3f8; border-radius: 4px; padding: 7px 10px; cursor: pointer; font: 12px "Segoe UI", system-ui, sans-serif; }
 button:hover:enabled:not([aria-disabled="true"]) { background: #404c58; }

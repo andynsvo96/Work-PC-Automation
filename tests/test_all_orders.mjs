@@ -92,12 +92,13 @@ function fixture(options = {}) {
       }
       if (command.op === "preview") {
         if (page.failPreview) throw Error("Duplicate Front-Left Chest on tabs 2");
+        page.previewedDraft = command.draft;
         result = { success: true, summary: { changed: 1, added: 0, removed: 0, tabs: [1], notes: Object.keys(command.draft.notes).filter(kind => command.draft.notes[kind]) } };
       }
       if (command.op === "apply") {
         if (page.failApply) throw Error("CRM rejected the change");
         page.applied = true;
-        page.expected = { orderId: page.orderId, notes: command.draft.notes };
+        page.expected = { orderId: page.orderId, notes: command.draft.notes, dates: command.draft.dates };
       }
       if (command.op === "apply" || command.op === "apply-status") {
         result = page.shippingPending ? { success: true, pending: true } : { success: true, expected: page.expected };
@@ -177,6 +178,75 @@ test("one action enters the native editors in parallel and waits for every respo
   assert.equal((await f.request("get")).busy, true);
   finish(); await f.controller.running.get(11);
   assert.ok((await f.request("get")).orders.every(order => order.status === "prepared"));
+});
+
+test("Push Back reads current dates before editing and skips a target on its Due Date", async () => {
+  const f = fixture();
+  f.pages.get(1).snapshot.dates = { production: "2026-12-30", due: "2027-01-04" };
+  f.pages.get(2).snapshot.dates = { production: "2026-12-18", due: "2026-12-21" };
+  await f.run("scan");
+  f.pages.get(1).snapshot.dates.production = "2026-12-31";
+  f.pages.get(2).snapshot.dates.due = "2026-12-19";
+  f.events.length = 0;
+
+  const state = await f.run("push-back");
+  assert.equal(state.phase, "complete");
+  assert.deepEqual(state.orders.map(order => order.selected), [true, false]);
+  assert.match(state.orders[1].message, /Production Date 2026-12-19 must be before Due Date 2026-12-19/);
+  assert.deepEqual(f.pages.get(1).expected.dates, { production: "2027-01-01" });
+  assert.equal(f.pages.get(1).saved, 1);
+  assert.ok(f.events.every(([op, id]) => op === "inspect" || id === 1));
+  assert.ok(f.events.every(([op]) => !["reload", "stock-order"].includes(op)));
+});
+
+test("Push Back applies independent calendar dates in Edit Order and waits for Save All", async () => {
+  const f = fixture();
+  f.pages.get(1).snapshot.dates = { production: "2026-12-18", due: "2026-12-21" };
+  f.pages.get(2).snapshot.dates = { production: "2028-02-28", due: "2028-03-01" };
+  await f.run("scan");
+  await f.run("prepare");
+
+  const state = await f.run("push-back");
+  assert.equal(state.phase, "applied");
+  assert.deepEqual(state.orders.map(order => order.expected.dates.production), ["2026-12-19", "2028-02-29"]);
+  assert.equal(f.events.filter(([op]) => op === "save").length, 0);
+  assert.equal((await f.run("save")).phase, "complete");
+});
+
+test("Push Back keeps shared drafts pending and uses the current Due Date for exclusions", async () => {
+  const f = fixture();
+  f.pages.get(1).snapshot.dates = { production: "2026-12-21", due: "2026-12-24" };
+  f.pages.get(2).snapshot.dates = { production: "2026-12-21", due: "2026-12-22" };
+  await f.run("scan");
+  const prepared = await f.run("prepare");
+  const draft = emptyDraft();
+  draft.dates.due = "2026-12-28";
+  draft.notes.sales = "Keep this draft";
+  await f.request("draft", { draft, revision: prepared.revision + 1 });
+
+  const state = await f.run("push-back");
+  assert.equal(state.phase, "prepared");
+  assert.deepEqual(state.draft, { ...draft, pushBack: true });
+  assert.equal(state.orders[1].selected, false);
+  assert.equal(f.pages.get(1).previewedDraft.notes.sales, "");
+  assert.ok(f.events.every(([op]) => !["apply", "save"].includes(op)));
+  const restored = new AllOrdersController(f.api);
+  assert.equal((await f.run("apply", {}, restored)).phase, "applied");
+  assert.deepEqual(f.pages.get(1).expected.dates, { production: "2026-12-22", due: "2026-12-28" });
+  assert.equal(f.pages.get(1).expected.notes.sales, "Keep this draft");
+  assert.equal(f.pages.get(2).applied, undefined);
+});
+
+test("Push Back leaves the scanned list editable when every checked order is skipped", async () => {
+  const f = fixture();
+  f.pages.get(1).snapshot.dates = { production: "", due: "2026-12-24" };
+  f.pages.get(2).snapshot.dates = { production: "2026-12-22", due: "2026-12-22" };
+  await f.run("scan");
+  const state = await f.run("push-back");
+  assert.equal(state.phase, "scanned");
+  assert.ok(state.orders.every(order => !order.selected));
+  assert.match(state.orders[0].message, /readable Production Date and Due Date/);
+  assert.ok(f.events.every(([op]) => ["query", "inspect"].includes(op)));
 });
 
 test("Save All keeps native save results without refreshing orders or duplicates", async () => {

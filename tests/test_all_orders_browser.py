@@ -14,6 +14,7 @@ from unittest import mock
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -392,6 +393,47 @@ class AllOrdersBrowserTests(unittest.TestCase):
     def click_wait(self, button_id, text):
         self.driver.find_element(By.ID, button_id).click()
         self.wait.until(lambda d: text in d.find_element(By.ID, "orders-status").text)
+
+    def test_popup_push_back_saves_only_eligible_dates_and_unchecks_due_date_conflicts(self):
+        self.driver.get(self.url + "/harness")
+        self.wait.until(lambda d: d.execute_script("return !!window.fixtureApi;"))
+        original_designs = self.driver.execute_script("""
+          const eligible = document.getElementById('tab-2').contentWindow;
+          eligible.fixtureResource.fulfillmentDate = '2026-12-03';
+          return JSON.parse(eligible.angular.toJson(eligible.fixtureResource.designs));
+        """)
+        self.popup()
+        ordering = self.driver.find_element(By.ID, "orders-order-all")
+        quick_edits = self.driver.find_element(By.ID, "orders-quick-toggle")
+        push_back = self.driver.find_element(By.ID, "orders-push-back")
+        self.assertGreater(quick_edits.rect["x"], ordering.rect["x"] + ordering.rect["width"])
+        self.assertEqual(quick_edits.rect["width"], quick_edits.rect["height"])
+        self.assertFalse(push_back.is_displayed())
+        quick_edits.click()
+        self.assertEqual(quick_edits.get_attribute("aria-expanded"), "true")
+        push_back.send_keys(Keys.ESCAPE)
+        self.assertFalse(push_back.is_displayed())
+        self.assertEqual(self.driver.switch_to.active_element, quick_edits)
+        quick_edits.click()
+        self.click_wait("orders-push-back", "1 order was unchecked for review")
+        self.wait.until(lambda d: "Production Date saved as 2026-12-02" in d.find_element(By.ID, "orders-list").text)
+        self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000001"]').is_selected())
+        self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, '[aria-label="Include order 1000002"]').is_selected())
+        self.assertIn("Due Date 2026-11-30", self.driver.find_element(By.CSS_SELECTOR, ".order-row.error").text)
+
+        self.driver.switch_to.default_content()
+        saved, results = self.driver.execute_script("""
+          const saved = JSON.parse(localStorage.getItem('offline-all-orders:1000002'),
+            (key, value) => key.startsWith('$$') ? undefined : value);
+          return [saved, [1, 2, 3].map(id => {
+            const win = document.getElementById('tab-'+id).contentWindow;
+            return [win.fixtureDateChanges, win.fixtureSaveCount, win.fixtureScope.editMode, win.fixtureStockCalls];
+          })];
+        """)
+        self.assertEqual((saved["fulfillmentDate"], saved["scheduledPrintDate"]), ("2026-12-03", "2026-12-02"))
+        self.assertEqual(saved["salesNotes"], "Keep original Sales Note")
+        self.assertEqual(saved["designs"], original_designs)
+        self.assertEqual(results, [[[], 0, False, []], [["production"], 1, False, []], [[], 0, False, []]])
 
     def test_popup_rescan_recovers_missing_frame_and_preserves_native_edits(self):
         self.driver.get(self.url + "/harness")
