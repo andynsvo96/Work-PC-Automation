@@ -148,6 +148,23 @@ class SafeSyncTests(unittest.TestCase):
         self.assertIn("main branch", result["message"])
         mock_run.assert_not_called()
 
+    @mock.patch("safe_sync.get_git_version_state")
+    def test_unattended_publish_checks_fetched_history_before_staging(self, mock_state):
+        dirty = {"available": True, "dirty": True, "relation": "current", "branch": "main"}
+        mock_state.side_effect = [dirty, {**dirty, "relation": "behind"}]
+        with mock.patch("safe_sync._run", side_effect=[(0, ".git"), (0, ""), (0, "?? tests/test_new.py\0"), (0, "")]) as run:
+            result = safe_sync.publish_repository_update(".", unattended=True)
+        self.assertTrue(result["blocked"])
+        self.assertEqual([call.args[1] for call in run.call_args_list], ["rev-parse", "ls-files", "status", "fetch"])
+
+    @mock.patch("safe_sync.get_git_version_state")
+    def test_unattended_publish_refuses_ignored_index_entries(self, mock_state):
+        mock_state.return_value = {"available": True, "dirty": True, "relation": "current", "branch": "main"}
+        with mock.patch("safe_sync._run", side_effect=[(0, ".git"), (0, "config.py\0")]) as run:
+            result = safe_sync.publish_repository_update(".", unattended=True)
+        self.assertTrue(result["blocked"])
+        self.assertEqual(run.call_count, 2)
+
     def test_start_marks_safe_sync_complete_for_server(self):
         with (
             mock.patch.dict(safe_sync.os.environ, {"AUTOMATION_VERSION_BLOCK_REASON": "old error"}),

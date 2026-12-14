@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-from version_state import get_git_version_state
+from version_state import get_git_version_state, git_noninteractive_options
 
 
 _GIT_CREATION_FLAGS = (
@@ -73,7 +73,7 @@ def _write_status(message):
         pass
 
 
-def _run(repo_dir, *args, timeout=120):
+def _run(repo_dir, *args, timeout=120, unattended=False):
     result = subprocess.run(
         ["git", *args],
         cwd=repo_dir,
@@ -81,6 +81,7 @@ def _run(repo_dir, *args, timeout=120):
         text=True,
         timeout=timeout,
         **_git_process_options(),
+        **(git_noninteractive_options() if unattended else {}),
     )
     detail = (result.stdout or result.stderr or "").strip()
     return result.returncode, detail
@@ -155,7 +156,7 @@ def sync_repository(repo_dir, *, fetch=True):
     return {"success": False, "updated": False, "blocked": True, "message": message, "state": state}
 
 
-def publish_repository_update(repo_dir, *, commit_message="Update automation app"):
+def publish_repository_update(repo_dir, *, commit_message="Update automation app", unattended=False):
     """Safely publish tracked local edits, synchronize main, and verify a clean tree."""
     repo_dir = os.path.abspath(repo_dir)
     before = get_git_version_state(repo_dir)
@@ -176,6 +177,30 @@ def publish_repository_update(repo_dir, *, commit_message="Update automation app
             "state": before,
         }
 
+    if unattended:
+        code, git_dir = _run(repo_dir, "rev-parse", "--absolute-git-dir")
+        operation_markers = (
+            "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
+            "rebase-apply", "sequencer", "BISECT_START",
+        )
+        if code != 0 or any(os.path.exists(os.path.join(git_dir, marker)) for marker in operation_markers):
+            return {
+                "success": False,
+                "updated": False,
+                "blocked": True,
+                "message": "Check for an unfinished Git operation before publishing.",
+                "state": before,
+            }
+        code, ignored_files = _run(repo_dir, "ls-files", "--cached", "--ignored", "--exclude-standard", "-z")
+        if code != 0 or ignored_files:
+            return {
+                "success": False,
+                "updated": False,
+                "blocked": True,
+                "message": "Review ignored files in the Git index before publishing.",
+                "state": before,
+            }
+
     code, status_detail = _run(
         repo_dir,
         "status",
@@ -188,7 +213,7 @@ def publish_repository_update(repo_dir, *, commit_message="Update automation app
             "success": False,
             "updated": False,
             "blocked": True,
-            "message": f"Could not inspect local changes: {status_detail}",
+            "message": "Could not inspect local changes." if unattended else f"Could not inspect local changes: {status_detail}",
             "state": before,
         }
     status_rows = _status_rows(status_detail)
@@ -208,16 +233,6 @@ def publish_repository_update(repo_dir, *, commit_message="Update automation app
             ),
             "state": before,
         }
-    if untracked_paths:
-        code, detail = _run(repo_dir, "add", "--", *untracked_paths)
-        if code != 0:
-            return {
-                "success": False,
-                "updated": False,
-                "blocked": True,
-                "message": f"Could not stage new application files: {detail}",
-                "state": get_git_version_state(repo_dir),
-            }
     conflict_codes = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
     if any(row[:2] in conflict_codes for row in status_rows):
         return {
@@ -228,41 +243,68 @@ def publish_repository_update(repo_dir, *, commit_message="Update automation app
             "state": before,
         }
 
-    code, detail = _run(repo_dir, "fetch", "origin", "main")
+    code, detail = _run(repo_dir, "fetch", "origin", "main", unattended=unattended)
     if code != 0:
         return {
             "success": False,
             "updated": False,
             "blocked": True,
-            "message": f"Could not fetch origin/main: {detail}",
+            "message": "Could not fetch origin/main." if unattended else f"Could not fetch origin/main: {detail}",
             "state": get_git_version_state(repo_dir),
         }
     refreshed = get_git_version_state(repo_dir)
+    if unattended and (refreshed.get("branch") != "main" or refreshed.get("relation") not in {"current", "ahead"}):
+        return {
+            "success": False,
+            "updated": False,
+            "blocked": True,
+            "message": "Review the local checkout against origin/main before publishing.",
+            "state": refreshed,
+        }
+
+    if untracked_paths:
+        code, detail = _run(repo_dir, "add", "--", *untracked_paths)
+        if code != 0:
+            return {
+                "success": False,
+                "updated": False,
+                "blocked": True,
+                "message": "Could not stage new application files." if unattended else f"Could not stage new application files: {detail}",
+                "state": get_git_version_state(repo_dir),
+            }
 
     committed = False
-    if refreshed.get("dirty"):
+    if refreshed.get("dirty") or untracked_paths:
         code, detail = _run(repo_dir, "add", "--update", "--", ".")
         if code != 0:
             return {
                 "success": False,
                 "updated": False,
                 "blocked": True,
-                "message": f"Could not stage tracked app changes: {detail}",
+                "message": "Could not stage tracked app changes." if unattended else f"Could not stage tracked app changes: {detail}",
                 "state": get_git_version_state(repo_dir),
             }
-        code, detail = _run(repo_dir, "commit", "-m", str(commit_message or "Update automation app"))
+        code, detail = _run(repo_dir, "commit", "-m", str(commit_message or "Update automation app"), unattended=unattended)
         if code != 0:
             return {
                 "success": False,
                 "updated": False,
                 "blocked": True,
-                "message": f"Could not save local app changes: {detail}",
+                "message": "Could not commit local app changes. Check the Git configuration and hooks." if unattended else f"Could not save local app changes: {detail}",
                 "state": get_git_version_state(repo_dir),
             }
         committed = True
 
     state = get_git_version_state(repo_dir)
     relation = str(state.get("relation") or "unknown")
+    if unattended and (state.get("branch") != "main" or state.get("dirty") or relation not in {"current", "ahead"}):
+        return {
+            "success": False,
+            "updated": committed,
+            "blocked": True,
+            "message": "The checkout changed during the update. Review it before publishing.",
+            "state": state,
+        }
     if relation == "behind":
         code, detail = _run(repo_dir, "pull", "--ff-only", "origin", "main")
         if code != 0:
@@ -285,20 +327,25 @@ def publish_repository_update(repo_dir, *, commit_message="Update automation app
                 "state": get_git_version_state(repo_dir),
             }
 
-    state = get_git_version_state(repo_dir)
+    if not unattended:
+        state = get_git_version_state(repo_dir)
     if str(state.get("relation") or "") == "ahead":
-        code, detail = _run(repo_dir, "push", "origin", "HEAD:main", timeout=180)
+        source = state["commit"] if unattended else "HEAD"
+        code, detail = _run(repo_dir, "push", "origin", f"{source}:main", timeout=180, unattended=unattended)
         if code != 0:
             return {
                 "success": False,
                 "updated": True,
                 "blocked": True,
-                "message": f"Local changes were saved, but could not be pushed to origin/main: {detail}",
+                "message": (
+                    "Could not push the saved local changes to origin/main. Check Git access and branch protection."
+                    if unattended else f"Local changes were saved, but could not be pushed to origin/main: {detail}"
+                ),
                 "state": get_git_version_state(repo_dir),
             }
 
     final = get_git_version_state(repo_dir)
-    if final.get("dirty") or str(final.get("relation") or "") != "current":
+    if final.get("dirty") or str(final.get("relation") or "") != "current" or (unattended and final.get("branch") != "main"):
         return {
             "success": False,
             "updated": committed,

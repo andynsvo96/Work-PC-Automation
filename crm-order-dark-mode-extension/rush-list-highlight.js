@@ -3,6 +3,7 @@ const CRM_LIST_RUSH_CLASS = "crm-list-rush";
 const CRM_LIST_ISSUE_FILTER_TITLE = "Non High Value Goods - Unreviewed DS Orders";
 const CRM_LIST_HIDE_ISSUES_KEY = "crmListHideIssues";
 const CRM_LIST_HIDE_ISSUES_ATTR = "data-crm-hide-issues";
+const CRM_LIST_HIDDEN_ISSUES_COUNT_ID = "crm-list-hidden-issues-count";
 const CRM_LIST_ISSUE_ROW_ATTR = "data-crm-list-issue-row";
 const CRM_LIST_EMPTY_GROUP_ATTR = "data-crm-list-empty-production-group";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
@@ -297,7 +298,11 @@ async function crmSelectApplicableRows(rows) {
 }
 
 function crmListHasIssueFilterTitle(title) {
-  return title?.textContent.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE;
+  if (!title) return false;
+  const label = Array.from(title.childNodes)
+    .filter(node => node.id !== CRM_LIST_HIDDEN_ISSUES_COUNT_ID)
+    .map(node => node.textContent).join("");
+  return label.replace(/\s+/g, " ").trim() === CRM_LIST_ISSUE_FILTER_TITLE;
 }
 
 async function crmSelectListRange({ table, title, anchor, row, id, url }) {
@@ -499,30 +504,37 @@ function crmListEmptyProductionGroups(table, issues) {
 function crmRefreshListIssueFilter(table, heading) {
   const title = heading?.querySelector(".dashhead-title");
   let button = document.getElementById("crm-list-hide-issues-button");
+  let count = document.getElementById(CRM_LIST_HIDDEN_ISSUES_COUNT_ID);
   const showToggle = crmListHideIssues !== null
     && crmListHasIssueFilterTitle(title);
+  const filteredTable = showToggle && crmListHideIssues ? table : null;
+  const issues = new Set(Array.from(filteredTable?.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR) || [])
+    .filter(row => !crmListRowHasOrderLink(row) || !crmListRowIsApplicable(row)));
   if (showToggle) {
-    if (button?.parentElement !== title) {
+    if (button?.parentElement !== title || count?.parentElement !== title) {
       button?.remove();
+      count?.remove();
       button = crmCreateListIssueToggle();
-      title.append(button);
+      count = document.createElement("span");
+      count.id = CRM_LIST_HIDDEN_ISSUES_COUNT_ID;
+      title.append(button, count);
     }
     button.setAttribute("aria-pressed", String(crmListHideIssues));
     button.title = crmListHideIssues ? "Show orders with issues" : "Hide orders with issues";
     button.disabled = crmListActionBusy || crmListIssueSavePending;
+    const hiddenCount = String(issues.size);
+    if (count.textContent !== hiddenCount) count.textContent = hiddenCount;
   } else {
     button?.remove();
+    count?.remove();
   }
 
-  const filteredTable = showToggle && crmListHideIssues ? table : null;
   if (crmListFilteredTable !== filteredTable) {
     crmListFilteredTable?.removeAttribute(CRM_LIST_HIDE_ISSUES_ATTR);
     crmListFilteredTable = filteredTable;
   }
   if (!filteredTable) return;
 
-  const issues = new Set(Array.from(filteredTable.querySelectorAll(CRM_LIST_ORDER_ROW_SELECTOR))
-    .filter(row => !crmListRowHasOrderLink(row) || !crmListRowIsApplicable(row)));
   for (const [attribute, rows] of [
     [CRM_LIST_ISSUE_ROW_ATTR, issues],
     [CRM_LIST_EMPTY_GROUP_ATTR, crmListEmptyProductionGroups(filteredTable, issues)]

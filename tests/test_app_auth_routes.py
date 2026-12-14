@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import server
 from app_security import create_app_security
@@ -65,6 +66,25 @@ class AppAuthRouteTests(unittest.TestCase):
         self.assertEqual(login.status_code, 200)
         response = self.client.post("/api/app/update")
         self.assertEqual(response.status_code, 403)
+
+    def test_automatic_updates_setting_requires_login_and_csrf_even_when_version_locked(self):
+        path = "/api/app/automatic-updates"
+        with (
+            mock.patch.dict(server.os.environ, {"AUTOMATION_VERSION_BLOCK_REASON": "Local edits"}),
+            mock.patch.object(server, "update_node_preferences") as save,
+            mock.patch.object(server, "_set_automatic_update_status"),
+            mock.patch.object(server, "get_app_update_payload", return_value={"automatic_publish_enabled": True}),
+        ):
+            self.assertEqual(self.client.post(path, json={"enabled": True}).status_code, 401)
+            login = self.client.post("/api/auth/login", json={"pin": "123456"})
+            self.assertEqual(self.client.post(path, json={"enabled": True}).status_code, 403)
+            headers = {"X-CSRF-Token": login.get_json()["csrf_token"]}
+            self.assertEqual(self.client.post(path, json={"enabled": "true"}, headers=headers).status_code, 400)
+            save.assert_not_called()
+            response = self.client.post(path, json={"enabled": True}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.get_json()["app_update"]["automatic_publish_enabled"])
+            save.assert_called_once_with({"automatic_updates": True})
 
 if __name__ == "__main__":
     unittest.main()

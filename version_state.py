@@ -18,7 +18,11 @@ def _git_process_options():
     return {"creationflags": _GIT_CREATION_FLAGS}
 
 
-def _git(repo_dir, *args, timeout=10):
+def git_noninteractive_options():
+    return {"env": {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}, "stdin": subprocess.DEVNULL}
+
+
+def _git(repo_dir, *args, timeout=10, unattended=False):
     result = subprocess.run(
         ["git", *args],
         cwd=repo_dir,
@@ -26,6 +30,7 @@ def _git(repo_dir, *args, timeout=10):
         text=True,
         timeout=timeout,
         **_git_process_options(),
+        **(git_noninteractive_options() if unattended else {}),
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "Git command failed.").strip()
@@ -36,7 +41,7 @@ def _git(repo_dir, *args, timeout=10):
 def refresh_origin_main(repo_dir, timeout=30):
     """Quietly refresh origin/main without modifying the working tree."""
     repo_dir = os.path.abspath(repo_dir)
-    _git(repo_dir, "fetch", "--quiet", "--prune", "origin", timeout=timeout)
+    _git(repo_dir, "fetch", "--quiet", "--prune", "origin", timeout=timeout, unattended=True)
     return get_git_version_state(repo_dir)
 
 

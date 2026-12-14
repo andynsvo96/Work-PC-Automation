@@ -489,6 +489,7 @@ class RushListBrowserTests(unittest.TestCase):
             document.querySelector('#report-table tbody').append(invalid);
         """)
         eye = self.driver.find_element(By.CSS_SELECTOR, ".dashhead-title > #crm-list-hide-issues-button")
+        count = self.driver.find_element(By.CSS_SELECTOR, "#crm-list-hide-issues-button + #crm-list-hidden-issues-count")
         original_selection = self.selected_order_ids()
 
         def visible_orders():
@@ -497,10 +498,15 @@ class RushListBrowserTests(unittest.TestCase):
 
         original_view = visible_orders()
         self.assertEqual(eye.get_attribute("aria-pressed"), "false")
+        self.assertEqual(count.text, "0")
         eye.click()
         WebDriverWait(self.driver, 5).until(lambda _: eye.get_attribute("aria-pressed") == "true")
         self.assertEqual(eye.get_attribute("title"), "Show orders with issues")
         self.assertEqual(visible_orders(), ["1234601", "1234603", "1234605", "1234606", "1234611"])
+        self.assertEqual(count.text, str(len(original_view) - len(visible_orders())))
+        self.assertGreater(count.rect["x"], eye.rect["x"] + eye.rect["width"])
+        ActionChains(self.driver).move_to_element(count).click().perform()
+        self.assertEqual(eye.get_attribute("aria-pressed"), "true")
         self.assertFalse(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#tan-one + .image-preview").is_displayed())
         self.assertTrue(self.driver.find_element(By.ID, "monday-group").is_displayed())
@@ -509,6 +515,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return [fixtureClicks, fixtureMessages];"), [[], []])
         eye.click()
         WebDriverWait(self.driver, 5).until(lambda _: eye.get_attribute("aria-pressed") == "false")
+        self.assertEqual(count.text, "0")
         self.assertEqual(visible_orders(), original_view)
         self.assertTrue(self.driver.find_element(By.CSS_SELECTOR, "#stock-issue-rush + .image-preview").is_displayed())
         self.assertTrue(self.driver.find_element(By.ID, "tuesday-group").is_displayed())
@@ -520,11 +527,14 @@ class RushListBrowserTests(unittest.TestCase):
         self.driver.find_element(By.ID, "crm-list-hide-issues-button").click()
         wait = WebDriverWait(self.driver, 5)
         wait.until(lambda _: not group.is_displayed() and not order.is_displayed())
+        count = self.driver.find_element(By.ID, "crm-list-hidden-issues-count")
+        self.assertEqual(count.text, "9")
         self.assertEqual(self.run_list_action("crm-open-all-issues-button"), "9 tabs opened")
         self.assertIn("1234609", self.driver.execute_script("return fixtureMessages.at(-1).orderIds;"))
 
         self.driver.execute_script("arguments[0].style.cssText = 'background-color: #f3c49c; display: none';", order)
         wait.until(lambda _: group.is_displayed())
+        self.assertEqual(count.text, "8")
         self.assertFalse(order.is_displayed())
         self.driver.execute_script("arguments[0].style.display = '';", order)
         wait.until(lambda _: order.is_displayed())

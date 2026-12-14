@@ -76,6 +76,11 @@ Clipboard contents are not written to logs, state files, or Git.
   timer keep their existing local persistence behavior.
 - Opening the other computer's dashboard shows that computer's independent
   queue and state.
+- **Settings > System & workers > Automatic Updates** enables unattended
+  publishing on the computer serving the dashboard. It starts off on each
+  computer. When enabled and idle, the app can commit and push local changes
+  on `main` to `origin/main` and then restart. Check the dashboard for any Git
+  issue that needs review.
 - Windows-only metrics and power controls are available only from the Windows
   dashboard. The optional [OpenRGB startup profile](../README.md#turn-off-case-lights-when-the-windows-dashboard-starts)
   also runs only on Windows.

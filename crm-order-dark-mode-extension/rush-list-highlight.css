@@ -80,6 +80,15 @@
     display: none;
   }
 
+  #crm-list-hidden-issues-count {
+    margin-inline-start: 6px;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
+    pointer-events: none;
+    user-select: none;
+  }
+
   #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row],
   #report-table[data-crm-hide-issues] tr[data-crm-list-issue-row] + tr.image-preview,
   #report-table[data-crm-hide-issues] tr[data-crm-list-empty-production-group] {
@@ -138,5 +147,6 @@
   #crm-select-applicable-controls,
   #crm-list-preview-button,
   #crm-list-hide-issues-button,
+  #crm-list-hidden-issues-count,
   .crm-list-print-notes-toggle { display: none; }
 }

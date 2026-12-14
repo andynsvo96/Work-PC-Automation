@@ -1962,7 +1962,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <button class='settings-nav-btn' type='button' data-settings-target='shipping-mappings' data-search='shipping bypasser mappings crm sanmar products colors ids aliases brands rules bella canvas' onclick="showSettingsSection('shipping-mappings')"><span class='settings-nav-icon'>↔</span><span>Shipping mappings</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='work' data-search='work paycom weekly hours cap clock in out sync break schedule pin' onclick="showSettingsSection('work')"><span class='settings-nav-icon'>◷</span><span>Work &amp; Paycom</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='slack' data-search='slack messages channel clock in out lunch return day' onclick="showSettingsSection('slack')"><span class='settings-nav-icon'>▢</span><span>Slack messages</span></button>
-        <button class='settings-nav-btn' type='button' data-settings-target='system' data-search='system hardware computer cpu memory ram workers auto detect manual' onclick="showSettingsSection('system')"><span class='settings-nav-icon'>⚙</span><span>System &amp; workers</span></button>
+        <button class='settings-nav-btn' type='button' data-settings-target='system' data-search='system hardware computer cpu memory ram workers auto detect manual automatic updates publish git' onclick="showSettingsSection('system')"><span class='settings-nav-icon'>⚙</span><span>System &amp; workers</span></button>
         <button class='settings-nav-btn' id='settingsAdvancedNavBtn' type='button' data-settings-target='advanced' data-search='advanced other queue remote clipboard screenshots system application' onclick="showSettingsSection('advanced')"><span class='settings-nav-icon'>⌁</span><span>Advanced</span></button>
       </nav>
       <div class='settings-empty-search' id='settingsEmptySearch'>No matching settings category.</div>
@@ -2191,6 +2191,13 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <div class='settings-section-heading'>
           <div><h2>System &amp; workers</h2><p>Review this computer and tune how many automations can run in parallel.</p></div>
           <button class='secondary tiny' type='button' onclick='loadNodeRuntime(true)'>Auto-detect again</button>
+        </div>
+        <div class='settings-panel-card'>
+          <div class='settings-panel-title'>
+            <div><h3>Automatic Updates</h3><p id='automaticUpdatesDescription'>Commit and publish local app changes to origin/main and restart the app when this computer is idle.</p></div>
+            <button class='secondary' id='automaticUpdatesToggle' type='button' aria-label='Automatic Updates' aria-describedby='automaticUpdatesDescription' aria-pressed='false' disabled onclick='toggleAutomaticUpdates(this)'>Loading…</button>
+          </div>
+          <div class='notice' id='automaticUpdatesStatus' role='status' hidden></div>
         </div>
         <div class='settings-panel-card'>
           <div id='nodeHardwareSummary' class='hardware-summary'></div>
@@ -4588,10 +4595,11 @@ function renderNodeRuntime(payload) {
     versionNotice.disabled = !appUpdate.required;
   }
   if (versionMessage) {
-    versionMessage.textContent = git.dirty && appUpdate.interactive_available
-      ? 'Update required. This computer has local code changes.'
+    versionMessage.textContent = appUpdate.automatic_update_error
+      ? 'App update needs attention.'
       : (appUpdate.reason || nodeRuntimePayload.version_block_reason || 'Update required before starting another automation.');
   }
+  renderAutomaticUpdatesToggle(appUpdate);
   renderAppUpdateState(appUpdate);
   const summary = document.getElementById('nodeHardwareSummary');
   if (summary) {
@@ -4624,6 +4632,43 @@ function renderNodeRuntime(payload) {
   updateSettingsOverview();
 }
 
+function renderAutomaticUpdatesToggle(update) {
+  const button = document.getElementById('automaticUpdatesToggle');
+  if (!button) return;
+  const enabled = update.automatic_publish_enabled;
+  button.disabled = typeof enabled !== 'boolean' || Boolean(update.updating || update.automatic_scheduled) || button.dataset.saving === 'true';
+  button.setAttribute('aria-pressed', String(enabled === true));
+  button.classList.toggle('secondary', enabled !== true);
+  button.textContent = typeof enabled !== 'boolean' ? 'Loading…' : (enabled ? 'On' : 'Off');
+  const status = document.getElementById('automaticUpdatesStatus');
+  if (status) {
+    let message = update.automatic_update_error || (enabled && update.safety_block_reason) || '';
+    if (update.automatic_scheduled) message = 'Restarting the app…';
+    else if (update.updating) message = 'Updating the app…';
+    status.textContent = message;
+    status.hidden = !message;
+  }
+}
+
+async function toggleAutomaticUpdates(button) {
+  const enabled = button.getAttribute('aria-pressed') !== 'true';
+  button.dataset.saving = 'true';
+  button.disabled = true;
+  try {
+    const response = await api('/api/app/automatic-updates', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled}),
+    });
+    renderNodeRuntime({...nodeRuntimePayload, app_update: response.app_update});
+  } catch (error) {
+    setErrorStatus('Could not change Automatic Updates. ' + error.message);
+  } finally {
+    delete button.dataset.saving;
+    renderAutomaticUpdatesToggle(nodeRuntimePayload?.app_update || {});
+  }
+}
+
 function appUpdateIdentity(update) {
   return String(update && (update.target_commit || update.reason) || 'update-required');
 }
@@ -4646,31 +4691,39 @@ function renderAppUpdateState(update) {
 
   const canSync = Boolean(update.automatic_available);
   const canPublish = !canSync && Boolean(update.interactive_available);
-  const automatic = canSync && update.automatic_enabled;
+  const updateError = update.automatic_update_error;
+  const automatic = !updateError && ((canSync && update.automatic_enabled) || (canPublish && update.automatic_publish_enabled));
+  const updating = Boolean(update.updating);
   const restarting = Boolean(update.automatic_scheduled);
   const waitingReason = (canSync || canPublish) && update.safety_block_reason;
   const current = update.current_short_commit || 'unknown';
   const target = update.target_short_commit || 'unknown';
-  const status = restarting ? 'Restart scheduled.' : waitingReason;
+  const status = restarting ? 'Restart scheduled.' : (updating ? 'Update in progress.' : (updateError || waitingReason));
   if (message) {
-    if (restarting) message.textContent = 'Safe Sync is preparing to restart this computer.';
+    if (restarting) message.textContent = 'Safe Sync is preparing to restart the app.';
+    else if (updating) message.textContent = 'The app update is in progress.';
+    else if (updateError) message.textContent = 'The update needs attention. Review the status below.';
     else if (waitingReason) message.textContent = waitingReason;
-    else if (automatic) message.textContent = 'This computer will update automatically when idle. You can also start the update now.';
-    else if (canSync) message.textContent = 'Click Update to sync with origin/main and restart this computer.';
-    else if (canPublish) message.textContent = 'Click Update & Publish to commit and push local app changes to origin/main, then restart this computer.';
+    else if (automatic && canPublish) message.textContent = 'The app will commit and publish local changes to origin/main when this computer is idle.';
+    else if (automatic) message.textContent = 'The app will update automatically when this computer is idle.';
+    else if (canSync) message.textContent = 'Click Update to sync with origin/main and restart the app.';
+    else if (canPublish) message.textContent = 'Click Update & Publish to commit and push local app changes to origin/main, then restart the app.';
     else message.textContent = 'This checkout needs manual Git attention before it can update safely.';
   }
   if (details) details.textContent = `${update.reason || 'Update required.'}\nCurrent: ${current}\nAvailable: ${target}\nMode: ${automatic ? 'Automatic when idle' : 'Manual'}${status ? `\nStatus: ${status}` : ''}`;
   if (updateButton) {
-    updateButton.disabled = Boolean(restarting || waitingReason || (!canSync && !canPublish));
+    updateButton.disabled = Boolean(updating || restarting || waitingReason || (!canSync && !canPublish));
     if (restarting) updateButton.textContent = 'Restarting...';
+    else if (updating) updateButton.textContent = 'Updating...';
     else if (waitingReason) updateButton.textContent = 'Waiting for idle';
     else if (canSync) updateButton.textContent = 'Update';
     else if (canPublish) updateButton.textContent = 'Update & Publish';
     else updateButton.textContent = 'Manual Update Required';
   }
   if (dismissButton) dismissButton.disabled = false;
-  if (dismissedAppUpdateTarget !== appUpdateIdentity(update)) modal.classList.add('active');
+  if ((!automatic && !updating && !restarting && dismissedAppUpdateTarget !== appUpdateIdentity(update)) || appUpdateOpener) {
+    modal.classList.add('active');
+  }
 }
 
 function openAppUpdateModal(opener) {
@@ -4720,7 +4773,7 @@ async function waitForUpdatedApp(targetCommit) {
 
 async function updateAppNow(button = null) {
   const update = nodeRuntimePayload && nodeRuntimePayload.app_update ? nodeRuntimePayload.app_update : {};
-  if ((!update.automatic_available && !update.interactive_available) || update.safety_block_reason || update.automatic_scheduled || appUpdateInProgress) return;
+  if ((!update.automatic_available && !update.interactive_available) || update.safety_block_reason || update.updating || update.automatic_scheduled || appUpdateInProgress) return;
   appUpdateInProgress = true;
   const dismissButton = document.getElementById('appUpdateDismissBtn');
   const message = document.getElementById('appUpdateMessage');
@@ -4729,7 +4782,7 @@ async function updateAppNow(button = null) {
     button.textContent = 'Starting Update...';
   }
   if (dismissButton) dismissButton.disabled = true;
-  if (message) message.textContent = 'Safe Sync is updating and restarting this computer. Keep this page open.';
+  if (message) message.textContent = 'Safe Sync is updating and restarting the app. Keep this page open.';
   try {
     const result = await api('/api/app/update', {method: 'POST'});
     if (!result.restarting) {
@@ -4752,7 +4805,12 @@ async function loadNodeRuntime(showBusy = false) {
   const previous = nodeRuntimePayload;
   try {
     const payload = await api('/api/node-runtime');
-    if (previous === nodeRuntimePayload) renderNodeRuntime(payload);
+    if (previous === nodeRuntimePayload) {
+      const previousBuild = previous?.app_update?.loaded_commit;
+      const currentBuild = payload.app_update?.loaded_commit;
+      if (previousBuild && currentBuild && previousBuild !== currentBuild) window.location.reload();
+      else renderNodeRuntime(payload);
+    }
     return payload;
   } catch (error) {
     if (note) note.textContent = 'Hardware detection failed: ' + error.message;

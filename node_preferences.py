@@ -25,6 +25,7 @@ def default_node_preferences():
         "headless": True,
         # Clipboard monitoring is always opt-in on each computer.
         "clipboard_auto_sync": False,
+        "automatic_updates": False,
     }
 
 
@@ -46,6 +47,7 @@ def normalize_node_preferences(values):
         "manual_workers": _normalize_worker_count(values.get("manual_workers")),
         "headless": bool(values.get("headless", True)),
         "clipboard_auto_sync": bool(values.get("clipboard_auto_sync", False)),
+        "automatic_updates": values.get("automatic_updates") is True,
     }
 
 
@@ -98,4 +100,6 @@ def update_node_preferences(updates, path=NODE_PREFERENCES_FILE):
             current["headless"] = bool(updates.get("headless"))
         if "clipboard_auto_sync" in updates:
             current["clipboard_auto_sync"] = bool(updates.get("clipboard_auto_sync"))
+        if "automatic_updates" in updates:
+            current["automatic_updates"] = updates["automatic_updates"] is True
         return save_node_preferences(current, path)

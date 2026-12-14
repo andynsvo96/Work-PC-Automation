@@ -515,7 +515,7 @@ VERSION_CHECK_INTERVAL_SECONDS = max(
 version_monitor_lock = threading.RLock()
 version_monitor_stop = threading.Event()
 version_monitor_thread = None
-app_update_restart_lock = threading.RLock()
+app_update_in_progress = False
 app_update_restart_scheduled = False
 server_singleton_handle = None
 version_monitor_state = {
@@ -523,6 +523,7 @@ version_monitor_state = {
     "last_error": None,
     "block_reason": None,
     "automatic_wait_reason": None,
+    "automatic_update_error": None,
     "git": None,
 }
 DAY_NAMES = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
@@ -1620,12 +1621,12 @@ def _git_update_block_reason(git_state):
     if loaded_commit and checkout_commit and checkout_commit != loaded_commit:
         return "Update required: the checkout changed after this server started. Run Safe Sync & Start."
     if git_state.get("dirty"):
-        return "Update required: commit or discard local code changes, then run Safe Sync & Start."
+        return "Update required: this checkout has local code changes."
     relation = str(git_state.get("relation") or "unknown").strip().lower()
     if relation == "behind":
         return "Update required: this computer is behind origin/main. Run Safe Sync & Start."
     if relation == "ahead":
-        return "Update required: this computer has unpushed commits. Push them, then run Safe Sync & Start on both computers."
+        return "Update required: this checkout has unpublished commits."
     if relation == "diverged":
         return "Update required: this checkout diverged from origin/main. Resolve Git before running another automation."
     return None
@@ -1634,6 +1635,12 @@ def _git_update_block_reason(git_state):
 def get_version_monitor_state():
     with version_monitor_lock:
         return dict(version_monitor_state)
+
+
+def _app_update_activity_reason():
+    if app_update_in_progress or app_update_restart_scheduled:
+        return "An app update is in progress."
+    return None
 
 
 def _automation_version_block_reason():
@@ -1645,7 +1652,7 @@ def _automation_version_block_reason():
 
 def get_app_update_payload(git_state=None):
     git_state = dict(git_state or get_git_version_state(SCRIPT_DIR))
-    reason = _automation_version_block_reason() or _git_update_block_reason(git_state) or ""
+    reason = _app_update_activity_reason() or _automation_version_block_reason() or _git_update_block_reason(git_state) or ""
     relation = str(git_state.get("relation") or "unknown").strip().lower()
     automatic_available = bool(
         reason
@@ -1661,18 +1668,24 @@ def get_app_update_payload(git_state=None):
     )
     origin_commit = str(git_state.get("origin_commit") or "").strip()
     checkout_commit = str(git_state.get("commit") or "").strip()
-    with app_update_restart_lock:
-        automatic_scheduled = bool(app_update_restart_scheduled)
+    with automation_queue_condition:
+        updating = app_update_in_progress
+        restart_scheduled = app_update_restart_scheduled
     with version_monitor_lock:
-        automatic_wait_reason = str(version_monitor_state.get("automatic_wait_reason") or "").strip()
+        automatic_wait_reason = version_monitor_state.get("automatic_wait_reason")
+        automatic_update_error = version_monitor_state.get("automatic_update_error")
     safety_block_reason = _app_update_safety_block_reason() if reason else None
+    automatic_publish_enabled = _automatic_publish_enabled()
     return {
         "required": bool(reason),
-        "automatic_enabled": _automatic_app_updates_enabled(),
+        "automatic_enabled": _automatic_app_updates_enabled() or automatic_publish_enabled,
+        "automatic_publish_enabled": automatic_publish_enabled,
         "automatic_available": automatic_available,
         "interactive_available": interactive_available,
-        "automatic_scheduled": automatic_scheduled,
-        "automatic_wait_reason": automatic_wait_reason or None,
+        "updating": updating,
+        "automatic_scheduled": restart_scheduled,
+        "automatic_wait_reason": automatic_wait_reason,
+        "automatic_update_error": automatic_update_error,
         "safety_block_reason": safety_block_reason,
         "reason": reason or None,
         "relation": relation,
@@ -1689,9 +1702,13 @@ def _automatic_app_updates_enabled():
     return value if isinstance(value, bool) else _is_trueish(value)
 
 
-def _set_automatic_update_wait_reason(reason=None):
+def _automatic_publish_enabled():
+    return load_node_preferences().get("automatic_updates") is True
+
+
+def _set_automatic_update_status(*, wait_reason=None, error=None):
     with version_monitor_lock:
-        version_monitor_state["automatic_wait_reason"] = str(reason or "").strip() or None
+        version_monitor_state.update(automatic_wait_reason=wait_reason, automatic_update_error=error)
 
 
 def refresh_remote_version_state():
@@ -1718,9 +1735,10 @@ def refresh_remote_version_state():
 
 def _version_monitor_loop():
     while not version_monitor_stop.is_set():
-        monitor = refresh_remote_version_state()
         try:
-            _maybe_schedule_automatic_app_update(monitor.get("git"), refresh_error=monitor.get("last_error"))
+            if _automatic_app_updates_enabled() or _automatic_publish_enabled():
+                monitor = refresh_remote_version_state()
+                _maybe_schedule_automatic_app_update(monitor.get("git"), refresh_error=monitor.get("last_error"))
         except Exception as exc:
             logger.warning("Could not schedule automatic app update: %s", exc)
         if version_monitor_stop.wait(VERSION_CHECK_INTERVAL_SECONDS):
@@ -1729,8 +1747,6 @@ def _version_monitor_loop():
 
 def start_version_monitor():
     global version_monitor_thread
-    if not _automatic_app_updates_enabled():
-        return None
     with version_monitor_lock:
         if version_monitor_thread is not None and version_monitor_thread.is_alive():
             return version_monitor_thread
@@ -3160,7 +3176,8 @@ def _run_automation_queue_order_pool():
                     next_task = next((task for task in automation_queue_tasks if task.get("status") == "queued"), None)
                     request_data = parallel_order_request(next_task) if next_task else None
                     free_slot = next((slot for slot in range(1, limit + 1) if slot not in active), None)
-                    allowed = (not _automation_version_block_reason() and not automation_queue_persistence_error
+                    allowed = (not _app_update_activity_reason() and not _automation_version_block_reason()
+                               and not automation_queue_persistence_error
                                and not _automation_stop_is_blocking() and not _automation_stop_requested_since(started_at))
                     if (allowed and request_data and free_slot and len(active) < limit
                             and request_data["order_id"] not in {item[1] for item in active.values()}):
@@ -3179,7 +3196,7 @@ def _automation_queue_worker_loop():
     while True:
         with automation_queue_condition:
             while True:
-                if _automation_version_block_reason() or (
+                if _app_update_activity_reason() or _automation_version_block_reason() or (
                     automation_queue_persistence_error and not _persist_automation_queue_locked()
                 ):
                     automation_queue_condition.wait(timeout=5.0)
@@ -14649,6 +14666,7 @@ def _version_lock_allows_request(path):
         "/api/auth/login",
         "/api/auth/logout",
         "/api/app/update",
+        "/api/app/automatic-updates",
         "/automation/force-stop",
         "/api/queue/cancel-all",
         "/api/queue/clear-finished",
@@ -14673,7 +14691,7 @@ def enforce_app_access_security():
         home_automation_request and route_is_action
     )
     if mutating_request and not _version_lock_allows_request(request.path):
-        version_block = _automation_version_block_reason()
+        version_block = _app_update_activity_reason() or _automation_version_block_reason()
         if version_block:
             return jsonify(
                 {
@@ -15034,9 +15052,10 @@ def api_node_runtime():
 
 
 def _app_update_safety_block_reason():
-    queue = get_automation_queue_payload()
-    if int(queue.get("running_count") or 0) > 0:
-        return "Waiting for the running automation to finish before updating."
+    with automation_queue_condition:
+        queue_running = any(task.get("status") == "running" for task in automation_queue_tasks)
+        if queue_running or clock_lock.locked() or crm_lock.locked():
+            return "Waiting for the running automation to finish before updating."
     if get_power_countdown_payload().get("active"):
         return "Waiting for the active power countdown to finish or be canceled."
     if get_slack_lunch_payload().get("active"):
@@ -15046,19 +15065,25 @@ def _app_update_safety_block_reason():
 
 def _schedule_app_update_restart(delay_seconds=0.75):
     global app_update_restart_scheduled
-    with app_update_restart_lock:
-        if app_update_restart_scheduled:
-            return False
-        app_update_restart_scheduled = True
 
     def _launch():
         global app_update_restart_scheduled
         time.sleep(max(0.0, float(delay_seconds)))
-        ok, message = _restart_server_process()
+        try:
+            safety_block = _app_update_safety_block_reason()
+            ok, message = (False, safety_block) if safety_block else _restart_server_process()
+        except Exception as exc:
+            safety_block = None
+            ok, message = False, str(exc)
         if not ok:
-            logger.error("App update restart failed: %s", message)
-            with app_update_restart_lock:
+            with automation_queue_condition:
+                _set_automatic_update_status(wait_reason=safety_block, error=None if safety_block else message)
                 app_update_restart_scheduled = False
+                automation_queue_condition.notify_all()
+            if safety_block:
+                logger.info("App update restart deferred: %s", message)
+            else:
+                logger.error("App update restart failed: %s", message)
             return
 
         # The replacement launcher performs Safe Sync before starting the new
@@ -15069,31 +15094,96 @@ def _schedule_app_update_restart(delay_seconds=0.75):
         logger.info("App update replacement launched; exiting the old server process.")
         os._exit(0)
 
-    threading.Thread(target=_launch, name="app-update-restart", daemon=True).start()
-    return True
+    with automation_queue_condition:
+        app_update_restart_scheduled = True
+        try:
+            threading.Thread(target=_launch, name="app-update-restart", daemon=True).start()
+        except Exception:
+            app_update_restart_scheduled = False
+            raise
+
+
+def _apply_app_update(update, *, automatic=False):
+    global app_update_in_progress
+    publish = not update["automatic_available"]
+    # Claim the update under the same lock that starts queued tasks. Scheduled
+    # tasks can still be saved while the queue waits for the update to finish.
+    with automation_queue_condition:
+        if app_update_in_progress or app_update_restart_scheduled:
+            return {"success": False, "message": "An update is already in progress."}, 409
+        if automatic:
+            enabled = _automatic_publish_enabled() or (not publish and _automatic_app_updates_enabled())
+            if not enabled or get_version_monitor_state().get("automatic_update_error"):
+                return {"success": False}, 409
+        if publish and not update["interactive_available"]:
+            return {
+                "success": False,
+                "manual_required": True,
+                "message": "This checkout needs manual Git attention before it can update safely.",
+            }, 409
+        safety_block = _app_update_safety_block_reason()
+        if safety_block:
+            if automatic:
+                _set_automatic_update_status(wait_reason=safety_block)
+            return {"success": False, "retryable": True, "message": safety_block}, 409
+        app_update_in_progress = True
+
+    try:
+        _set_automatic_update_status()
+        if publish:
+            result = publish_repository_update(SCRIPT_DIR, unattended=automatic)
+            if not result.get("success"):
+                message = result.get("message") or "Could not publish the local changes."
+                _set_automatic_update_status(error=message)
+                logger.warning("App update could not publish local changes.")
+                return {"success": False, "manual_required": True, "message": message}, 409
+            update = get_app_update_payload(result.get("state"))
+        _schedule_app_update_restart(delay_seconds=2.0 if automatic else 0.75)
+        if automatic:
+            logger.info("Automatic app update scheduled for %s.", update.get("target_short_commit") or "origin/main")
+        return {
+            "success": True,
+            "restarting": True,
+            "message": "Update started. The app will restart automatically.",
+            "app_update": update,
+        }, 202
+    except Exception as exc:
+        message = f"Could not start update: {exc}"
+        _set_automatic_update_status(error=message)
+        logger.exception("Could not start app update")
+        return {"success": False, "message": message}, 500
+    finally:
+        with automation_queue_condition:
+            app_update_in_progress = False
+            automation_queue_condition.notify_all()
 
 
 def _maybe_schedule_automatic_app_update(git_state=None, *, refresh_error=None):
-    if not _automatic_app_updates_enabled() or refresh_error:
+    if refresh_error:
         return False
     update = get_app_update_payload(git_state)
-    if not update.get("automatic_available"):
-        _set_automatic_update_wait_reason()
+    can_sync = update["automatic_available"] and update["automatic_enabled"]
+    can_publish = update["interactive_available"] and update["automatic_publish_enabled"]
+    if not (can_sync or can_publish):
         return False
-    block_reason = _app_update_safety_block_reason()
-    if block_reason:
-        _set_automatic_update_wait_reason(block_reason)
-        logger.info("Automatic app update deferred: %s", block_reason)
-        return False
-    _set_automatic_update_wait_reason()
-    scheduled = _schedule_app_update_restart(delay_seconds=2.0)
-    if scheduled:
-        logger.info(
-            "Automatic app update scheduled: %s -> %s",
-            update.get("current_short_commit") or "unknown",
-            update.get("target_short_commit") or "unknown",
-        )
-    return scheduled
+    response, _ = _apply_app_update(update, automatic=True)
+    return response["success"]
+
+
+@app.route("/api/app/automatic-updates", methods=["POST"])
+def api_automatic_updates():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        return jsonify({"success": False, "message": "Automatic Updates must be on or off."}), 400
+    with automation_queue_condition:
+        if app_update_in_progress or app_update_restart_scheduled:
+            return jsonify({"success": False, "message": "An update is already in progress."}), 409
+        try:
+            update_node_preferences({"automatic_updates": data["enabled"]})
+        except OSError as exc:
+            return jsonify({"success": False, "message": f"Could not save Automatic Updates: {exc}"}), 500
+        _set_automatic_update_status()
+    return jsonify({"success": True, "app_update": get_app_update_payload()})
 
 
 @app.route("/api/app/update", methods=["POST"])
@@ -15105,45 +15195,10 @@ def api_app_update():
         if not update.get("required"):
             return jsonify({"success": True, "restarting": False, "message": "This computer is already current.", "app_update": update})
 
-        safety_block = _app_update_safety_block_reason()
-        if safety_block:
-            return jsonify({"success": False, "retryable": True, "message": safety_block}), 409
-
-        if not update.get("automatic_available"):
-            if not update.get("interactive_available"):
-                return jsonify({
-                    "success": False,
-                    "manual_required": True,
-                    "message": "Automatic Update cannot safely resolve this Git state.",
-                    "app_update": update,
-                }), 409
-            publish_result = publish_repository_update(SCRIPT_DIR)
-            if not publish_result.get("success"):
-                refreshed_update = get_app_update_payload(publish_result.get("state"))
-                return jsonify({
-                    "success": False,
-                    "manual_required": True,
-                    "message": publish_result.get("message") or "Automatic Update could not publish the local changes.",
-                    "app_update": refreshed_update,
-                }), 409
-            git_state = publish_result.get("state") or get_git_version_state(SCRIPT_DIR)
-            block_reason = _git_update_block_reason(git_state)
-            with version_monitor_lock:
-                version_monitor_state.update({
-                    "last_checked_at": datetime.now().isoformat(),
-                    "last_error": None,
-                    "block_reason": block_reason,
-                    "git": git_state,
-                })
-            update = get_app_update_payload(git_state)
-
-        _schedule_app_update_restart()
-        return jsonify({
-            "success": True,
-            "restarting": True,
-            "message": "Update started. The app will restart automatically.",
-            "app_update": update,
-        }), 202
+        if monitor.get("last_error"):
+            return jsonify({"success": False, "message": "Could not refresh origin/main. Try again when Git is available."}), 409
+        result, status = _apply_app_update(update)
+        return jsonify(result), status
     except Exception as exc:
         logger.exception("Could not start app update")
         return jsonify({"success": False, "message": f"Could not start update: {exc}"}), 500

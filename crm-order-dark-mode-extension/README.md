@@ -550,6 +550,9 @@ only the orders eligible for **Open Applicable** and **Select Applicable**.
 Starting with **1.8.50**, this also hides Production Date headers for groups
 containing only excluded orders. Click the crossed-out eye to restore the issue
 rows, their image previews, and the date headers.
+The number immediately to the right of the eye shows how many orders the filter
+hides on the current page, including **0** when the filter is off. Click the eye
+to change visibility.
 
 To select a range on this report, click the first order row, then hold **Shift**
 and click the last row. You can also hold **Shift** for both clicks. The range

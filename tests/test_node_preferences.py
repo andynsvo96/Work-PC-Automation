@@ -17,6 +17,7 @@ class NodePreferencesTests(unittest.TestCase):
                 "manual_workers": 1,
                 "headless": True,
                 "clipboard_auto_sync": False,
+                "automatic_updates": False,
             },
         )
 
@@ -42,6 +43,17 @@ class NodePreferencesTests(unittest.TestCase):
             payload = node_preferences.update_node_preferences({"clipboard_auto_sync": True}, path)
             self.assertTrue(payload["clipboard_auto_sync"])
             self.assertTrue(node_preferences.load_node_preferences(path)["clipboard_auto_sync"])
+
+    def test_automatic_updates_are_opt_in_and_survive_other_settings_saves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "node.json")
+            node_preferences.update_node_preferences({"automatic_updates": "false"}, path)
+            self.assertFalse(node_preferences.load_node_preferences(path)["automatic_updates"])
+            node_preferences.update_node_preferences({"automatic_updates": True}, path)
+            node_preferences.update_node_preferences({"headless": False}, path)
+            self.assertTrue(node_preferences.load_node_preferences(path)["automatic_updates"])
+            node_preferences.update_node_preferences({"automatic_updates": False}, path)
+            self.assertFalse(node_preferences.load_node_preferences(path)["automatic_updates"])
 
     def test_headless_mode_is_machine_local_and_defaults_to_enabled(self):
         with tempfile.TemporaryDirectory() as folder:

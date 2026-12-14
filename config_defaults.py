@@ -25,7 +25,8 @@ AUTOMATION_APP_TRUSTED_DEVICE_DAYS = 365
 
 # Check origin/main for a newer app version while the dashboard is running.
 # When the checkout is clean, the app waits for active work or timers to finish,
-# then fast-forwards safely and restarts. Set to False to require manual updates.
+# then fast-forwards safely and restarts. Set to False to require manual updates
+# for clean checkouts unless Automatic Updates is enabled in Settings.
 AUTOMATION_AUTO_UPDATE_ENABLED = True
 AUTOMATION_VERSION_CHECK_INTERVAL_SECONDS = 30
 
