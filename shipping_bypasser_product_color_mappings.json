@@ -793,6 +793,16 @@
           "sanmar_color_id": "Night Sky Blue/ Dress Blue Navy"
         }
       ]
+    },
+    {
+      "crm_product_id": "TLS508",
+      "sanmar_product_id": "TLS508",
+      "colors": [
+        {
+          "crm_color_id": "Red",
+          "sanmar_color_id": "Red/ Light Stone"
+        }
+      ]
     }
   ]
 }
