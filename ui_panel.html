@@ -823,8 +823,6 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 #processingDataMenu button{display:block;width:100%;text-align:start}
 #processingDataMenu [aria-current='true']{background:var(--rough-card-alt)!important}
 .copyright-table.stock-issue-table{min-width:360px}
-.stock-issue-filter-dates.copyright-date-range{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:0 0 12px}
-.copyright-date-range input{background:var(--rough-card);color:var(--rough-text)}
 .copyright-group-form{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:8px 0}
 .copyright-group-form label{display:grid;gap:4px;min-width:0;max-width:100%;font-size:13px}
 .copyright-group-form select{min-width:0;max-width:100%}
@@ -833,9 +831,9 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 #copyrightGroupEditor summary{cursor:pointer}
 #copyrightReport{width:min(840px,calc(100% - 32px));max-width:none;padding:0;border:0;border-radius:14px;background:var(--rough-card);color:var(--rough-text)}
 #copyrightDataStatus:not(:empty){margin-bottom:10px}
-#stockIssueFilter{display:inline-grid;place-items:center;padding-block:3px}
-#stockIssueFilter.active{background:var(--rough-blue);border-color:var(--rough-blue);color:#fff}
-#stockIssueFilterDialog{width:min(410px,calc(100% - 32px));box-sizing:border-box;color:var(--rough-text)}
+#stockIssueFilter,#copyrightDataFilter{display:inline-grid;place-items:center;padding-block:3px}
+#stockIssueFilter.active,#copyrightDataFilter.active{background:var(--rough-blue);border-color:var(--rough-blue);color:#fff}
+#stockIssueFilterDialog,#copyrightDataFilterDialog{width:min(410px,calc(100% - 32px));box-sizing:border-box;color:var(--rough-text)}
 .stock-issue-filter-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0;padding:8px;border:1px solid var(--rough-border);border-radius:6px}
 .stock-issue-filter-dates label{display:grid;gap:4px;font-size:13px}
 .stock-issue-filter-dates input{box-sizing:border-box;width:100%;min-width:0;padding:6px;border:1px solid var(--rough-border);border-radius:6px;font:inherit}
@@ -1486,14 +1484,15 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     <div class='card rough-card'>
       <div class='rough-card-head'>
         <h2 id='copyrightDataTitle'>Copyright Data</h2>
-        <button class='secondary tiny' id='copyrightDataRefresh' type='button' onclick='loadCopyrightData()'>Refresh</button>
+        <div class='stock-issue-data-actions'>
+          <button class='secondary tiny' id='copyrightDataRefresh' type='button' onclick='loadCopyrightData()'>Refresh</button>
+          <button class='secondary tiny' id='copyrightDataFilter' type='button' aria-label='Filter copyright dates' title='Filter copyright dates' aria-haspopup='dialog' aria-controls='copyrightDataFilterDialog' onclick='openCopyrightDateFilter()'>
+            <svg width='16' height='16' viewBox='0 0 24 24' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='2' stroke-linejoin='round'>
+              <path d='M3 4h18l-7 8v6l-4 2v-8z'/>
+            </svg>
+          </button>
+        </div>
       </div>
-      <fieldset class='stock-issue-filter-dates copyright-date-range'>
-        <legend>Run date</legend>
-        <label>From <input id='copyrightDateFrom' type='date' onchange='applyCopyrightDates()'></label>
-        <label>Through <input id='copyrightDateThrough' type='date' onchange='applyCopyrightDates()'></label>
-        <button class='secondary tiny' type='button' onclick='applyCopyrightDates(true)'>Clear dates</button>
-      </fieldset>
       <div class='muted' id='copyrightDataStatus' role='status'></div>
       <div class='tbl-wrap'>
         <table class='tbl stock-issue-table copyright-table'>
@@ -1508,6 +1507,23 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
     </div>
   </section>
 </div>
+<dialog class='modal' id='copyrightDataFilterDialog' aria-labelledby='copyrightDataFilterTitle'>
+  <form method='dialog' oninput='this.elements.from.max = this.elements.through.value; this.elements.through.min = this.elements.from.value' onsubmit='applyCopyrightDates(this.elements)'>
+    <div class='modal-title-row'><h2 id='copyrightDataFilterTitle'>Filter copyright dates</h2></div>
+    <fieldset class='stock-issue-filter-dates'>
+      <legend>Run date</legend>
+      <label>From <input id='copyrightDateFrom' name='from' type='date' autofocus></label>
+      <label>Through <input id='copyrightDateThrough' name='through' type='date'></label>
+    </fieldset>
+    <div class='modal-actions'>
+      <button class='secondary' type='button' onclick="applyCopyrightDates(); this.closest('dialog').close()">Clear filters</button>
+      <div class='row'>
+        <button class='secondary' type='button' onclick="this.closest('dialog').close()">Cancel</button>
+        <button type='submit'>Apply filters</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 <dialog id='copyrightReport' aria-labelledby='copyrightReportTitle' aria-describedby='copyrightReportSummary'>
   <div class='card rough-card stock-issue-report-shell'>
     <div class='rough-card-head'>
@@ -2235,6 +2251,7 @@ let processingDataView = 'stock-issues';
 let copyrightGroups = [];
 let displayedCopyrightGroups = [];
 let copyrightDataRevision = 0;
+let copyrightDateFilter = {from: '', through: ''};
 let copyrightSortColumn = 'latest';
 let copyrightSortDirection = 'descending';
 let activeSystemSection = 'overview';
@@ -5083,12 +5100,24 @@ async function loadCopyrightData() {
   }
 }
 
-function applyCopyrightDates(clear = false) {
-  const from = document.getElementById('copyrightDateFrom');
-  const through = document.getElementById('copyrightDateThrough');
-  if (clear) from.value = through.value = '';
-  from.max = through.value;
-  through.min = from.value;
+function openCopyrightDateFilter() {
+  const dialog = document.getElementById('copyrightDataFilterDialog');
+  const fields = dialog.querySelector('form').elements;
+  const {from, through} = copyrightDateFilter;
+  fields.from.value = from;
+  fields.from.max = through;
+  fields.through.value = through;
+  fields.through.min = from;
+  dialog.showModal();
+}
+
+function applyCopyrightDates(fields) {
+  copyrightDateFilter = fields ? {from: fields.from.value, through: fields.through.value} : {from: '', through: ''};
+  const active = Boolean(copyrightDateFilter.from || copyrightDateFilter.through);
+  const button = document.getElementById('copyrightDataFilter');
+  button.classList.toggle('active', active);
+  button.title = active ? 'Filter copyright dates (active)' : 'Filter copyright dates';
+  button.setAttribute('aria-label', button.title);
   renderCopyrightData();
 }
 
@@ -5127,8 +5156,7 @@ function sortCopyrightGroups(groups, column, direction) {
 }
 
 function renderCopyrightData() {
-  const from = document.getElementById('copyrightDateFrom').value;
-  const through = document.getElementById('copyrightDateThrough').value;
+  const {from, through} = copyrightDateFilter;
   document.querySelectorAll('[data-copyright-sort]').forEach(button => {
     const header = button.closest('th');
     if (button.dataset.copyrightSort === copyrightSortColumn) {

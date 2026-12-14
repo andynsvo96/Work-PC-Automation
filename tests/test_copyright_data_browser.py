@@ -76,6 +76,9 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         self.assertEqual(element("#processingDataTab").text, "Copyright Data")
         self.assertFalse(element("#stockIssueScan").is_displayed())
         self.assertFalse(element("#stockIssueExport").is_displayed())
+        self.assertTrue(element("#copyrightDataFilter").is_displayed())
+        self.assertFalse(element("#copyrightDateFrom").is_displayed())
+        self.assertFalse(element("#copyrightDateThrough").is_displayed())
         self.assertEqual(element("#copyrightDataRows tr:first-child button").text, "WWE")
         element("[data-copyright-sort=latest]").click()
         self.assertEqual(element("#copyrightDataRows tr:first-child button").text, "Disney")
@@ -86,16 +89,34 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         element("[data-copyright-sort=orderCount]").click()
         self.assertEqual(element("#copyrightDataRows tr:first-child button").text, "Disney")
 
-        def filter_day(day):
+        def enter_day(day):
             driver.execute_script("""
               const from = document.getElementById('copyrightDateFrom');
               const through = document.getElementById('copyrightDateThrough');
               from.value = through.value = arguments[0];
-              through.dispatchEvent(new Event('change'));
+              through.dispatchEvent(new Event('input', {bubbles: true}));
             """, day)
+
+        def filter_button(label):
+            return driver.find_element(By.XPATH, f"//dialog[@id='copyrightDataFilterDialog']//button[text()='{label}']")
+
+        def filter_day(day):
+            element("#copyrightDataFilter").click()
+            enter_day(day)
+            filter_button("Apply filters").click()
 
         filter_day("2026-12-14")
         self.assertEqual(element("#copyrightDataRows tr:first-child td:nth-child(2)").text, "1")
+        self.assertIn("active", element("#copyrightDataFilter").get_attribute("aria-label"))
+        element("#copyrightDataFilter").click()
+        self.assertEqual(element("#copyrightDateFrom").get_property("value"), "2026-12-14")
+        enter_day("2026-12-13")
+        filter_button("Cancel").click()
+        self.assertIn("WWE", element("#copyrightDataRows").text)
+        element("#copyrightDataFilter").click()
+        filter_button("Clear filters").click()
+        self.assertEqual(element("#copyrightDataRows tr:first-child td:nth-child(2)").text, "2")
+        self.assertEqual(element("#copyrightDataFilter").get_attribute("aria-label"), "Filter copyright dates")
         filter_day("2026-12-13")
         self.assertNotIn("WWE", element("#copyrightDataRows").text)
         element("#copyrightDataRows button").click()

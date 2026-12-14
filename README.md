@@ -493,9 +493,9 @@ Issue Data for **SCAN** and **Export**.
 
 The table groups known aliases, unambiguous initials, and close spelling matches
 under the most common submitted name. Sort by **Copyright**, **Orders Affected**,
-or **Last Used**.
-The inclusive date range uses the browser's time zone and updates both the
-counts and dates in the table and the runs shown in the details. Open a row
+or **Last Used**. Click the filter icon next to **Refresh** to set an inclusive
+date range in your browser's time zone. The filter updates the counts and dates
+in the table and the runs shown in the details. Open a row
 to see CRM order links, the method (Full Cancel, Partial, or Reachout), the
 names matched to that group, the original input, and the completion time.
 Each distinct order counts once per group, including when the same order had
