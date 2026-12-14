@@ -87,6 +87,7 @@ from routes.work_routes import register_work_routes
 from routes.reorder_routes import register_reorder_routes
 from safe_sync import publish_repository_update
 from salesforce_templates import default_template_store
+import copyright_data
 import stock_issue_data
 from shipping_bypasser_mappings import (
     SHIPPING_BRAND_RULES,
@@ -13372,6 +13373,11 @@ def queue_crm_extension_manual_order_run(order_id, automation_key, reason="", re
     clean_reason = str(reason or "").strip()
     if automation.get("requires_reason") and not clean_reason:
         return False, f"{label} requires a reason before it can be queued.", None
+    if automation_key in copyright_data.TRACKED_WORKFLOWS:
+        try:
+            copyright_data.parse_names(clean_reason)
+        except ValueError as exc:
+            return False, str(exc), None
     request_data = None
     if automation.get("structured_request"):
         try:
@@ -15244,6 +15250,32 @@ def api_stock_issue_data():
     except (OSError, ValueError) as exc:
         logger.warning("Could not load Stock Issue Data: %s", exc)
         return jsonify({"success": False, "message": "Could not load Stock Issue Data. Refresh to try again."}), 503
+
+
+@app.get("/api/copyright-data")
+def api_copyright_data():
+    try:
+        response = jsonify({"success": True, "groups": copyright_data.load_groups(STATE_DIR)})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        logger.warning("Could not load Copyright Data: %s", exc)
+        return jsonify({"success": False, "message": "Could not load Copyright Data. Refresh to try again."}), 503
+
+
+@app.post("/api/copyright-data/groups/move")
+def api_move_copyright_data_variants():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not {"variants", "destination"} <= data.keys():
+        return jsonify({"success": False, "message": "Choose the names to move and a destination."}), 400
+    try:
+        copyright_data.move_variants(STATE_DIR, data.get("source"), data["variants"], data["destination"])
+    except ValueError as exc:
+        return jsonify({"success": False, "message": str(exc)}), 409
+    except OSError as exc:
+        logger.warning("Could not update Copyright Data: %s", exc)
+        return jsonify({"success": False, "message": "Could not update Copyright Data. Try again shortly."}), 503
+    return jsonify({"success": True})
 
 
 @app.post("/api/stock-issue-data/scan")

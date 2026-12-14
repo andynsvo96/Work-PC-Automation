@@ -484,6 +484,34 @@ reused receipts add no count. If a history write is interrupted, opening or
 refreshing the tab recovers the entry from its saved confirmation.
 
 Each computer stores its own history in `runtime/state/stock_issue_data.json`.
+
+## Copyright Data
+
+In **Processing**, open **Stock Issue Data** and click the active tab again to
+switch to **Copyright Data**. Use the same dropdown to switch back to Stock
+Issue Data for **SCAN** and **Export**.
+
+The table groups known aliases, unambiguous initials, and close spelling matches
+under the most common submitted name. Sort by **Copyright**, **Orders Affected**,
+or **Last Used**.
+The inclusive date range uses the browser's time zone and updates both the
+counts and dates in the table and the runs shown in the details. Open a row
+to see CRM order links, the method (Full Cancel, Partial, or Reachout), the
+names matched to that group, the original input, and the completion time.
+Each distinct order counts once per group, including when the same order had
+multiple runs. An order involving multiple copyrights appears in every matching group.
+
+Use **Correct grouping** in the details to move a spelling to another group,
+split it into a new group, or move all variations to merge two groups. Future
+uses of that spelling follow the saved correction.
+
+History begins with new successful copyright cancellations and reachouts with
+confirmed Salesforce email activity. Each computer keeps its own history in
+`runtime/state/copyright_data.json`. Enter multiple copyright names separated
+by commas in the extension. The automation formats the list for CRM notes
+and the customer email while keeping the submitted wording in the history.
+Restart the app, refresh the dashboard, reload CRM Order Assistant at
+`chrome://extensions`, and refresh open CRM order pages.
 Install the updated `requirements.txt` in the local virtual environment, restart
 the app, and refresh the dashboard. The installed CRM Order Assistant continues
 to support collection.

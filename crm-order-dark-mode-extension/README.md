@@ -1451,7 +1451,14 @@ The sales note is `Additional embroidery area`, `$15.00 each` (or the custom pri
 Choose **Cancel → Copyright - Cancel** to scan every order design tab and list
 its **Design Name**, tab number, and quantity. Loaded data is read without changing
 tabs; a visible-tab fallback returns to the previously open tab. Select the
-affected designs and enter the required copyright reason.
+affected designs and enter the required copyright names. For both **Copyright -
+Cancel** and **Copyright - Reachout**, separate multiple names with commas. For
+example, enter `Disney, WWE, Philadelphia Eagles` to use “Disney, WWE, and
+Philadelphia Eagles” in CRM Sales Notes and the customer email. Successful runs
+appear in the dashboard's **Processing > Copyright Data** view, available from
+the **Stock Issue Data** tab dropdown. Restart the local app, reload the
+extension at `chrome://extensions`, and refresh the dashboard and open order
+pages to load the new input and history.
 Tabs can share the same artwork **Design ID** and Design Name. Each remains
 individually selectable using its persisted order-tab ID, including after another
 tab is removed and the remaining tabs are renumbered.

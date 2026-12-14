@@ -482,6 +482,17 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 409)
                 enqueue.assert_not_called()
 
+    def test_copyright_reachout_validates_a_list_and_keeps_the_submitted_wording(self):
+        url = "/api/extension/bridge/process-order/manual"
+        request = {"order_id": "4917538", "automation": "copyright_reachout"}
+        with mock.patch("server.enqueue_automation", return_value=(True, "Queued", {})) as enqueue:
+            invalid = self.client.post(url, json={**request, "reason": "Disney,, WWE"}, headers={"Origin": self.ORIGIN})
+            self.assertEqual(invalid.status_code, 409, invalid.get_json())
+            enqueue.assert_not_called()
+            valid = self.client.post(url, json={**request, "reason": "Disney,  WWE"}, headers={"Origin": self.ORIGIN})
+            self.assertEqual(valid.status_code, 202, valid.get_json())
+            self.assertEqual(enqueue.call_args.kwargs["execution_descriptor"]["arguments"]["reason"], "Disney,  WWE")
+
     def test_copyright_design_endpoint_uses_same_local_extension_and_selection_checks(self):
         endpoint = "/api/extension/bridge/process-order/manual/copyright-designs"
         designs = {"order_id": "4917538", "all_designs": [

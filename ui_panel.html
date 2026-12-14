@@ -818,6 +818,21 @@ button.icon-btn{min-height:34px;padding:7px 12px;border-radius:8px;background:va
 @media (max-width:700px){.processing-nav-row{flex-wrap:wrap}.processing-nav-row .workspace-nav{margin-inline:0}#stockIssueExport{margin-inline-start:auto}}
 .stock-issue-nav{position:relative;margin-inline-start:12px}
 .stock-issue-nav::before{content:'';position:absolute;inset-block:4px;inset-inline-start:-10px;width:1px;background:var(--rough-border)}
+.stock-issue-nav.active::after{content:' \25BE';margin-inline-start:4px}
+#processingDataMenu{position:fixed;inset:auto;z-index:30;margin:0;width:168px;padding:4px;border:1px solid var(--rough-border);border-radius:8px;background:var(--rough-card);color:var(--rough-text);box-shadow:0 6px 18px rgba(0,0,0,.18)}
+#processingDataMenu button{display:block;width:100%;text-align:start}
+#processingDataMenu [aria-current='true']{background:var(--rough-card-alt)!important}
+.copyright-table.stock-issue-table{min-width:360px}
+.stock-issue-filter-dates.copyright-date-range{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.copyright-date-range input{background:var(--rough-card);color:var(--rough-text)}
+.copyright-group-form{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:8px 0}
+.copyright-group-form label{display:grid;gap:4px;min-width:0;max-width:100%;font-size:13px}
+.copyright-group-form select{min-width:0;max-width:100%}
+.copyright-original-input{white-space:pre-wrap;overflow-wrap:anywhere}
+#copyrightGroupEditor{margin-top:14px}
+#copyrightGroupEditor summary{cursor:pointer}
+#copyrightReport{width:min(840px,calc(100% - 32px));max-width:none;padding:0;border:0;border-radius:14px;background:var(--rough-card);color:var(--rough-text)}
+#copyrightDataStatus:not(:empty){margin-bottom:10px}
 #stockIssueFilter{display:inline-grid;place-items:center;padding-block:3px}
 #stockIssueFilter.active{background:var(--rough-blue);border-color:var(--rough-blue);color:#fff}
 #stockIssueFilterDialog{width:min(410px,calc(100% - 32px));box-sizing:border-box;color:var(--rough-text)}
@@ -1146,10 +1161,14 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       <button class='workspace-nav-btn' type='button' data-processing-target='reports' onclick="showProcessingSection('reports')">Main run history</button>
       <button class='workspace-nav-btn' type='button' data-processing-target='tools' onclick="showProcessingSection('tools')">Tool details</button>
       <div class='stock-issue-nav-actions'>
-        <button class='workspace-nav-btn stock-issue-nav' type='button' data-processing-target='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
+        <button class='workspace-nav-btn stock-issue-nav' type='button' id='processingDataTab' aria-expanded='false' aria-controls='processingDataMenu' onclick='activateProcessingDataTab()'>Stock Issue Data</button>
         <button class='tiny' type='button' id='stockIssueScan' onclick='startStockIssueScan()' hidden>SCAN</button>
       </div>
     </nav>
+    <div id='processingDataMenu' role='group' aria-label='Processing data views' hidden>
+      <button class='workspace-nav-btn' type='button' data-processing-data='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
+      <button class='workspace-nav-btn' type='button' data-processing-data='copyright-data' onclick="showProcessingSection('copyright-data')">Copyright Data</button>
+    </div>
     <button class='tiny' type='button' id='stockIssueExport' onclick='exportStockIssueData()' hidden>Export</button>
   </div>
 
@@ -1463,7 +1482,57 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       </div>
     </div>
   </section>
+  <section class='workspace-section' data-processing-section='copyright-data' aria-labelledby='copyrightDataTitle'>
+    <div class='card rough-card'>
+      <div class='rough-card-head'>
+        <h2 id='copyrightDataTitle'>Copyright Data</h2>
+        <button class='secondary tiny' id='copyrightDataRefresh' type='button' onclick='loadCopyrightData()'>Refresh</button>
+      </div>
+      <fieldset class='stock-issue-filter-dates copyright-date-range'>
+        <legend>Run date</legend>
+        <label>From <input id='copyrightDateFrom' type='date' onchange='applyCopyrightDates()'></label>
+        <label>Through <input id='copyrightDateThrough' type='date' onchange='applyCopyrightDates()'></label>
+        <button class='secondary tiny' type='button' onclick='applyCopyrightDates(true)'>Clear dates</button>
+      </fieldset>
+      <div class='muted' id='copyrightDataStatus' role='status'></div>
+      <div class='tbl-wrap'>
+        <table class='tbl stock-issue-table copyright-table'>
+          <thead><tr>
+            <th scope='col'><button type='button' data-copyright-sort='name' onclick='sortCopyrightData(this.dataset.copyrightSort)'>Copyright</button></th>
+            <th scope='col' class='stock-issue-count'><button type='button' data-copyright-sort='orderCount' onclick='sortCopyrightData(this.dataset.copyrightSort)'>Orders Affected</button></th>
+            <th scope='col' aria-sort='descending'><button type='button' data-copyright-sort='latest' onclick='sortCopyrightData(this.dataset.copyrightSort)'>Last Used</button></th>
+          </tr></thead>
+          <tbody id='copyrightDataRows'></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </div>
+<dialog id='copyrightReport' aria-labelledby='copyrightReportTitle' aria-describedby='copyrightReportSummary'>
+  <div class='card rough-card stock-issue-report-shell'>
+    <div class='rough-card-head'>
+      <div><h2 id='copyrightReportTitle'></h2><p class='rough-card-sub' id='copyrightReportSummary'></p></div>
+      <form method='dialog'><button class='secondary tiny' type='submit' autofocus>Close</button></form>
+    </div>
+    <div class='stock-issue-report-body'>
+      <div class='tbl-wrap stock-issue-report-group'>
+        <table class='tbl' aria-label='Copyright runs'>
+          <thead><tr><th scope='col'>Order</th><th scope='col'>Method</th><th scope='col'>Matched Names</th><th scope='col'>Original Input</th><th scope='col'>Completed</th></tr></thead>
+          <tbody id='copyrightReportRows'></tbody>
+        </table>
+      </div>
+      <details id='copyrightGroupEditor'>
+        <summary>Correct grouping</summary>
+        <form class='copyright-group-form' onsubmit='event.preventDefault(); moveCopyrightVariants(this)'>
+          <label>Names to move <select name='variants' required onchange='syncCopyrightGroupEditor(this.form)'></select></label>
+          <label>Move to <select name='destination' required></select></label>
+          <button class='secondary tiny' type='submit'>Move</button>
+        </form>
+        <div class='muted' id='copyrightGroupStatus' role='status'></div>
+      </details>
+    </div>
+  </div>
+</dialog>
 <dialog class='modal' id='stockIssueFilterDialog' aria-labelledby='stockIssueFilterTitle'>
   <form method='dialog' oninput='this.elements.through.min = this.elements.from.value' onsubmit='applyStockIssueFilters(this.elements)'>
     <div class='modal-title-row'><h2 id='stockIssueFilterTitle'>Filter stock issues</h2></div>
@@ -2162,6 +2231,12 @@ let stockIssueSortColumn = 'last_reached_at';
 let stockIssueSortDirection = 'descending';
 let stockIssueScanSubmitting = false;
 let stockIssueActiveScan = null;
+let processingDataView = 'stock-issues';
+let copyrightGroups = [];
+let displayedCopyrightGroups = [];
+let copyrightDataRevision = 0;
+let copyrightSortColumn = 'latest';
+let copyrightSortDirection = 'descending';
 let activeSystemSection = 'overview';
 let queueVisible = false;
 let queuePayload = null;
@@ -4929,7 +5004,7 @@ function renderTemperatureGauges(payload) {
 }
 
 function showProcessingSection(sectionName) {
-  const normalized = ['run', 'reports', 'tools', 'stock-issues'].includes(sectionName) ? sectionName : 'run';
+  const normalized = ['run', 'reports', 'tools', 'stock-issues', 'copyright-data'].includes(sectionName) ? sectionName : 'run';
   activeProcessingSection = normalized;
   document.querySelectorAll('[data-processing-section]').forEach((section) => {
     section.classList.toggle('active', section.dataset.processingSection === normalized);
@@ -4937,10 +5012,203 @@ function showProcessingSection(sectionName) {
   document.querySelectorAll('[data-processing-target]').forEach((button) => {
     button.classList.toggle('active', button.dataset.processingTarget === normalized);
   });
+  const isDataView = ['stock-issues', 'copyright-data'].includes(normalized);
+  if (isDataView) processingDataView = normalized;
+  const dataTab = document.getElementById('processingDataTab');
+  dataTab.textContent = processingDataView === 'stock-issues' ? 'Stock Issue Data' : 'Copyright Data';
+  dataTab.classList.toggle('active', isDataView);
+  closeProcessingDataMenu(isDataView);
+  const menu = document.getElementById('processingDataMenu');
+  menu.querySelectorAll('[data-processing-data]').forEach(button => {
+    button.setAttribute('aria-current', String(button.dataset.processingData === processingDataView));
+  });
   const showStockIssues = normalized === 'stock-issues';
   document.getElementById('stockIssueScan').hidden = !showStockIssues;
   document.getElementById('stockIssueExport').hidden = !showStockIssues;
   if (showStockIssues) loadStockIssueData();
+  if (normalized === 'copyright-data') loadCopyrightData();
+}
+
+function activateProcessingDataTab() {
+  if (activeProcessingSection !== processingDataView) {
+    showProcessingSection(processingDataView);
+    return;
+  }
+  const tab = document.getElementById('processingDataTab');
+  const menu = document.getElementById('processingDataMenu');
+  if (!menu.hidden) {
+    closeProcessingDataMenu(true);
+    return;
+  }
+  const position = tab.getBoundingClientRect();
+  menu.style.top = `${position.bottom + 4}px`;
+  menu.style.left = `${Math.max(4, Math.min(position.left, document.documentElement.clientWidth - 184))}px`;
+  menu.hidden = false;
+  tab.setAttribute('aria-expanded', 'true');
+  menu.querySelector('button[aria-current="true"]').focus();
+}
+
+function closeProcessingDataMenu(restoreFocus = false) {
+  const menu = document.getElementById('processingDataMenu');
+  if (menu.hidden) return;
+  menu.hidden = true;
+  const tab = document.getElementById('processingDataTab');
+  tab.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) tab.focus();
+}
+
+document.addEventListener('click', event => {
+  if (!event.target.closest('#processingDataTab, #processingDataMenu')) closeProcessingDataMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeProcessingDataMenu(true);
+});
+
+async function loadCopyrightData() {
+  const refresh = document.getElementById('copyrightDataRefresh');
+  const status = document.getElementById('copyrightDataStatus');
+  const revision = ++copyrightDataRevision;
+  refresh.disabled = true;
+  status.textContent = 'Loading Copyright Data…';
+  try {
+    const data = await api('/api/copyright-data', {cache: 'no-store'});
+    if (revision !== copyrightDataRevision) return;
+    copyrightGroups = data.groups;
+    renderCopyrightData();
+    status.textContent = '';
+  } catch (error) {
+    if (revision === copyrightDataRevision) status.textContent = error.message || 'Could not load Copyright Data. Refresh to try again.';
+  } finally {
+    if (revision === copyrightDataRevision) refresh.disabled = false;
+  }
+}
+
+function applyCopyrightDates(clear = false) {
+  const from = document.getElementById('copyrightDateFrom');
+  const through = document.getElementById('copyrightDateThrough');
+  if (clear) from.value = through.value = '';
+  from.max = through.value;
+  through.min = from.value;
+  renderCopyrightData();
+}
+
+function filterCopyrightGroups(groups, from, through) {
+  return groups.flatMap(group => {
+    const runs = !from && !through ? group.runs : group.runs.filter(run => {
+      const date = workDateIso(run.completed_at);
+      return date && (!from || date >= from) && (!through || date <= through);
+    });
+    if (!runs.length) return [];
+    const orderCount = new Set(runs.map(run => run.order_id)).size;
+    return [{...group, runs, orderCount, latest: runs[0].completed_at}];
+  });
+}
+
+function sortCopyrightData(column) {
+  if (copyrightSortColumn === column) {
+    copyrightSortDirection = copyrightSortDirection === 'ascending' ? 'descending' : 'ascending';
+  } else {
+    copyrightSortColumn = column;
+    copyrightSortDirection = column === 'name' ? 'ascending' : 'descending';
+  }
+  renderCopyrightData();
+}
+
+function sortCopyrightGroups(groups, column, direction) {
+  const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+  const order = direction === 'ascending' ? 1 : -1;
+  return [...groups].sort((left, right) => {
+    const byName = collator.compare(left.name, right.name);
+    if (column === 'name') return order * byName;
+    const difference = column === 'orderCount' ? left.orderCount - right.orderCount
+      : Date.parse(left.latest) - Date.parse(right.latest);
+    return order * difference || byName;
+  });
+}
+
+function renderCopyrightData() {
+  const from = document.getElementById('copyrightDateFrom').value;
+  const through = document.getElementById('copyrightDateThrough').value;
+  document.querySelectorAll('[data-copyright-sort]').forEach(button => {
+    const header = button.closest('th');
+    if (button.dataset.copyrightSort === copyrightSortColumn) {
+      header.setAttribute('aria-sort', copyrightSortDirection);
+    } else {
+      header.removeAttribute('aria-sort');
+    }
+  });
+  const filtered = filterCopyrightGroups(copyrightGroups, from, through);
+  displayedCopyrightGroups = sortCopyrightGroups(filtered, copyrightSortColumn, copyrightSortDirection);
+  const body = document.getElementById('copyrightDataRows');
+  const empty = from || through ? 'No copyright runs match these dates.' : 'No copyright runs recorded yet.';
+  body.innerHTML = displayedCopyrightGroups.map((group, index) =>
+    `<tr onclick='openCopyrightReport(${index})'>`
+      + `<td><button type='button' class='stock-issue-link'>${esc(group.name)}</button></td>`
+      + `<td class='stock-issue-count'>${group.orderCount}</td>`
+      + `<td class='stock-issue-date'>${esc(fmtDate(group.latest))}</td></tr>`
+  ).join('') || `<tr><td colspan='3' class='muted'>${empty}</td></tr>`;
+}
+
+function openCopyrightReport(index) {
+  const group = displayedCopyrightGroups[index];
+  if (!group) return;
+  const dialog = document.getElementById('copyrightReport');
+  const editor = document.getElementById('copyrightGroupEditor');
+  const form = editor.querySelector('form');
+  const methods = {full: 'Full Cancel', partial: 'Partial', reachout: 'Reachout'};
+  document.getElementById('copyrightReportTitle').textContent = group.name;
+  document.getElementById('copyrightReportSummary').textContent =
+    `${group.orderCount} ${group.orderCount === 1 ? 'order' : 'orders'} · ${group.runs.length} ${group.runs.length === 1 ? 'run' : 'runs'}`;
+  document.getElementById('copyrightReportRows').innerHTML = group.runs.map(run =>
+    `<tr><td>${crmOrderLinkHtml(run.order_id, '#' + run.order_id)}</td>`
+      + `<td>${esc(methods[run.method] || run.method)}</td><td>${esc(run.names.join(', '))}</td>`
+      + `<td class='copyright-original-input'>${esc(run.input)}</td><td>${esc(fmtDateTime(run.completed_at))}</td></tr>`
+  ).join('');
+  const variants = sortCopyrightGroups(group.variants, 'name', 'ascending');
+  const others = sortCopyrightGroups(copyrightGroups.filter(other => other.id !== group.id), 'name', 'ascending');
+  editor.hidden = variants.length < 2 && !others.length;
+  editor.open = false;
+  form.dataset.groupId = group.id;
+  form.elements.variants.replaceChildren(
+    ...(variants.length > 1 && others.length ? [new Option('All variations', '*')] : []),
+    ...variants.map(variant => new Option(variant.name, variant.key)),
+  );
+  form.elements.destination.replaceChildren(new Option('Choose a group', ''), new Option('New group', 'new'),
+    ...others.map(other => new Option(other.name, other.id)));
+  syncCopyrightGroupEditor(form);
+  document.getElementById('copyrightGroupStatus').textContent = '';
+  dialog.showModal();
+}
+
+function syncCopyrightGroupEditor(form) {
+  const destination = form.elements.destination;
+  const newGroup = destination.options[1];
+  newGroup.disabled = form.elements.variants.value === '*' || form.elements.variants.options.length === 1;
+  if (newGroup.disabled && destination.value === 'new') destination.value = '';
+}
+
+async function moveCopyrightVariants(form) {
+  const group = copyrightGroups.find(item => item.id === form.dataset.groupId);
+  if (!group) return;
+  const key = form.elements.variants.value;
+  const destination = form.elements.destination.value;
+  const status = document.getElementById('copyrightGroupStatus');
+  const button = form.querySelector('button[type=submit]');
+  button.disabled = true;
+  status.textContent = '';
+  try {
+    await api('/api/copyright-data/groups/move', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({source: group.id, variants: key === '*' ? null : [key],
+        destination: destination === 'new' ? null : destination}),
+    });
+    document.getElementById('copyrightReport').close();
+    await loadCopyrightData();
+  } catch (error) {
+    status.textContent = error.message || 'Could not update the copyright groups.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function syncStockIssueScan(tasks) {

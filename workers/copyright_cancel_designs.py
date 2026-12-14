@@ -14,6 +14,7 @@ import re
 import tempfile
 import time
 
+from copyright_data import format_reason
 from runtime_paths import STATE_DIR
 
 
@@ -402,11 +403,14 @@ def verify_refunded(before, after, amount):
 
 def _ensure_partial_sales_note(shared, driver, crm_handle, selection, reason, process, receipt, financials):
     names = "; ".join(f"Tab {row['tab_number']}: {row['design_name']}" for row in selected_designs(selection))
-    note = f"Partial copyright cancellation - {names}\n{reason} copyright\nRefund ${receipt['refund_amount']}\nemailed copyright partial cancellation"
+    note_template = "Partial copyright cancellation - {names}\n{reason} copyright\nRefund ${amount}\nemailed copyright partial cancellation"
+    note = note_template.format(names=names, reason=format_reason(reason), amount=receipt["refund_amount"])
+    previous_note = note_template.format(names=names, reason=reason, amount=receipt["refund_amount"])
     normalized = lambda value: " ".join(str(value or "").split()).casefold()
     for attempt in range(3):
         state = shared._get_order_live_state(driver)
-        if normalized(note) in normalized(state.get("sales_notes")):
+        saved_notes = normalized(state.get("sales_notes"))
+        if normalized(note) in saved_notes or normalized(previous_note) in saved_notes:
             return
         if attempt == 2:
             raise CopyrightSelectionError("The partial copyright Sales Note did not persist after reload and one save retry. Stopped before sending the refund email.")

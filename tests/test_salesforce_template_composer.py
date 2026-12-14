@@ -603,6 +603,11 @@ class LocalTemplateBrowserTests(unittest.TestCase):
         self.assertEqual(len(cases),16)
         for index,(kind,process) in enumerate(cases):
             with self.subTest(kind=kind,template=process.salesforce_template):
+                formats_copyright_list = process.key in (
+                    shared.COPYRIGHT_CANCEL_PROCESS.key,
+                    shared.COPYRIGHT_CANCEL_PARTIAL_PROCESS.key,
+                    shared.COPYRIGHT_REACHOUT_PROCESS.key,
+                )
                 body='<p>Hello, '+html.escape(' '.join(process.body_markers))+'</p>'
                 if process.replace_body_placeholder_with_reason:
                     body+='<p><strong>[REASON]</strong></p>'
@@ -631,7 +636,8 @@ class LocalTemplateBrowserTests(unittest.TestCase):
                     # Color imports the extension through its existing legacy module alias.
                     stack.enter_context(mock.patch.object(color.extension,'_verify_final_recipients',return_value={}))
                     if kind=='general':
-                        result=shared._fill_salesforce_email_from_salesforce_template(self.driver,'1234567',process=process,reason='Test Reason',designs=designs)
+                        reason = 'Disney,WWE, Philadelphia Eagles' if formats_copyright_list else 'Test Reason'
+                        result=shared._fill_salesforce_email_from_salesforce_template(self.driver,'1234567',process=process,reason=reason,designs=designs)
                         state=result['state']
                     elif kind=='sleeves':
                         result=sleeves._prepare_and_send_salesforce_email(self.driver,'crm','1234567','customer@example.test','sleeve prints','$0.00','https://example.test/invoice',process=process,dry_run=True)
@@ -644,6 +650,8 @@ class LocalTemplateBrowserTests(unittest.TestCase):
                         state=result
                 self.assertIn('1234567',state['subject'])
                 self.assertTrue(state['body'])
+                if formats_copyright_list:
+                    self.assertIn('Disney, WWE, and Philadelphia Eagles', state['body'])
                 self.assertEqual(result.get('source') or result.get('template_source'),'local_json')
                 self.driver.find_element('id','send').click()
                 saved=self.driver.find_element('id','sentHtml').text

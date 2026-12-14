@@ -338,8 +338,8 @@ class PartialWorkflowTests(unittest.TestCase):
         self.assertEqual(kwargs["designs"], [DESIGNS[1]])
         return {"sent": not dry_run, "dry_run": dry_run, "activity_verified": not dry_run}
 
-    def run_partial(self, **kwargs):
-        return copyright.process_partial(shared, self.driver, "crm", SELECTION, "Protected character", CONTACT,
+    def run_partial(self, reason="Protected character", **kwargs):
+        return copyright.process_partial(shared, self.driver, "crm", SELECTION, reason, CONTACT,
                                          dry_run=kwargs.pop("dry_run", False), process=shared.COPYRIGHT_CANCEL_PARTIAL_PROCESS, **kwargs)
 
     def test_partial_removes_only_selected_design_and_refunds_only_its_credit(self):
@@ -433,6 +433,19 @@ class PartialWorkflowTests(unittest.TestCase):
         self.assertEqual(self.note.call_args_list[0], self.note.call_args_list[1])
         self.refund.assert_called_once()
         self.removal.assert_called_once()
+
+    def test_partial_retry_accepts_a_saved_comma_list_from_before_formatting(self):
+        reason = "Disney, WWE"
+        self.state["sales_notes"] = (
+            f"Partial copyright cancellation - Tab 2: {DESIGNS[1]['design_name']}\n"
+            f"{reason} copyright\nRefund $80.00\nemailed copyright partial cancellation"
+        )
+        result = self.run_partial(reason=reason)
+        self.assertTrue(result["refund"]["verified"])
+        self.note.assert_not_called()
+        self.assertEqual(copyright.load_receipt(copyright.receipt_path(SELECTION, reason))["reason"], reason)
+        self.assertTrue(self.run_partial(reason=reason)["already_completed"])
+        self.refund.assert_called_once()
 
     def test_note_that_never_persists_stops_after_one_retry_before_refund_or_email(self):
         self.note.side_effect = None

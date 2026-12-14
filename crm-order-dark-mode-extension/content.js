@@ -1002,6 +1002,11 @@ function validateStockIssueSuggestedValues(value, singular) {
   return { valid: true, values, message: "" };
 }
 
+function validateCopyrightNames(value) {
+  const names = value.split(',').map(name => name.trim());
+  return names.every(name => /[\p{L}\p{N}]/u.test(name.normalize('NFKC')));
+}
+
 function validateStockIssueSuggestedColors(value) {
   const result = validateStockIssueSuggestedValues(value, "color");
   return { ...result, colors: result.values };
@@ -1125,12 +1130,16 @@ function showCopyrightCancelConfirmation(automation, triggerButton, statusButton
   fullCancellation.textContent = 'Full cancellation';
   fullCancellation.style.setProperty('color', 'var(--crm-stock-error-color, #b91c1c)', 'important');
   const label = document.createElement('label');
-  label.textContent = 'Reason (required)';
+  label.textContent = 'Copyright names (required)';
   label.htmlFor = 'crm-copyright-cancel-reason';
   const reason = document.createElement('textarea');
   reason.id = label.htmlFor;
   reason.rows = 3;
   reason.required = true;
+  reason.placeholder = 'Separate multiple names with commas';
+  const inputStatus = document.createElement('p');
+  inputStatus.setAttribute('role', 'status');
+  inputStatus.hidden = true;
   Object.assign(reason.style, { display: 'block', width: '100%', minWidth: '0', maxWidth: '100%', boxSizing: 'border-box', marginTop: '6px', resize: 'vertical' });
   const actions = document.createElement('div');
   Object.assign(actions.style, { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' });
@@ -1147,7 +1156,10 @@ function showCopyrightCancelConfirmation(automation, triggerButton, statusButton
     .map(input => input.dataset.copyrightDesign);
   const refresh = () => {
     const count = selectedIds().length;
-    queue.disabled = !scan || !count || !reason.value.trim();
+    const valid = validateCopyrightNames(reason.value);
+    queue.disabled = !scan || !count || !valid;
+    inputStatus.hidden = valid || !reason.value.trim();
+    inputStatus.textContent = inputStatus.hidden ? '' : 'Enter a name between each comma.';
     if (!scan) return;
     summary.textContent = `${count} of ${scan.all_designs.length} tabs selected.`;
     if (count === scan.all_designs.length) summary.append(' ', fullCancellation);
@@ -1162,7 +1174,7 @@ function showCopyrightCancelConfirmation(automation, triggerButton, statusButton
     queueManualOrderAutomation(automation, triggerButton, statusButton, reason.value.trim(), { designs });
   });
   actions.append(back, queue);
-  dialog.append(title, picker, summary, label, reason, actions);
+  dialog.append(title, picker, summary, label, reason, inputStatus, actions);
   setOrderProcessorControlsDisabled(true);
   scanCopyrightDesigns(message => { picker.textContent = message; }).then(result => {
     if (!overlay.isConnected) return;
@@ -1291,6 +1303,7 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   document.getElementById("crm-order-automation-confirmation")?.remove();
   const asksFeedback = automation.key === "complicated_emb_to_hdd";
   const isOversizeEmb = automation.key === "oversize_emb_to_hdd";
+  const isCopyrightReachout = automation.key === "copyright_reachout";
   const selectsPrintAreas = asksFeedback || isOversizeEmb;
   const requiresReason = automation.requiresReason === true;
   const overlay = document.createElement("div");
@@ -1329,9 +1342,10 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
     dialog.append(designPicker);
   }
   let reasonInput = null;
+  const inputStatus = isCopyrightReachout ? document.createElement('p') : null;
   if (requiresReason) {
     const label = document.createElement("label");
-    label.textContent = "Reason (required)";
+    label.textContent = isCopyrightReachout ? "Copyright names (required)" : "Reason (required)";
     label.htmlFor = "crm-order-automation-reason";
     Object.assign(label.style, { display: "block", marginBottom: "5px", fontWeight: "700" });
     reasonInput = document.createElement("textarea");
@@ -1339,12 +1353,17 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
     reasonInput.rows = 4;
     reasonInput.required = true;
     reasonInput.setAttribute("aria-required", "true");
-    reasonInput.placeholder = "Enter the reason to continue";
+    reasonInput.placeholder = isCopyrightReachout ? "Separate multiple names with commas" : "Enter the reason to continue";
     Object.assign(reasonInput.style, {
       width: "100%", boxSizing: "border-box", resize: "vertical", padding: "8px", border: "1px solid #64748b", borderRadius: "3px",
       font: "14px system-ui, sans-serif"
     });
     dialog.append(label, reasonInput);
+    if (inputStatus) {
+      inputStatus.setAttribute('role', 'status');
+      inputStatus.hidden = true;
+      dialog.append(inputStatus);
+    }
   }
   const actions = document.createElement("div");
   Object.assign(actions.style, { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "18px" });
@@ -1359,7 +1378,13 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
     padding: "7px 11px", borderRadius: "3px", color: "#fff"
   });
   const refreshContinueButtonState = () => {
-    const enabled = (!requiresReason || Boolean(String(reasonInput?.value || "").trim())) &&
+    const reason = String(reasonInput?.value || "").trim();
+    const valid = isCopyrightReachout ? validateCopyrightNames(reason) : Boolean(reason);
+    if (inputStatus) {
+      inputStatus.hidden = valid || !reason;
+      inputStatus.textContent = inputStatus.hidden ? '' : 'Enter a name between each comma.';
+    }
+    const enabled = (!requiresReason || valid) &&
       (!selectsPrintAreas || selectedDesigns().length > 0);
     continueButton.disabled = !enabled;
     const noButton = actions.querySelector('[data-emb-no]');
@@ -1373,7 +1398,7 @@ function showOrderAutomationConfirmation(automation, triggerButton, statusButton
   cancel.addEventListener("click", () => overlay.remove());
   continueButton.addEventListener("click", () => {
     const reason = String(reasonInput?.value || "").trim();
-    if (requiresReason && !reason) return;
+    if (requiresReason && (!reason || (isCopyrightReachout && !validateCopyrightNames(reason)))) return;
     const designs = selectedDesigns();
     if (selectsPrintAreas && !designs.length) return;
     overlay.remove();

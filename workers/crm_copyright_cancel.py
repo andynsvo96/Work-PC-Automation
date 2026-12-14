@@ -68,6 +68,7 @@ from config import (
     SALESFORCE_UNRESPONSIVE_CANCEL_TEMPLATE,
 )
 import config as _config
+import copyright_data
 from runtime_paths import STATE_DIR, resolve_runtime_file, write_json_atomically
 from workers.salesforce_verification import (
     consume_submitted_code,
@@ -4872,6 +4873,8 @@ def _verify_local_email_template_loaded(driver, order_id, subject, body):
 
 def _replace_salesforce_body_placeholder_with_reason(driver, reason, process=COPYRIGHT_REACHOUT_PROCESS):
     process = _cancel_process_for_key(process) if isinstance(process, str) else process
+    if process.key in copyright_data.TRACKED_WORKFLOWS or process.key == COPYRIGHT_CANCEL_PARTIAL_PROCESS.key:
+        reason = copyright_data.format_reason(reason)
     clean_reason = _clean_text(reason)
     if not clean_reason:
         raise CopyrightCancelError(f"{process.display_name} body replacement requires a reason.")
@@ -7084,7 +7087,8 @@ def _requires_salesforce_refund_case(payment):
     return _has_positive_payment_amount(payment) and not _is_stripe_payment(payment)
 
 
-def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, design_tab_count=None, print_method=None):
+def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, design_tab_count=None, print_method=None,
+                       *, format_copyright=True):
     if designs is not None and process.key in (COMPLICATED_EMB_TO_HDD_PROCESS.key, COMPLICATED_EMB_FEEDBACK_PROCESS.key):
         from complicated_emb import normalize_designs
         numbers = [str(row["tab_number"]) for row in normalize_designs(designs)]
@@ -7103,6 +7107,8 @@ def _cancel_sales_note(reason, process=COPYRIGHT_CANCEL_PROCESS, designs=None, d
         return "Oversize embroidery. Switched to Screen Printing to keep the design size. Emailed"
     if process.fixed_sales_note:
         return process.fixed_sales_note
+    if format_copyright and process.key in copyright_data.TRACKED_WORKFLOWS:
+        reason = copyright_data.format_reason(reason)
     clean_reason = _clean_text(reason)
     if not clean_reason:
         raise CopyrightCancelError(_missing_reason_error(process))
@@ -7133,6 +7139,8 @@ def _append_copyright_cancel_sales_note(driver, reason, dry_run=False, process=C
         """,
     )
     matching_notes = [note]
+    if process.key in copyright_data.TRACKED_WORKFLOWS:
+        matching_notes.append(_cancel_sales_note(reason, process, format_copyright=False))
     if design_tab_count == 1 and print_method != "screen_printing":
         # Keep retries compatible with the original single-order note format.
         matching_notes.append(process.fixed_sales_note)
@@ -9299,6 +9307,18 @@ def run_process_order(args):
             message = f"Order failed: {email_error}"
         elif (details.get("salesforce") or {}).get("skipped"):
             message += f" {(details.get('salesforce') or {}).get('message')}"
+        if not email_error and not args.dry_run and (details.get("salesforce") or {}).get("activity_verified") is True:
+            method = None
+            if args.process == copyright_data.COPYRIGHT_REACHOUT:
+                method = "reachout"
+            elif args.process == copyright_data.COPYRIGHT_CANCEL and not args.skip_refund_click:
+                method = details.get("cancellation_scope")
+            if method in {"full", "partial", "reachout"}:
+                try:
+                    copyright_data.record_run(STATE_DIR, details["order_id"], method, args.reason)
+                except (OSError, ValueError):
+                    # A dashboard write must not turn a confirmed workflow into a retryable failure.
+                    message += " The completed run could not be saved to Copyright Data."
         _write_result(
             not email_error,
             message,
