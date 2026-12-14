@@ -31,11 +31,10 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
                            "--window-size=1100,1000", f"--user-data-dir={Path(folder) / 'profile'}"):
                 options.add_argument(option)
             with webdriver.Chrome(service=Service(driver_path), options=options) as driver:
-                driver.get(fixture.as_uri())
-                self.verify_dashboard(driver)
+                self.verify_dashboard(driver, fixture.as_uri())
 
-    def verify_dashboard(self, driver):
-        driver.execute_script("""
+    def verify_dashboard(self, driver, fixture_url):
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
             const first = new Date(2026, 11, 13, 12, 0).toISOString();
             const second = new Date(2026, 11, 14, 12, 0).toISOString();
             const latest = new Date(2026, 11, 14, 13, 0).toISOString();
@@ -56,7 +55,8 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
               }
               return {ok:true,status:200,json:async()=>data};
             };
-        """)
+        """})
+        driver.get(fixture_url)
         wait = WebDriverWait(driver, 6)
 
         def element(selector):
@@ -72,6 +72,15 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         wait.until(lambda _: not element("#processingDataMenu").is_displayed())
         element("#processingDataTab").click()
         element("[data-processing-data=copyright-data]").click()
+        wait.until(lambda _: "Disney" in element("#copyrightDataRows").text)
+        driver.refresh()
+        wait.until(lambda _: element("#copyrightDataTitle").is_displayed() and "Disney" in element("#copyrightDataRows").text)
+        element("#tabBtnAutomation").click()
+        driver.refresh()
+        self.assertTrue(element("#tabAutomation").is_displayed())
+        element("#tabBtnProcessing").click()
+        self.assertEqual(element("#processingDataTab").text, "Copyright Data")
+        element("#processingDataTab").click()
         wait.until(lambda _: "Disney" in element("#copyrightDataRows").text)
         self.assertEqual(element("#processingDataTab").text, "Copyright Data")
         self.assertFalse(element("#stockIssueScan").is_displayed())
@@ -135,6 +144,8 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
                          {"source": "disney", "variants": ["walt disney"], "destination": None})
         element("#processingDataTab").click()
         element("[data-processing-data=stock-issues]").click()
+        driver.refresh()
+        wait.until(lambda _: element("#stockIssueScan").is_displayed())
         self.assertTrue(element("#stockIssueScan").is_displayed())
         self.assertFalse(element("#copyrightDataTitle").is_displayed())
         driver.set_window_size(440, 850)

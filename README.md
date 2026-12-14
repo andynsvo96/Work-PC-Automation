@@ -489,7 +489,9 @@ Each computer stores its own history in `runtime/state/stock_issue_data.json`.
 
 In **Processing**, open **Stock Issue Data** and click the active tab again to
 switch to **Copyright Data**. Use the same dropdown to switch back to Stock
-Issue Data for **SCAN** and **Export**.
+Issue Data for **SCAN** and **Export**. The browser remembers the last data view
+you selected. If you leave the dashboard on that view, it reopens after a
+refresh or server restart.
 
 The table groups known aliases, unambiguous initials, and close spelling matches
 under the most common submitted name. Sort by **Copyright**, **Orders Affected**,

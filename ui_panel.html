@@ -2237,9 +2237,11 @@ if (UI_OPENED_FROM_FILE) {
 }
 
 const fieldMap = {};
+const PROCESSING_DATA_STORAGE_KEY = 'automation.ui.processing-data';
+const savedProcessingData = loadProcessingDataPreference();
 let lastConfigGroups = null;
 let activeTab = 'automation';
-let activeProcessingSection = 'run';
+let activeProcessingSection = savedProcessingData.open ? savedProcessingData.view : 'run';
 let stockIssueRows = [];
 let displayedStockIssueRows = [];
 let stockIssueFilters = {solution: '', from: '', through: ''};
@@ -2247,7 +2249,7 @@ let stockIssueSortColumn = 'last_reached_at';
 let stockIssueSortDirection = 'descending';
 let stockIssueScanSubmitting = false;
 let stockIssueActiveScan = null;
-let processingDataView = 'stock-issues';
+let processingDataView = savedProcessingData.view;
 let copyrightGroups = [];
 let displayedCopyrightGroups = [];
 let copyrightDataRevision = 0;
@@ -5020,6 +5022,20 @@ function renderTemperatureGauges(payload) {
   }
 }
 
+function loadProcessingDataPreference() {
+  try {
+    const saved = JSON.parse(storageGet(PROCESSING_DATA_STORAGE_KEY));
+    if (['stock-issues', 'copyright-data'].includes(saved?.view)) {
+      return {view: saved.view, open: saved.open === true};
+    }
+  } catch (_) {}
+  return {view: 'stock-issues', open: false};
+}
+
+function saveProcessingDataPreference(open) {
+  storageSet(PROCESSING_DATA_STORAGE_KEY, JSON.stringify({view: processingDataView, open}));
+}
+
 function showProcessingSection(sectionName) {
   const normalized = ['run', 'reports', 'tools', 'stock-issues', 'copyright-data'].includes(sectionName) ? sectionName : 'run';
   activeProcessingSection = normalized;
@@ -5031,6 +5047,7 @@ function showProcessingSection(sectionName) {
   });
   const isDataView = ['stock-issues', 'copyright-data'].includes(normalized);
   if (isDataView) processingDataView = normalized;
+  saveProcessingDataPreference(isDataView && activeTab === 'processing');
   const dataTab = document.getElementById('processingDataTab');
   dataTab.textContent = processingDataView === 'stock-issues' ? 'Stock Issue Data' : 'Copyright Data';
   dataTab.classList.toggle('active', isDataView);
@@ -5480,6 +5497,7 @@ function setActiveTab(tabName) {
   if (legacySystemSection) tabName = 'system';
   const capabilityNotice = document.getElementById('platformCapabilityNotice');
   if (capabilityNotice) capabilityNotice.classList.remove('active');
+  if (activeTab === 'processing' && tabName !== 'processing') saveProcessingDataPreference(false);
   activeTab = ['automation', 'processing', 'console', 'system', 'settings'].includes(tabName) ? tabName : 'automation';
   const isAutomation = activeTab === 'automation';
   const isProcessing = activeTab === 'processing';
@@ -11224,6 +11242,7 @@ async function reloadAll() {
 
 applyColorTheme(document.documentElement.dataset.theme);
 restoreSettingsSection();
+if (savedProcessingData.open) setActiveTab('processing');
 
 if (!UI_OPENED_FROM_FILE) {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {});
