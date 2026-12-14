@@ -775,6 +775,24 @@
       "crm_product_id": "258R",
       "sanmar_product_id": "258",
       "colors": []
+    },
+    {
+      "crm_product_id": "J335",
+      "sanmar_product_id": "J335",
+      "colors": [
+        {
+          "crm_color_id": "DB Nvy/Bat Gry",
+          "sanmar_color_id": "Dress Blue Navy/ Battleship Grey"
+        },
+        {
+          "crm_color_id": "Black/Batl Gry",
+          "sanmar_color_id": "Black/ Battleship Grey"
+        },
+        {
+          "crm_color_id": "NtSky Bl/DB Ny",
+          "sanmar_color_id": "Night Sky Blue/ Dress Blue Navy"
+        }
+      ]
     }
   ]
 }
