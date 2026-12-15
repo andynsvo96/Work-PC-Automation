@@ -78,6 +78,48 @@ class RetainedOriginalVerificationTests(unittest.TestCase):
                 self.verify(**changed)
 
 
+class SplitStockCopyVerificationTests(unittest.TestCase):
+    def test_accepts_saved_po_on_design_with_different_tab_label(self):
+        driver = mock.Mock()
+        row = {"vendor": "S&S Activewear", "po": "H-Source-WK01"}
+        design = {
+            "tab_number": 1, "design_id": "101", "design_name": "Team 2026",
+            "quantity": 1, "subtotal": "29.51", "stock": {"manual_order_rows": [row]},
+        }
+        split_order = {
+            "split_index": 1, "order_id": "5422490",
+            "stock_transfer_records": [{**row, "source_design_id": "101", "source_design_name": "Team 2026"}],
+        }
+        tab = {"tab_number": 1, "label": "H-Replacement 1 - QTY: 1 View Proofs"}
+        with mock.patch.object(splitter, "_open_order_scope_with_reload") as reload_order, \
+             mock.patch.object(splitter, "_scan_original_order", return_value={"designs": [design]}), \
+             mock.patch.object(splitter, "_activate_stock_tab", return_value=tab), \
+             mock.patch.object(splitter, "_scan_current_design_detail", return_value=design), \
+             mock.patch.object(splitter, "_crm_manual_order_row_exists", return_value=True) as row_exists, \
+             mock.patch.object(splitter._product_separator, "_record_separator_manual_orders") as record:
+            result = splitter._copy_stock_records_to_split_orders(driver, [split_order])
+
+        self.assertTrue(result["orders"][0]["verification"]["verified"])
+        self.assertEqual(result["orders"][0]["already_present_count"], 1)
+        self.assertEqual(reload_order.call_count, 2)
+        self.assertEqual(record.call_args.args[3]["manual_order_records"], [])
+        row_exists.assert_called_once_with(driver, row["po"], vendor_name=row["vendor"], strict=True)
+
+    def test_does_not_accept_po_on_wrong_active_design(self):
+        record = {
+            "target_tab_number": 1, "target_design_id": "101", "target_tab_name": "Team 2026",
+            "po": "H-Source-WK01", "vendor": "S&S Activewear",
+        }
+        with mock.patch.object(splitter, "_activate_stock_tab", return_value={"tab_number": 1}), \
+             mock.patch.object(splitter, "_scan_current_design_detail", return_value={"design_id": "202"}), \
+             mock.patch.object(splitter, "_crm_manual_order_row_exists", return_value=True) as row_exists:
+            result = splitter._verify_split_stock_records(mock.Mock(), [record])
+
+        self.assertFalse(result["verified"])
+        self.assertIn("active design", result["missing_records"][0]["missing_reason"])
+        row_exists.assert_not_called()
+
+
 class RetainedSplitStockTests(unittest.TestCase):
     def recheck(self, *, ordered=True, readable=True, trimmed=True):
         report = source_report()

@@ -53,6 +53,7 @@ from config import (
     PROCESSOR_PROFILE_DIR,
 )
 import crm_product_separator as _product_separator
+from crm_shipping_bypasser import _activate_stock_tab, _crm_manual_order_row_exists
 from slack_team import run as _run_slack_team
 from m6_posting import skipped_post_result
 
@@ -3149,6 +3150,28 @@ def _switch_split_method_for_ordered_stock(
     return transfer_note
 
 
+def _verify_split_stock_records(driver, records):
+    missing = []
+    for record in records:
+        tab_number = int(record["target_tab_number"])
+        tab = _activate_stock_tab(driver, tab_number - 1)
+        if not tab or tab.get("tab_number") != tab_number:
+            missing.append({**record, "missing_reason": "target stock tab could not be selected"})
+            continue
+        # CRM can label the tab with a stock PO unrelated to its design name.
+        design = _scan_current_design_detail(driver, tab_number)
+        design_id = record["target_design_id"]
+        if design_id:
+            matches_design = design["design_id"] == design_id
+        else:
+            matches_design = _normalize_design_name(design["design_name"]) == _normalize_design_name(record["target_tab_name"])
+        if not matches_design:
+            missing.append({**record, "missing_reason": "active design did not match the target design"})
+        elif not _crm_manual_order_row_exists(driver, record["po"], vendor_name=record["vendor"], strict=True):
+            missing.append({**record, "missing_reason": "matching vendor and PO were not visible on the target design"})
+    return {"verified": not missing, "missing_records": missing, "source": "crm_dom"}
+
+
 def _copy_stock_records_to_split_orders(driver, split_orders, login_wait_seconds=0):
     results = []
     for split_order in sorted(split_orders or [], key=lambda item: int(item.get("split_index") or 0)):
@@ -3175,8 +3198,7 @@ def _copy_stock_records_to_split_orders(driver, split_orders, login_wait_seconds
         for record in matched_records:
             design = existing_designs.get(int(record.get("target_tab_number") or 0), {})
             rows = (design.get("stock") or {}).get("manual_order_rows") or []
-            expected_po = _clean_text(record.get("po")).lower()
-            if not any(_clean_text(row.get("po")).lower() == expected_po for row in rows):
+            if not any(_product_separator._manual_order_row_matches(row, record["po"], record["vendor"]) for row in rows):
                 missing_records.append(record)
         try:
             recording = _product_separator._record_separator_manual_orders(
@@ -3196,7 +3218,7 @@ def _copy_stock_records_to_split_orders(driver, split_orders, login_wait_seconds
             order_id=order_id,
             label=f"split order {order_id} stock-copy verification",
         )
-        verification = _product_separator._verify_manual_order_records_visible_in_dom(driver, matched_records)
+        verification = _verify_split_stock_records(driver, matched_records)
         if not verification.get("verified"):
             raise SplitterError(
                 f"Stock PO copy verification failed for split order {order_id}: "
