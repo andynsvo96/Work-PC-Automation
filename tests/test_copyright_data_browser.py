@@ -27,13 +27,14 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
             html = html.replace("window.location.replace(LOCAL_SERVER_ORIGIN + '/ui');", "", 1)
             fixture.write_text(html, encoding="utf-8")
             options = webdriver.ChromeOptions()
+            options.add_experimental_option("prefs", {"download.default_directory": folder})
             for option in ("--headless=new", "--disable-background-networking", "--disable-gpu", "--no-sandbox",
                            "--window-size=1100,1000", f"--user-data-dir={Path(folder) / 'profile'}"):
                 options.add_argument(option)
             with webdriver.Chrome(service=Service(driver_path), options=options) as driver:
-                self.verify_dashboard(driver, fixture.as_uri())
+                self.verify_dashboard(driver, fixture.as_uri(), Path(folder))
 
-    def verify_dashboard(self, driver, fixture_url):
+    def verify_dashboard(self, driver, fixture_url, download_dir):
         driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
             const first = new Date(2026, 11, 13, 12, 0).toISOString();
             const second = new Date(2026, 11, 14, 12, 0).toISOString();
@@ -47,6 +48,11 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
               runs:[{...one,names:['WWE'],completed_at:latest}]}];
             window.fetch = async (path, options) => {
               const data = {success:true, groups, rows:[], csrf_token:'fixture'};
+              if (path === '/api/copyright-data/export') {
+                return new Response('fixture workbook', {
+                  headers: {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},
+                });
+              }
               if (path === '/api/copyright-data/groups/move') {
                 window.fixtureMove = JSON.parse(options.body);
                 disney.runs = [one, three];
@@ -65,6 +71,8 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         element("#tabBtnProcessing").click()
         element("#processingDataTab").click()
         self.assertTrue(element("#stockIssueScan").is_displayed())
+        self.assertTrue(element("#stockIssueExport").is_displayed())
+        self.assertFalse(element("#copyrightDataExport").is_displayed())
         self.assertFalse(element("#processingDataMenu").is_displayed())
         element("#processingDataTab").click()
         wait.until(lambda _: element("#processingDataMenu").is_displayed())
@@ -85,6 +93,7 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         self.assertEqual(element("#processingDataTab").text, "Copyright Data")
         self.assertFalse(element("#stockIssueScan").is_displayed())
         self.assertFalse(element("#stockIssueExport").is_displayed())
+        self.assertTrue(element("#copyrightDataExport").is_displayed())
         self.assertTrue(element("#copyrightDataFilter").is_displayed())
         self.assertFalse(element("#copyrightDateFrom").is_displayed())
         self.assertFalse(element("#copyrightDateThrough").is_displayed())
@@ -128,6 +137,10 @@ class CopyrightDashboardBrowserTests(unittest.TestCase):
         self.assertEqual(element("#copyrightDataFilter").get_attribute("aria-label"), "Filter copyright dates")
         filter_day("2026-12-13")
         self.assertNotIn("WWE", element("#copyrightDataRows").text)
+        element("#copyrightDataExport").click()
+        export = download_dir / "copyright-data.xlsx"
+        wait.until(lambda _: export.is_file())
+        self.assertEqual(export.read_text(encoding="utf-8"), "fixture workbook")
         element("#copyrightDataRows button").click()
         self.assertIn("Partial", element("#copyrightReportRows").text)
         self.assertIn("Full Cancel", element("#copyrightReportRows").text)

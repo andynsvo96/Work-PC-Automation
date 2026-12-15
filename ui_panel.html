@@ -1167,7 +1167,8 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       <button class='workspace-nav-btn' type='button' data-processing-data='stock-issues' onclick="showProcessingSection('stock-issues')">Stock Issue Data</button>
       <button class='workspace-nav-btn' type='button' data-processing-data='copyright-data' onclick="showProcessingSection('copyright-data')">Copyright Data</button>
     </div>
-    <button class='tiny' type='button' id='stockIssueExport' onclick='exportStockIssueData()' hidden>Export</button>
+    <button class='tiny' type='button' id='stockIssueExport' onclick="exportProcessingData(this, 'stock-issue-data', 'Stock Issue Data', 'stockIssueDataStatus')" hidden>Export</button>
+    <button class='tiny' type='button' id='copyrightDataExport' onclick="exportProcessingData(this, 'copyright-data', 'Copyright Data', 'copyrightDataStatus')" hidden>Export</button>
   </div>
 
   <section class='workspace-section active' data-processing-section='run'>
@@ -5115,10 +5116,12 @@ function showProcessingSection(sectionName) {
     button.setAttribute('aria-current', String(button.dataset.processingData === processingDataView));
   });
   const showStockIssues = normalized === 'stock-issues';
+  const showCopyright = normalized === 'copyright-data';
   document.getElementById('stockIssueScan').hidden = !showStockIssues;
   document.getElementById('stockIssueExport').hidden = !showStockIssues;
+  document.getElementById('copyrightDataExport').hidden = !showCopyright;
   if (showStockIssues) loadStockIssueData();
-  if (normalized === 'copyright-data') loadCopyrightData();
+  if (showCopyright) loadCopyrightData();
 }
 
 function activateProcessingDataTab() {
@@ -5350,20 +5353,19 @@ async function startStockIssueScan() {
   }
 }
 
-async function exportStockIssueData() {
-  const button = document.getElementById('stockIssueExport');
-  const status = document.getElementById('stockIssueDataStatus');
+async function exportProcessingData(button, name, title, statusId) {
+  const status = document.getElementById(statusId);
   button.disabled = true;
   try {
-    const response = await fetch('/api/stock-issue-data/export', {cache: 'no-store'});
+    const response = await fetch(`/api/${name}/export`, {cache: 'no-store'});
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.message || 'Could not export Stock Issue Data.');
+      throw new Error(data.message || `Could not export ${title}.`);
     }
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'stock-issue-data.xlsx';
+    link.download = `${name}.xlsx`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {

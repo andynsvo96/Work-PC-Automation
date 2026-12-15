@@ -15318,6 +15318,18 @@ def api_copyright_data():
         return jsonify({"success": False, "message": "Could not load Copyright Data. Refresh to try again."}), 503
 
 
+@app.get("/api/copyright-data/export")
+def api_copyright_export():
+    from stock_issue_export import build_copyright_workbook
+
+    try:
+        groups = copyright_data.load_groups(STATE_DIR)
+        return _processing_data_download(build_copyright_workbook(groups), "copyright-data.xlsx")
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        logger.warning("Could not export Copyright Data: %s", exc)
+        return jsonify({"success": False, "message": "Could not export Copyright Data. Try again."}), 503
+
+
 @app.post("/api/copyright-data/groups/move")
 def api_move_copyright_data_variants():
     data = request.get_json(silent=True)
@@ -15352,13 +15364,17 @@ def api_stock_issue_export():
 
     try:
         rows = stock_issue_data.load_rows(STATE_DIR)
-        response = send_file(build_workbook(rows), as_attachment=True, download_name="stock-issue-data.xlsx",
-                             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        response.headers["Cache-Control"] = "no-store"
-        return response
+        return _processing_data_download(build_workbook(rows), "stock-issue-data.xlsx")
     except (OSError, ValueError) as exc:
         logger.warning("Could not export Stock Issue Data: %s", exc)
         return jsonify({"success": False, "message": "Could not export Stock Issue Data. Try again."}), 503
+
+
+def _processing_data_download(workbook, filename):
+    response = send_file(workbook, as_attachment=True, download_name=filename,
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get('/assets/<any("vendor-stock-styles.js","vendor-stock-links.js"):filename>')

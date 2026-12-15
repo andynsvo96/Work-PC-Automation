@@ -1,10 +1,14 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+from openpyxl import load_workbook
 
 import copyright_data
 import server
@@ -152,3 +156,40 @@ class CopyrightDataTests(unittest.TestCase):
             response = client.post(move_url, json=move, headers={"X-CSRF-Token": "fixture-token"})
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(len(client.get(get_url).json["groups"]), 2)
+
+    def test_export_downloads_the_grouped_summary_as_excel_values(self):
+        stamps = [datetime(2026, 12, day, 12, tzinfo=timezone.utc) for day in range(10, 14)]
+        with patch.object(copyright_data, "datetime") as clock:
+            clock.now.side_effect = stamps
+            self.add("1234567", "Disney, WWE")
+            self.add("1234567", "Walt Disney", "partial")
+            self.add("1234568", "Disney", "full")
+            self.add("1234569", "=1+1")
+
+        url = "/api/copyright-data/export"
+        with (patch.object(server, "APP_PIN_REQUIRED", True), patch.object(server, "app_security_config", object()),
+              patch.dict(server.app.config, {"SECRET_KEY": "test-fixture-session-key"}),
+              patch.object(server, "STATE_DIR", self.root),
+              patch.object(server, "_automation_version_block_reason", return_value=None)):
+            client = server.app.test_client()
+            self.assertEqual(client.get(url).status_code, 401)
+            with client.session_transaction() as session:
+                session["app_authenticated"] = True
+            response = client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertIn("attachment; filename=copyright-data.xlsx", response.headers["Content-Disposition"])
+        self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        with BytesIO(response.data) as file:
+            sheet = load_workbook(file).active
+            self.assertEqual(sheet.title, "Copyright Data")
+            self.assertEqual(sheet.freeze_panes, "A2")
+            self.assertEqual(sheet.auto_filter.ref, "A1:C4")
+            self.assertEqual(list(sheet.values), [
+                ("Copyright", "Orders Affected", "Last Used"),
+                ("=1+1", 1, stamps[3].isoformat()),
+                ("Disney", 2, stamps[2].isoformat()),
+                ("WWE", 1, stamps[0].isoformat()),
+            ])
+            self.assertEqual(sheet["A2"].data_type, "s")
