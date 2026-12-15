@@ -97,7 +97,7 @@
     vertical-align: middle;
   }
   html #view-orders-index #status-menu-inputs .crm-order-sales-reviewed,
-  html #preview-pane .order-status-apply-input > .crm-order-sales-reviewed {
+  html #preview-pane .order-status-apply-input > .dropdown > .crm-order-sales-reviewed {
     margin: 0 !important;
     background-color: #58d36d !important;
     border-color: #349d4b !important;
@@ -106,11 +106,12 @@
     font-weight: 700;
   }
   html #view-orders-index #status-menu-inputs .crm-order-sales-reviewed:hover:not(:disabled),
-  html #preview-pane .order-status-apply-input > .crm-order-sales-reviewed:hover:not(:disabled) {
+  html #preview-pane .order-status-apply-input > .dropdown > .crm-order-sales-reviewed:hover:not(:disabled) {
     background-color: #81e490 !important;
   }
-  #preview-pane .order-status-apply-input:has(> .crm-order-sales-reviewed) > input { min-width: 0; }
-  #status-menu-inputs .crm-order-sales-reviewed + .dropdown-toggle { display: none !important; }
+  #preview-pane .order-status-apply-input > .dropdown > .crm-order-sales-reviewed { height: 100%; }
+  #status-menu-inputs .crm-order-sales-reviewed + .dropdown-toggle,
+  #preview-pane .order-status-apply-input > .dropdown > .crm-order-sales-reviewed + .dropdown-toggle { display: none !important; }
   .crm-edit-previews { clear: both; margin: 22px 0; padding: 16px; box-sizing: border-box; background: #f4f5f7; color: #263244; }
   .crm-edit-previews h4 { text-align: center; margin: 0 0 7px; font-size: 19px; }
   .crm-edit-previews-caption { text-align: center; color: #536276; }

@@ -715,7 +715,7 @@ function crmRefreshListSalesReview(table) {
     crmListSalesReviewControl = { form, button, status };
   }
   const { button } = crmListSalesReviewControl;
-  if (toggle.parentElement.previousElementSibling !== button) toggle.parentElement.before(button);
+  if (toggle.previousElementSibling !== button) toggle.before(button);
   if (button.disabled !== blocked) button.disabled = blocked;
 }
 

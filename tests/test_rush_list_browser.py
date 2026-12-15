@@ -117,13 +117,17 @@ class RushListBrowserTests(unittest.TestCase):
         button = wait.until(lambda d: d.find_element(*selector))
         self.assertEqual(button.text, "✓")
         self.assertIn(button.value_of_css_property("background-color"), ("rgb(88, 211, 109)", "rgba(88, 211, 109, 1)"))
+        toggle = self.driver.find_element(By.CSS_SELECTOR, "#preview-pane .dropdown-toggle")
+        self.assertFalse(toggle.is_displayed())
+        apply = self.driver.find_element(By.CSS_SELECTOR, '#preview-pane [ng-click="orderStatusApplyController.apply()"]')
+        self.assertAlmostEqual(button.rect["x"] + button.rect["width"], apply.rect["x"], delta=1)
         self.driver.execute_script("arguments[0].click();", button)
         self.assertEqual(self.driver.execute_script("return fixtureStatusRequests;"), [])
 
         self.driver.find_element(By.CSS_SELECTOR, "#tan-one td:last-child").click()
-        toggle = (By.CSS_SELECTOR, "#preview-pane .dropdown-toggle")
-        self.driver.find_element(*toggle).click()
-        self.driver.find_element(By.XPATH, "//a[normalize-space()='Stock Auto Ordering Unlocked']").click()
+        self.driver.find_element(By.ID, "order-status-apply-input").send_keys("unlock")
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "#preview-pane [uib-typeahead-popup] a")).click()
+        self.assertTrue(apply.is_enabled())
         wait.until(lambda d: d.find_element(*selector).is_enabled())
         button.click()
         feedback = (By.CSS_SELECTOR, '#preview-pane [ng-show="orderStatusApplyController.statusMessage"]')
@@ -131,7 +135,7 @@ class RushListBrowserTests(unittest.TestCase):
         self.assertEqual(self.driver.execute_script("return fixtureStatusRequests;"),
                          [{"status": "Sales Reviewed", "ids": ["1234601"]}])
         self.assertEqual(self.selected_order_ids(), ["1234601"])
-        self.assertTrue(self.driver.find_element(*toggle).is_displayed())
+        self.assertTrue(apply.is_displayed())
 
         self.driver.execute_script("""
             document.querySelector('#purple').dispatchEvent(new MouseEvent('click', {bubbles:true, ctrlKey:true}));
@@ -156,7 +160,7 @@ class RushListBrowserTests(unittest.TestCase):
         selector = (By.CSS_SELECTOR, "#preview-pane .crm-order-sales-reviewed")
         button = wait.until(lambda d: d.find_element(*selector))
         self.driver.execute_script("""
-            document.querySelector('order-status-apply .dropdown-menu li:last-child a').click();
+            document.querySelector('order-status-apply .dropdown > ul li:last-child a').click();
             fixtureRejectStatusChoice = true;
         """)
         button.click()

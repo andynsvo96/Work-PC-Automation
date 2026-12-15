@@ -75,6 +75,9 @@
   <order-status-apply order-selection="report.selection">
     <div class="order-status-apply-input loading-container">
       <input type="text" id="order-status-apply-input">
+      <ul class="dropdown-menu" uib-typeahead-popup hidden>
+        <li><a>Stock Auto Ordering Unlocked</a></li>
+      </ul>
       <div class="dropdown">
         <button type="button" class="btn btn-primary dropdown-toggle" aria-label="Choose status">▾</button>
         <ul class="dropdown-menu" hidden>
@@ -115,18 +118,24 @@
     const statusWidget = preview.querySelector('order-status-apply');
     const statusField = statusWidget.querySelector('input');
     const statusApply = statusWidget.querySelector('[ng-click="orderStatusApplyController.apply()"]');
-    const statusMenu = statusWidget.querySelector('.dropdown-menu');
+    const statusMenu = statusWidget.querySelector('.dropdown > .dropdown-menu');
+    const suggestions = statusWidget.querySelector('[uib-typeahead-popup]');
     const statusFeedback = statusWidget.querySelector('[ng-show="orderStatusApplyController.statusMessage"]');
     const confirmation = document.getElementById('status-confirmation');
     window.fixtureStatusRequests = [];
     window.fixtureRejectStatusChoice = false;
     statusWidget.querySelector('.dropdown-toggle').onclick = () => { statusMenu.hidden = !statusMenu.hidden; };
-    for (const option of statusMenu.querySelectorAll('a')) {
+    statusField.oninput = () => {
+      suggestions.hidden = !statusField.value || !suggestions.textContent.toLowerCase().includes(statusField.value.toLowerCase());
+      statusApply.disabled = true;
+    };
+    for (const option of statusWidget.querySelectorAll('.dropdown-menu a')) {
       option.onclick = () => {
         if (fixtureRejectStatusChoice) return;
         statusField.value = option.textContent.trim();
         statusApply.disabled = false;
         statusMenu.hidden = true;
+        suggestions.hidden = true;
       };
     }
     statusApply.onclick = () => {
