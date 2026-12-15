@@ -559,6 +559,15 @@ the saved tabs. Main automation report runs keep running the selected tools and
 hold orders with unresolved split checkpoints out of later steps. The run
 report lists the held order IDs. Restart the local app to load this behavior.
 
+### Auto Splitter stock PO verification
+
+After reloading a replacement order, Auto Splitter selects the stock tab, checks
+the active CRM design, and verifies the copied vendor and PO on that design.
+A tab label can show the replacement's PO instead of the design name. Retry uses
+existing matching vendor and PO rows and stops before cleaning up the original
+if a required row is still missing. New worker runs load the fix. No app restart
+or extension reload is needed.
+
 ### Auto Splitter retained originals
 
 Auto Splitter's retained-original flow verifies the saved design IDs, quantities, and shipping after reload. CRM can preserve a moved design tab with no products, particularly when stock changes during the split. A planned moved tab is accepted only when its visible tab quantity and order-totals piece count are both zero and its design total is $0.00. Unexpected IDs, missing retained designs, changed retained quantities, unreadable totals, and moved tabs with products still fail verification. Empty tabs remain visible; their presence alone does not mean products were duplicated.
