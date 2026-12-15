@@ -104,6 +104,71 @@ class RushListBrowserTests(unittest.TestCase):
     def wait_for_rows(self, ids):
         WebDriverWait(self.driver, 5).until(lambda _: self.highlighted() == sorted(ids))
 
+    def test_sales_review_shortcut_applies_the_native_status_to_the_current_selection(self):
+        self.show_list(route="/report/select-applicable")
+        self.driver.execute_script("""
+            sessionStorage.removeItem('fixture-saved-statuses');
+            const style = document.createElement('style');
+            style.textContent = arguments[0];
+            document.head.append(style);
+        """, (EXTENSION / "order-qol.css").read_text(encoding="utf-8"))
+        selector = (By.CSS_SELECTOR, "#preview-pane .crm-order-sales-reviewed")
+        wait = WebDriverWait(self.driver, 5)
+        button = wait.until(lambda d: d.find_element(*selector))
+        self.assertEqual(button.text, "✓")
+        self.assertIn(button.value_of_css_property("background-color"), ("rgb(88, 211, 109)", "rgba(88, 211, 109, 1)"))
+        self.driver.execute_script("arguments[0].click();", button)
+        self.assertEqual(self.driver.execute_script("return fixtureStatusRequests;"), [])
+
+        self.driver.find_element(By.CSS_SELECTOR, "#tan-one td:last-child").click()
+        toggle = (By.CSS_SELECTOR, "#preview-pane .dropdown-toggle")
+        self.driver.find_element(*toggle).click()
+        self.driver.find_element(By.XPATH, "//a[normalize-space()='Stock Auto Ordering Unlocked']").click()
+        wait.until(lambda d: d.find_element(*selector).is_enabled())
+        button.click()
+        feedback = (By.CSS_SELECTOR, '#preview-pane [ng-show="orderStatusApplyController.statusMessage"]')
+        wait.until(lambda d: d.find_element(*feedback).text == "Status updated to include Sales Reviewed")
+        self.assertEqual(self.driver.execute_script("return fixtureStatusRequests;"),
+                         [{"status": "Sales Reviewed", "ids": ["1234601"]}])
+        self.assertEqual(self.selected_order_ids(), ["1234601"])
+        self.assertTrue(self.driver.find_element(*toggle).is_displayed())
+
+        self.driver.execute_script("""
+            document.querySelector('#purple').dispatchEvent(new MouseEvent('click', {bubbles:true, ctrlKey:true}));
+        """)
+        wait.until_not(lambda d: d.find_elements(By.CSS_SELECTOR, "#preview-pane.loading"))
+        wait.until(lambda d: d.find_element(*selector).is_enabled())
+        button.click()
+        wait.until(lambda d: not d.find_element(*selector).is_enabled())
+        self.assertEqual(self.driver.execute_script("return JSON.parse(sessionStorage.getItem('fixture-saved-statuses'));"),
+                         {"1234601": "Sales Reviewed"})
+        self.driver.find_element(By.CSS_SELECTOR, "#status-confirmation button").click()
+        wait.until(lambda d: d.find_element(*feedback).text == "Status updated to include Sales Reviewed")
+        self.assertEqual(self.driver.execute_script("return [fixtureStatusRequests.at(-1), fixtureMessages];"),
+                         [{"status": "Sales Reviewed", "ids": ["1234601", "1234611"]}, []])
+        self.driver.refresh()
+        self.assertEqual(self.driver.execute_script("return JSON.parse(sessionStorage.getItem('fixture-saved-statuses'));"),
+                         {"1234601": "Sales Reviewed", "1234611": "Sales Reviewed"})
+
+    def test_sales_review_shortcut_requires_the_native_status_choice(self):
+        self.show_list(route="/app?fixture=selection#/reports/orders")
+        wait = WebDriverWait(self.driver, 5)
+        selector = (By.CSS_SELECTOR, "#preview-pane .crm-order-sales-reviewed")
+        button = wait.until(lambda d: d.find_element(*selector))
+        self.driver.execute_script("""
+            document.querySelector('order-status-apply .dropdown-menu li:last-child a').click();
+            fixtureRejectStatusChoice = true;
+        """)
+        button.click()
+        self.assertIn("CRM could not select Sales Reviewed", self.driver.find_element(By.CSS_SELECTOR, "#preview-pane [role=status]").text)
+        self.assertEqual(self.driver.execute_script("return fixtureStatusRequests;"), [])
+        self.driver.execute_script("document.querySelector('order-status-apply').hidden = true;")
+        wait.until_not(lambda d: d.find_elements(*selector))
+        self.driver.execute_script("document.querySelector('order-status-apply').hidden = false;")
+        wait.until(lambda d: d.find_element(*selector))
+        self.driver.execute_script("location.hash = '#/order/1234567';")
+        wait.until_not(lambda d: d.find_elements(*selector))
+
     def test_friday_highlights_the_fulfillment_field_and_overrides_striped_cells(self):
         self.show_list()
         self.assertEqual(self.highlighted(), ["attribute", "bound", "card", "due-column", "monday"])
