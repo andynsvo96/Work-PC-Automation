@@ -11,16 +11,16 @@ from openpyxl.worksheet.hyperlink import Hyperlink
 
 STOCK_ISSUE_COLUMNS = (
     ("Style", 16), ("Product", 40), ("Affected color", 23), ("Affected sizes", 25),
-    ("Solution", 25), ("Suggestion", 40), ("Reachouts", 13), ("Last reached out", 30),
+    ("Solution", 25), ("Suggestion", 40), ("Reachouts", 13), ("Last reached out", 36),
 )
-COPYRIGHT_COLUMNS = (("Copyright", 40), ("Orders Affected", 18), ("Last Used", 30))
+COPYRIGHT_COLUMNS = (("Copyright", 40), ("Orders Affected", 18), ("Last Used", 36))
 STOCK_ISSUE_DETAIL_COLUMNS = (
     ("Style", 16), ("Affected Color", 23), ("CRM Order", 15), ("Affected Sizes", 25),
-    ("Activity", 27), ("Suggestion", 40), ("Recorded", 30),
+    ("Activity", 27), ("Suggestion", 40), ("Recorded", 36),
 )
 COPYRIGHT_DETAIL_COLUMNS = (
     ("Copyright", 32), ("CRM Order", 15), ("Method", 16), ("Matched Names", 34),
-    ("Original Input", 45), ("Completed", 30),
+    ("Original Input", 45), ("Completed", 36),
 )
 COPYRIGHT_METHODS = {"full": "Full Cancel", "partial": "Partial", "reachout": "Reachout"}
 HEADER_FILL = PatternFill("solid", fgColor="25344A")
