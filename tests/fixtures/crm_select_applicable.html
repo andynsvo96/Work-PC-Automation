@@ -11,7 +11,7 @@
   .dashhead::after { clear: both; }
   .dashhead-title { font-size: 22px; margin: 0; }
   .btn { padding: 8px 12px; background: #1ca8dd; color: white; border: 1px solid #1ca8dd; border-radius: 4px; cursor: pointer; }
-  #preview-pane { width: 380px; }
+  #preview-pane:has(> order-status-apply) { width: 380px; }
   .order-status-apply-input { display: flex; align-items: stretch; }
   .order-status-apply-input input { flex: 1 1 0%; }
   .order-status-apply-input .dropdown-menu { position: absolute; background: #252830; }
@@ -68,6 +68,9 @@
   </div>
 </div>
 <div id="preview-pane" class="loading-container">
+  <span id="selection-count"></span><a href="/order/1234699">Preview link outside the list</a>
+</div>
+<template id="status-preview-fixture">
   <h4>Order Preview</h4>
   <order-status-apply order-selection="report.selection">
     <div class="order-status-apply-input loading-container">
@@ -83,9 +86,8 @@
     </div>
     <div ng-show="orderStatusApplyController.statusMessage"></div>
   </order-status-apply>
-  <span id="selection-count"></span><a href="/order/1234699">Preview link outside the list</a>
-</div>
-<div id="status-confirmation" class="modal" role="dialog" hidden><button type="button">OK</button></div>
+  <div id="status-confirmation" class="modal" role="dialog" hidden><button type="button">OK</button></div>
+</template>
 <script>
   // Stand-in for the legacy CRM controller: modifiers toggle the native model,
   // selected rows turn gray, and loading briefly blocks subsequent selections.
@@ -107,53 +109,61 @@
     document.querySelector('#tan-one + .image-preview td').textContent = applied.includes('designPreviews') ? 'Design preview' : '';
   };
   const preview = document.querySelector('#preview-pane');
-  const statusWidget = preview.querySelector('order-status-apply');
-  const statusField = statusWidget.querySelector('input');
-  const statusApply = statusWidget.querySelector('[ng-click="orderStatusApplyController.apply()"]');
-  const statusMenu = statusWidget.querySelector('.dropdown-menu');
-  const statusFeedback = statusWidget.querySelector('[ng-show="orderStatusApplyController.statusMessage"]');
-  const confirmation = document.getElementById('status-confirmation');
-  window.fixtureStatusRequests = [];
-  window.fixtureRejectStatusChoice = false;
-  statusWidget.querySelector('.dropdown-toggle').onclick = () => { statusMenu.hidden = !statusMenu.hidden; };
-  for (const option of statusMenu.querySelectorAll('a')) {
-    option.onclick = () => {
-      if (fixtureRejectStatusChoice) return;
-      statusField.value = option.textContent.trim();
-      statusApply.disabled = false;
-      statusMenu.hidden = true;
+  function setupStatusPreview() {
+    if (!new URLSearchParams(location.search).has('sales-review')) return;
+    preview.prepend(document.getElementById('status-preview-fixture').content.cloneNode(true));
+    const statusWidget = preview.querySelector('order-status-apply');
+    const statusField = statusWidget.querySelector('input');
+    const statusApply = statusWidget.querySelector('[ng-click="orderStatusApplyController.apply()"]');
+    const statusMenu = statusWidget.querySelector('.dropdown-menu');
+    const statusFeedback = statusWidget.querySelector('[ng-show="orderStatusApplyController.statusMessage"]');
+    const confirmation = document.getElementById('status-confirmation');
+    window.fixtureStatusRequests = [];
+    window.fixtureRejectStatusChoice = false;
+    statusWidget.querySelector('.dropdown-toggle').onclick = () => { statusMenu.hidden = !statusMenu.hidden; };
+    for (const option of statusMenu.querySelectorAll('a')) {
+      option.onclick = () => {
+        if (fixtureRejectStatusChoice) return;
+        statusField.value = option.textContent.trim();
+        statusApply.disabled = false;
+        statusMenu.hidden = true;
+      };
+    }
+    statusApply.onclick = () => {
+      const status = statusField.value;
+      const ids = [...fixtureSelection];
+      fixtureStatusRequests.push({status, ids});
+      const save = () => {
+        confirmation.classList.remove('in');
+        confirmation.hidden = true;
+        const form = statusApply.parentElement;
+        form.classList.add('loading');
+        setTimeout(() => {
+          const saved = JSON.parse(sessionStorage.getItem('fixture-saved-statuses') || '{}');
+          for (const id of ids) saved[id] = status;
+          sessionStorage.setItem('fixture-saved-statuses', JSON.stringify(saved));
+          statusFeedback.textContent = 'Status updated to include ' + status;
+          form.classList.remove('loading');
+        }, 100);
+      };
+      if (ids.length === 1) save();
+      else {
+        confirmation.classList.add('in');
+        confirmation.hidden = false;
+        confirmation.querySelector('button').onclick = save;
+      }
+    };
+    return () => {
+      statusWidget.hidden = !fixtureSelection.size;
+      statusField.value = '';
+      statusApply.disabled = true;
+      statusFeedback.textContent = '';
     };
   }
-  statusApply.onclick = () => {
-    const status = statusField.value;
-    const ids = [...fixtureSelection];
-    fixtureStatusRequests.push({status, ids});
-    const save = () => {
-      confirmation.classList.remove('in');
-      confirmation.hidden = true;
-      const form = statusApply.parentElement;
-      form.classList.add('loading');
-      setTimeout(() => {
-        const saved = JSON.parse(sessionStorage.getItem('fixture-saved-statuses') || '{}');
-        for (const id of ids) saved[id] = status;
-        sessionStorage.setItem('fixture-saved-statuses', JSON.stringify(saved));
-        statusFeedback.textContent = 'Status updated to include ' + status;
-        form.classList.remove('loading');
-      }, 100);
-    };
-    if (ids.length === 1) save();
-    else {
-      confirmation.classList.add('in');
-      confirmation.hidden = false;
-      confirmation.querySelector('button').onclick = save;
-    }
-  };
+  const resetStatusPreview = setupStatusPreview();
   const updateCount = () => {
     document.querySelector('#selection-count').textContent = `${fixtureSelection.size} orders selected`;
-    statusWidget.hidden = !fixtureSelection.size;
-    statusField.value = '';
-    statusApply.disabled = true;
-    statusFeedback.textContent = '';
+    resetStatusPreview?.();
   };
   for (const row of document.querySelectorAll('#report-table tr.selectable')) {
     row.addEventListener('click', event => {

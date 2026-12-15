@@ -105,7 +105,7 @@ class RushListBrowserTests(unittest.TestCase):
         WebDriverWait(self.driver, 5).until(lambda _: self.highlighted() == sorted(ids))
 
     def test_sales_review_shortcut_applies_the_native_status_to_the_current_selection(self):
-        self.show_list(route="/report/select-applicable")
+        self.show_list(route="/report/select-applicable?sales-review=1")
         self.driver.execute_script("""
             sessionStorage.removeItem('fixture-saved-statuses');
             const style = document.createElement('style');
@@ -151,7 +151,7 @@ class RushListBrowserTests(unittest.TestCase):
                          {"1234601": "Sales Reviewed", "1234611": "Sales Reviewed"})
 
     def test_sales_review_shortcut_requires_the_native_status_choice(self):
-        self.show_list(route="/app?fixture=selection#/reports/orders")
+        self.show_list(route="/app?fixture=selection&sales-review=1#/reports/orders")
         wait = WebDriverWait(self.driver, 5)
         selector = (By.CSS_SELECTOR, "#preview-pane .crm-order-sales-reviewed")
         button = wait.until(lambda d: d.find_element(*selector))
