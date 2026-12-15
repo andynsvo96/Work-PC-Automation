@@ -161,7 +161,7 @@ class CopyrightDataTests(unittest.TestCase):
         stamps = [datetime(2026, 12, day, 12, tzinfo=timezone.utc) for day in range(10, 14)]
         with patch.object(copyright_data, "datetime") as clock:
             clock.now.side_effect = stamps
-            self.add("1234567", "Disney, WWE")
+            self.add("1234567", "Disney,  WWE")
             self.add("1234567", "Walt Disney", "partial")
             self.add("1234568", "Disney", "full")
             self.add("1234569", "=1+1")
@@ -182,8 +182,10 @@ class CopyrightDataTests(unittest.TestCase):
         self.assertIn("attachment; filename=copyright-data.xlsx", response.headers["Content-Disposition"])
         self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         with BytesIO(response.data) as file:
-            sheet = load_workbook(file).active
-            self.assertEqual(sheet.title, "Copyright Data")
+            workbook = load_workbook(file)
+            self.assertEqual(workbook.sheetnames, ["Summary", "Details"])
+            sheet = workbook.active
+            self.assertEqual(sheet.title, "Summary")
             self.assertEqual(sheet.freeze_panes, "A2")
             self.assertEqual(sheet.auto_filter.ref, "A1:C4")
             self.assertEqual(list(sheet.values), [
@@ -193,3 +195,20 @@ class CopyrightDataTests(unittest.TestCase):
                 ("WWE", 1, stamps[0].isoformat()),
             ])
             self.assertEqual(sheet["A2"].data_type, "s")
+            self.assertEqual([sheet[f"A{row}"].hyperlink.location for row in range(2, 5)],
+                             ["'Details'!A2", "'Details'!A3", "'Details'!A6"])
+
+            details = workbook["Details"]
+            self.assertEqual(details.freeze_panes, "A2")
+            self.assertEqual(details.auto_filter.ref, "A1:F6")
+            self.assertEqual(list(details.values), [
+                ("Copyright", "CRM Order", "Method", "Matched Names", "Original Input", "Completed"),
+                ("=1+1", "1234569", "Reachout", "=1+1", "=1+1", stamps[3].isoformat()),
+                ("Disney", "1234568", "Full Cancel", "Disney", "Disney", stamps[2].isoformat()),
+                ("Disney", "1234567", "Partial", "Walt Disney", "Walt Disney", stamps[1].isoformat()),
+                ("Disney", "1234567", "Reachout", "Disney", "Disney,  WWE", stamps[0].isoformat()),
+                ("WWE", "1234567", "Reachout", "WWE", "Disney,  WWE", stamps[0].isoformat()),
+            ])
+            self.assertEqual(details["E2"].data_type, "s")
+            for row, order in enumerate(("1234569", "1234568", "1234567", "1234567", "1234567"), 2):
+                self.assertEqual(details[f"B{row}"].hyperlink.target, server._crm_order_url_for_id(order))

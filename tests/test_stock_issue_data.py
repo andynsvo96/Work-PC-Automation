@@ -208,6 +208,9 @@ class StockIssueDataTests(unittest.TestCase):
         stamp = "2026-12-06T20:00:00+00:00"
         self.add("1234567", "Suggest different color", stamp,
                  affected("00123", sizes=["M"], suggestion="=1+1"))
+        self.add("1234568", "Combined stock reachout", stamp,
+                 {**affected(sizes=["L"], suggestion="Navy"), "solution": "Suggest different color"},
+                 {**affected(sizes=["XL"], suggestion="5-day extension"), "solution": "Extension required"})
         stock.record_scan(self.root, "5758933", [affected("ST350", "Neon Pink", ["S"], stock.CRM_SCAN_SUGGESTION)], stamp)
         url = "/api/stock-issue-data/export"
         with (patch.object(server, "STATE_DIR", str(self.root)), patch.object(server, "APP_PIN_REQUIRED", True),
@@ -222,13 +225,32 @@ class StockIssueDataTests(unittest.TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertIn("stock-issue-data.xlsx", response.headers["Content-Disposition"])
         with BytesIO(response.data) as file:
-            sheet = load_workbook(file).active
-            self.assertEqual(sheet.title, "Stock Issue Data")
-            self.assertEqual(sheet.auto_filter.ref, "A1:H3")
+            workbook = load_workbook(file)
+            self.assertEqual(workbook.sheetnames, ["Summary", "Details"])
+            sheet = workbook.active
+            self.assertEqual(sheet.title, "Summary")
+            self.assertEqual(sheet.auto_filter.ref, "A1:H4")
             self.assertEqual(sheet.freeze_panes, "A2")
             self.assertEqual((sheet["A2"].value, sheet["F2"].value, sheet["F2"].data_type), ("00123", "=1+1", "s"))
-            self.assertEqual((sheet["A3"].value, sheet["D3"].value, sheet["E3"].value, sheet["F3"].value, sheet["G3"].value),
+            self.assertEqual((sheet["E3"].value, sheet["G3"].value), ("Varies", 1))
+            self.assertEqual((sheet["A4"].value, sheet["D4"].value, sheet["E4"].value, sheet["F4"].value, sheet["G4"].value),
                              ("ST350", "S", None, stock.CRM_SCAN_SUGGESTION, 0))
+            self.assertEqual([sheet[f"A{row}"].hyperlink.location for row in range(2, 5)],
+                             ["'Details'!A2", "'Details'!A3", "'Details'!A5"])
+
+            details = workbook["Details"]
+            self.assertEqual(details.freeze_panes, "A2")
+            self.assertEqual(details.auto_filter.ref, "A1:G5")
+            self.assertEqual(list(details.values), [
+                ("Style", "Affected Color", "CRM Order", "Affected Sizes", "Activity", "Suggestion", "Recorded"),
+                ("00123", "Dark Black", "1234567", "M", "Suggest different color", "=1+1", stamp),
+                ("5040", "Dark Black", "1234568", "XL", "Extension required", "5-day extension", stamp),
+                ("5040", "Dark Black", "1234568", "L", "Suggest different color", "Navy", stamp),
+                ("ST350", "Neon Pink", "5758933", "S", "CRM Scan", None, stamp),
+            ])
+            self.assertEqual(details["F2"].data_type, "s")
+            for row, order in enumerate(("1234567", "1234568", "1234568", "5758933"), 2):
+                self.assertEqual(details[f"C{row}"].hyperlink.target, server._crm_order_url_for_id(order))
 
     def test_scan_endpoint_requires_csrf_and_queues_one_restorable_batch(self):
         url = "/api/stock-issue-data/scan"

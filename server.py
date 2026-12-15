@@ -15324,7 +15324,7 @@ def api_copyright_export():
 
     try:
         groups = copyright_data.load_groups(STATE_DIR)
-        return _processing_data_download(build_copyright_workbook(groups), "copyright-data.xlsx")
+        return _processing_data_download(build_copyright_workbook(groups, _crm_order_url_for_id), "copyright-data.xlsx")
     except (KeyError, OSError, TypeError, ValueError) as exc:
         logger.warning("Could not export Copyright Data: %s", exc)
         return jsonify({"success": False, "message": "Could not export Copyright Data. Try again."}), 503
@@ -15364,7 +15364,7 @@ def api_stock_issue_export():
 
     try:
         rows = stock_issue_data.load_rows(STATE_DIR)
-        return _processing_data_download(build_workbook(rows), "stock-issue-data.xlsx")
+        return _processing_data_download(build_workbook(rows, _crm_order_url_for_id), "stock-issue-data.xlsx")
     except (OSError, ValueError) as exc:
         logger.warning("Could not export Stock Issue Data: %s", exc)
         return jsonify({"success": False, "message": "Could not export Stock Issue Data. Try again."}), 503

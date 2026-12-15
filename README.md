@@ -472,8 +472,13 @@ stopped before it recorded which orders need review, Retry runs the original
 report with the same filters. Previously recorded affected sizes are counted
 once. Restart the app and refresh the dashboard to load Retry.
 
-Click **Export** to download the entire summary table as `stock-issue-data.xlsx`.
-Both buttons appear while **Stock Issue Data** is selected.
+Click **Export** to download `stock-issue-data.xlsx` with a **Summary** tab for
+the entire table and a filterable **Details** tab. Click a style in **Summary**
+to jump to the details for that style and color. **Details** lists each saved
+offer with its solution, affected sizes, suggestion, timestamp, and CRM order
+link. CRM scan rows are labeled **CRM Scan**. One email with multiple offers
+can appear on several detail rows and still counts as one reachout in the
+summary. Restart the app to load the updated workbook export.
 
 Collection starts with new Salesforce Activity confirmations for **Extension
 Required**, **Suggest Different Color**, **Suggest Different Size**, **Suggest
@@ -492,10 +497,12 @@ switch to **Copyright Data**. The browser remembers the last data view you
 selected. If you leave the dashboard on that view, it reopens after a refresh
 or server restart.
 
-Click **Export** to download the full summary as `copyright-data.xlsx`, with
-the **Copyright**, **Orders Affected**, and **Last Used** columns. The file
-includes all saved groups across all dates. Restart the app and refresh the
-dashboard to load the export button.
+Click **Export** to download `copyright-data.xlsx` with the full **Summary**
+and a filterable **Details** tab. Click a copyright name in **Summary** to
+jump to its runs. **Details** lists each run by method and includes the CRM
+order link, matched names, original input, and completion time. The workbook
+includes all saved groups across all dates. Restart the app to load the
+updated workbook export.
 
 The table groups known aliases, unambiguous initials, and close spelling matches
 under the most common submitted name. Sort by **Copyright**, **Orders Affected**,

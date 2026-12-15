@@ -259,8 +259,11 @@ def _group_rows(reachouts, scans):
             sizes = {}
             for detail in details:
                 _add_sizes(sizes, detail["sizes"])
-            solutions = {detail.pop("solution") for detail in details}
+            solutions = {detail["solution"] for detail in details}
             solution = next(iter(solutions)) if len(solutions) == 1 else reachout["solution"]
+            for detail in details:
+                if detail["solution"] == solution:
+                    del detail["solution"]
             rows[key]["reachouts"].append({**order, "solution": solution, "sizes": list(sizes.values()), "details": details})
 
     for order_id, items in scans.items():
