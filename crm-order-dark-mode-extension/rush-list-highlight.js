@@ -9,6 +9,7 @@ const CRM_LIST_EMPTY_GROUP_ATTR = "data-crm-list-empty-production-group";
 const CRM_LIST_ORDER_ROW_SELECTOR = "tbody tr.selectable[data-id]";
 const CRM_LIST_IMAGE_FORM = "form#advanceUserOptionsListForm";
 const CRM_LIST_PRINT_NOTES_CELL_ATTR = "data-crm-list-print-notes-hidden";
+const CRM_LIST_SALES_REVIEW_FORM = '#preview-pane order-status-apply[order-selection="report.selection"] .order-status-apply-input';
 const CRM_LIST_PRODUCTION_CUTOFF_HOUR = 13;
 const CRM_LIST_APPLICABLE_COLORS = new Set([
   "rgb(243, 196, 156)", // Tan.
@@ -47,6 +48,7 @@ let crmListPrintNotesRoute = "";
 let crmListPrintNotesButton = null;
 let crmListPrintNotesHidden = false;
 let crmListHiddenPrintNotesCells = new Set();
+let crmListSalesReviewControl = null;
 
 function crmListDateKey(value) {
   const dates = new Set();
@@ -658,6 +660,65 @@ function crmRefreshListPrintNotes(table, route) {
   crmListHiddenPrintNotesCells = hiddenCells;
 }
 
+function crmListSalesReviewTarget(table) {
+  if (!table?.querySelector(`${CRM_LIST_ORDER_ROW_SELECTOR}.previewPaneSelected`)) return null;
+  const forms = [...document.querySelectorAll(CRM_LIST_SALES_REVIEW_FORM)]
+    .filter(form => form.getClientRects().length && getComputedStyle(form).visibility === "visible");
+  if (forms.length !== 1) return null;
+  const [form] = forms;
+  const toggle = form.querySelector(":scope > .dropdown > button.dropdown-toggle");
+  const input = form.querySelector(":scope > input#order-status-apply-input");
+  const apply = form.querySelector(':scope > button[ng-click="orderStatusApplyController.apply()"]');
+  const options = [...form.querySelectorAll(':scope > .dropdown > ul > li > [ng-click="orderStatusApplyController.handleSelection(orderStatusName)"]')]
+    .filter(option => option.textContent.trim() === "Sales Reviewed");
+  if (!toggle || !input || !apply || options.length !== 1) return null;
+  const blocked = crmListActionBusy || form.matches(".loading") || form.closest("#preview-pane.loading") ||
+    form.closest("order-status-apply").querySelector('button[ng-click="orderStatusApplyController.cancelApplyToMultiple()"]:enabled') ||
+    document.querySelector(".modal.in, .modal.show") || input.disabled || toggle.disabled;
+  return { form, toggle, input, apply, option: options[0], blocked: Boolean(blocked) };
+}
+
+function crmRefreshListSalesReview(table) {
+  const target = crmListSalesReviewTarget(table);
+  if (crmListSalesReviewControl && crmListSalesReviewControl.form !== target?.form) {
+    crmListSalesReviewControl.button.remove();
+    crmListSalesReviewControl.status.remove();
+    crmListSalesReviewControl = null;
+  }
+  if (!target) return;
+  const { form, toggle, blocked } = target;
+  if (!crmListSalesReviewControl) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-primary crm-order-sales-reviewed";
+    button.textContent = "✓";
+    button.title = "Apply Sales Reviewed to selected orders";
+    button.setAttribute("aria-label", button.title);
+    const status = document.createElement("div");
+    status.className = "text-danger";
+    status.setAttribute("role", "status");
+    button.addEventListener("click", event => {
+      if (!event.isTrusted || !crmIsOrderListRoute()) return;
+      const current = crmListSalesReviewTarget(document.getElementById("report-table"));
+      if (!current || current.form !== form || current.blocked) return;
+      status.textContent = "";
+      current.option.click();
+      if (!form.isConnected || !current.apply.isConnected || current.apply.disabled ||
+          current.input.value.trim() !== "Sales Reviewed") {
+        status.textContent = "CRM could not select Sales Reviewed. Check the status field before applying.";
+        return;
+      }
+      // CRM owns the selection, confirmation, and result for this native action.
+      current.apply.click();
+    });
+    form.after(status);
+    crmListSalesReviewControl = { form, button, status };
+  }
+  const { button } = crmListSalesReviewControl;
+  if (toggle.parentElement.previousElementSibling !== button) toggle.parentElement.before(button);
+  if (button.disabled !== blocked) button.disabled = blocked;
+}
+
 function crmRefreshListControls() {
   const existing = document.getElementById("crm-select-applicable-controls");
   const route = crmIsOrderListRoute() ? crmListRoute() : "";
@@ -667,6 +728,7 @@ function crmRefreshListControls() {
   crmRefreshListIssueFilter(table, heading);
   crmRefreshListPreviewToggle(pane);
   crmRefreshListPrintNotes(table, route);
+  crmRefreshListSalesReview(table);
   if (!heading) {
     existing?.remove();
     document.querySelector(".crm-list-tools-heading")?.classList.remove("crm-list-tools-heading");
@@ -735,7 +797,7 @@ function crmStartRushListTools() {
   observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: [
-      "href", "class", "style", "data-id", "data-column-name", "colspan",
+      "href", "class", "style", "data-id", "data-column-name", "colspan", "disabled", "hidden",
       ...Object.values(CRM_LIST_DATE_FIELDS).flatMap(field => field.attributes)
     ]
   });

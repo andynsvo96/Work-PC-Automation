@@ -1,6 +1,6 @@
 # CRM Order Assistant
 
-Private Manifest V3 extension for the Automation project's CRM pages. It provides local order-page dark mode, native editing and stock ordering across orders in one Chrome window, bulk stock and print-area editing within an order, queued single-order tools, list selection and rush highlighting, reliable Salesforce tab reuse, and an automatic Orders email sender default. List controls select orders and open tabs; queued tools remain scoped to individual order pages.
+Private Manifest V3 extension for the Automation project's CRM pages. It provides local order-page dark mode, native editing and stock ordering across orders in one Chrome window, bulk stock and print-area editing within an order, queued single-order tools, list selection and rush highlighting, reliable Salesforce tab reuse, and an automatic Orders email sender default. CRM lists support selecting orders, opening tabs, and applying Sales Reviewed from Order Preview. Queued tools remain scoped to individual order pages.
 
 ## Install locally
 
@@ -27,6 +27,17 @@ Restart the local Automation app, reload the extension at `chrome://extensions`,
 and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
+
+## Sales Reviewed on CRM lists - 1.8.76
+
+Select orders on a CRM list, then click the green **✓** beside the status
+dropdown in **Order Preview**. CRM applies **Sales Reviewed** to the current
+selection when the report supports it. Follow any confirmation CRM shows and
+check its result in Order Preview. Use the dropdown and **Apply** for other
+statuses.
+
+Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM lists.
+The local Automation app can stay running.
 
 ## Close already ordered stock - 1.8.74
 
