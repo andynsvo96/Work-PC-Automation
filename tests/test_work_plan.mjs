@@ -8,7 +8,7 @@ const functions = [
   'esc', 'parseWorkWeekDate', 'workDateIso', 'workWeekDates', 'workPlanStorageKey',
   'defaultWorkPlanDates', 'loadWorkPlan', 'saveWorkPlan', 'workPlanPrediction',
   'formatWorkTimer', 'formatWorkHoursMinutes', 'formatWorkHoursCompact',
-  'updateCommunicationDashboard', 'liveWorkHoursSnapshot', 'ensureWorkPlanDayButtons',
+  'updateCommunicationDashboard', 'localWorkHoursMissingFromPaycom', 'liveWorkHoursSnapshot', 'ensureWorkPlanDayButtons',
   'toggleWorkPlanDay', 'updateWorkPlanVisual', 'updateWorkHoursVisual', 'setWorkHoursStatusPayload',
 ].map((name) => {
   const start = source.indexOf(`function ${name}(`);
@@ -18,9 +18,12 @@ const functions = [
 const globals = ['WORK_PLAN_STORAGE_PREFIX', 'WORK_PLAN_DAY_NAMES', 'workPlanMemory']
   .map((name) => source.match(new RegExp(`^const ${name} = .*;`, 'm'))[0]).join('\n');
 const week = '2026-11-01';
+const sunday = '2026-11-01';
+const monday = '2026-11-02';
 const tuesday = '2026-11-03';
 const wednesday = '2026-11-04';
 const thursday = '2026-11-05';
+const friday = '2026-11-06';
 const key = `automation.workPlan.${week}`;
 
 class Element {
@@ -49,12 +52,12 @@ class Element {
   querySelector(selector) { return this.children.find((child) => child.className === selector.slice(1)); }
 }
 
-function dashboard({ stored, storage = new Map(), blocked = false, payload = {} } = {}) {
+function dashboard({ stored, storage = new Map(), blocked = false, payload = {}, now = new Date(2026, 10, 3, 10).getTime() } = {}) {
   if (stored !== undefined) storage.set(key, JSON.stringify(stored));
   const elements = Object.fromEntries([
     'workPredictionDays', 'workPlanSummary', 'workPlanBreakNote', 'communicationWeekDays',
+    'weeklyAccumulatedTimer', 'weeklyRemainingTimer', 'weeklyAccumulatedNote',
   ].map((id) => [id, new Element()]));
-  const now = new Date(2026, 10, 3, 10).getTime();
   const context = vm.createContext({
     Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : [now])); }
@@ -84,6 +87,61 @@ function dashboard({ stored, storage = new Map(), blocked = false, payload = {} 
   const click = (date) => button(date).listeners.click();
   return { context, elements, storage, button, hours, mode, click };
 }
+
+test('the planner includes a local clock-out missing from the latest Paycom total until Paycom confirms it', () => {
+  const syncAt = '2026-11-03T06:56:19';
+  const sync = { at: syncAt, success: true, week_hours: 11.65 };
+  const state = {
+    week_start: week, total_paid_hours: 11.65, last_paycom_sync: sync, sync_history: [sync],
+    active_shift: { date: tuesday, clock_in_at: '2026-11-03T07:00:00' },
+    days: {
+      [sunday]: {
+        clock_out_at: '2026-11-01T23:53:35', paid_hours: 16.45,
+        paycom_clock_in: '06:56 AM', paycom_clock_out: null, paycom_hours: null, paycom_synced_at: syncAt,
+      },
+      [monday]: { paid_hours: 11.65, paycom_hours: 11.65 },
+    },
+  };
+  const options = { stored: { enabled_dates: [thursday, friday] }, now: new Date(2026, 10, 3, 18, 40).getTime() };
+  const d = dashboard({ ...options, payload: { cap_hours: 60, state } });
+  assert.equal(d.hours(thursday), '10h 22m');
+  assert.equal(d.hours(friday), '10h 22m');
+  assert.equal(d.elements.weeklyAccumulatedTimer.textContent, '39:16');
+  assert.equal(d.elements.weeklyRemainingTimer.textContent, '20:44');
+  assert.match(d.elements.communicationWeekDays.innerHTML, /16:27<\/div><div class='rough-day-state'>Local estimate/);
+  assert.match(d.elements.workPlanBreakNote.textContent, /Includes 16h 27m in local estimates pending Paycom confirmation/);
+
+  const failedSync = dashboard({ ...options, payload: {
+    cap_hours: 60, state: { ...state, last_paycom_sync: { at: '2026-11-03T12:00:00', success: false } },
+  } });
+  assert.equal(failedSync.hours(thursday), '10h 22m');
+
+  const preClockOutSync = { ...sync, at: '2026-11-01T10:00:00' };
+  const beforeSync = dashboard({ ...options, payload: { cap_hours: 60, state: {
+    ...state, total_paid_hours: 28.1, last_paycom_sync: preClockOutSync, sync_history: [preClockOutSync],
+    days: { ...state.days, [sunday]: { ...state.days[sunday], paycom_synced_at: preClockOutSync.at } },
+  } } });
+  assert.equal(beforeSync.hours(thursday), '10h 22m');
+  assert.doesNotMatch(beforeSync.elements.workPlanBreakNote.textContent, /local estimates/);
+
+  const freshSync = { at: '2026-11-03T12:00:00', success: true, week_hours: 28.1 };
+  const withoutSunday = dashboard({ ...options, payload: { cap_hours: 60, state: {
+    ...state, total_paid_hours: 28.1, last_paycom_sync: freshSync, sync_history: [sync, freshSync],
+  } } });
+  assert.equal(withoutSunday.hours(thursday), '10h 22m');
+  assert.doesNotMatch(withoutSunday.elements.workPlanBreakNote.textContent, /local estimates/);
+
+  const confirmed = dashboard({ ...options, payload: { cap_hours: 60, state: {
+    ...state, total_paid_hours: 28.1, last_paycom_sync: freshSync, sync_history: [sync, freshSync],
+    days: { ...state.days, [sunday]: {
+      ...state.days[sunday], paycom_hours: 16.45, paycom_clock_out: '11:53 PM', paycom_synced_at: freshSync.at,
+    } },
+  } } });
+  assert.equal(confirmed.hours(thursday), '10h 22m');
+  assert.equal(confirmed.hours(friday), '10h 22m');
+  assert.match(confirmed.elements.communicationWeekDays.innerHTML, /16:27<\/div><div class='rough-day-state'>Recorded/);
+  assert.doesNotMatch(confirmed.elements.workPlanBreakNote.textContent, /local estimates/);
+});
 
 test('days cycle On to Half to Off to On and retain the choice after refresh', () => {
   const d = dashboard({ stored: { enabled_dates: [tuesday, wednesday] } });

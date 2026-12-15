@@ -7017,7 +7017,8 @@ function updateCommunicationDashboard(snapshot) {
       const half = plan.halfDates.has(day.dateIso);
       const plannedHours = half ? 4 : prediction.onDayHours;
       const displayHours = hours > 0 ? hours : (planned ? plannedHours : 0);
-      const note = isToday && snapshot.isActive ? 'In progress' : hours > 0 ? 'Recorded' : planned ? (half ? 'Half' : 'Planned') : 'Off';
+      const recordedNote = snapshot.localEstimatesByDate.has(day.dateIso) ? 'Local estimate' : 'Recorded';
+      const note = isToday && snapshot.isActive ? 'In progress' : hours > 0 ? recordedNote : planned ? (half ? 'Half' : 'Planned') : 'Off';
       return `<div class='rough-day${isToday ? ' today' : ''}'><div class='rough-day-name'>${esc(day.name.slice(0, 3))}</div><div class='rough-day-hours'>${displayHours > 0 ? esc(formatWorkHoursCompact(displayHours)) : '—'}</div><div class='rough-day-state'>${esc(note)}</div></div>`;
     }).join('');
   }
@@ -7054,6 +7055,26 @@ async function loadTodaySlackHistory() {
   }
 }
 
+function localWorkHoursMissingFromPaycom(state) {
+  const estimates = new Map();
+  const sync = [...(state.sync_history || []), state.last_paycom_sync].reverse()
+    .find((entry) => entry?.success && entry.at && entry.week_hours != null);
+  if (!sync) return estimates;
+
+  for (const { dateIso } of workWeekDates(state.week_start)) {
+    const day = state.days?.[dateIso];
+    // A pre-clock-out sync leaves the locally closed shift in the saved weekly total.
+    // A row omitted from the latest weekly sync can't show whether that total includes the shift.
+    if (day?.clock_out_at && day.clock_out_at <= sync.at && day.paycom_synced_at >= sync.at
+        && day.paycom_clock_in && !day.paycom_clock_out && day.paycom_hours == null
+        && !day.paycom_is_flex && !day.paycom_is_paid_leave_code) {
+      const paidHours = Number(day.paid_hours);
+      if (Number.isFinite(paidHours) && paidHours > 0) estimates.set(dateIso, paidHours);
+    }
+  }
+  return estimates;
+}
+
 function liveWorkHoursSnapshot(payload) {
   const state = payload && payload.state ? payload.state : {};
   const autoClock = payload && payload.auto_clock ? payload.auto_clock : {};
@@ -7072,7 +7093,9 @@ function liveWorkHoursSnapshot(payload) {
   const activePaidHours = isActive
     ? Math.max(0, grossActiveHours - (grossActiveHours > breakAfterHours ? breakMinutes / 60 : 0))
     : 0;
-  const accumulatedHours = baselineHours + activePaidHours;
+  const localEstimatesByDate = localWorkHoursMissingFromPaycom(state);
+  const localEstimateHours = Array.from(localEstimatesByDate.values()).reduce((total, hours) => total + hours, 0);
+  const accumulatedHours = baselineHours + activePaidHours + localEstimateHours;
   const remainingHours = capped ? Math.max(0, capHours - accumulatedHours) : null;
   return {
     state,
@@ -7081,6 +7104,8 @@ function liveWorkHoursSnapshot(payload) {
     clockInMs,
     baselineHours,
     activePaidHours,
+    localEstimatesByDate,
+    localEstimateHours,
     accumulatedHours,
     remainingHours,
     capHours,
@@ -7234,30 +7259,35 @@ function updateWorkPlanVisual(snapshot) {
     button.setAttribute('aria-label', `${button.querySelector('.work-day-name').textContent}, ${mode}, ${hours.textContent}. ${detail}`);
   });
 
+  let note;
   if (!snapshot.capped) {
     if (summary) summary.textContent = 'Enable capped mode for predictions';
-    if (breakNote) breakNote.textContent = 'The prediction calculator needs WORK_CLOCK_CAPPED enabled.';
+    note = 'The prediction calculator needs WORK_CLOCK_CAPPED enabled.';
   } else if (snapshot.remainingHours <= 0) {
     if (summary) summary.textContent = 'Weekly cap reached';
-    if (breakNote) breakNote.textContent = `You have reached the ${formatWorkHoursMinutes(snapshot.capHours)} weekly cap.`;
+    const cap = formatWorkHoursMinutes(snapshot.capHours);
+    note = snapshot.localEstimateHours > 0 ? `Estimated paid time has reached the ${cap} weekly cap.` : `You have reached the ${cap} weekly cap.`;
   } else if (enabledCount <= 0) {
     if (summary) summary.textContent = 'Select at least one work day';
-    if (breakNote) breakNote.textContent = `${formatWorkHoursMinutes(snapshot.remainingHours)} remains before the weekly cap.`;
+    note = `${formatWorkHoursMinutes(snapshot.remainingHours)} remains before the weekly cap.`;
   } else {
     const parts = [];
     if (prediction.onCount > 0) parts.push(`${prediction.onCount} On • ${formatWorkHoursMinutes(perDayHours)} each`);
     if (plan.halfDates.size > 0) parts.push(`${plan.halfDates.size} Half • 4h each`);
     if (summary) summary.textContent = parts.join(' | ');
-    if (breakNote) {
-      const breakRule = snapshot.breakMinutes > 0 && prediction.onCount > 0 && perDayHours > snapshot.breakAfterHours
-        ? ` Plan an additional ${snapshot.breakMinutes}m unpaid break on On days over ${formatWorkHoursMinutes(snapshot.breakAfterHours)}.`
-        : '';
-      const halfRule = plan.halfDates.size > 0 ? ' Half days have no lunch added; recorded and live paid time counts toward their 4 hours.' : '';
-      const allocationNote = prediction.overCapHours > 0
-        ? ` Half days exceed the remaining weekly cap by ${formatWorkHoursMinutes(prediction.overCapHours)}.`
-        : prediction.unallocatedHours > 0 ? ` ${formatWorkHoursMinutes(prediction.unallocatedHours)} still needs an On day.` : '';
-      breakNote.textContent = `${formatWorkHoursMinutes(snapshot.remainingHours)} paid time remains.${breakRule}${halfRule}${allocationNote}`;
-    }
+    const breakRule = snapshot.breakMinutes > 0 && prediction.onCount > 0 && perDayHours > snapshot.breakAfterHours
+      ? ` Plan an additional ${snapshot.breakMinutes}m unpaid break on On days over ${formatWorkHoursMinutes(snapshot.breakAfterHours)}.`
+      : '';
+    const halfRule = plan.halfDates.size > 0 ? ' Half days have no lunch added; recorded and live paid time counts toward their 4 hours.' : '';
+    const allocationNote = prediction.overCapHours > 0
+      ? ` Half days exceed the remaining weekly cap by ${formatWorkHoursMinutes(prediction.overCapHours)}.`
+      : prediction.unallocatedHours > 0 ? ` ${formatWorkHoursMinutes(prediction.unallocatedHours)} still needs an On day.` : '';
+    note = `${formatWorkHoursMinutes(snapshot.remainingHours)} paid time remains.${breakRule}${halfRule}${allocationNote}`;
+  }
+  if (breakNote) {
+    const estimateNote = snapshot.localEstimateHours > 0
+      ? ` Includes ${formatWorkHoursMinutes(snapshot.localEstimateHours)} in local estimates pending Paycom confirmation.` : '';
+    breakNote.textContent = note + estimateNote;
   }
 }
 
@@ -7288,9 +7318,13 @@ function updateWorkHoursVisual() {
   if (remainingCard) remainingCard.classList.toggle('live', snapshot.isActive && snapshot.capped && snapshot.remainingHours > 0);
   if (stateBadge) stateBadge.textContent = snapshot.isActive ? 'Workday active' : 'Workday inactive';
   if (accumulatedNote) {
-    accumulatedNote.textContent = snapshot.isActive
-      ? `Live paid-hours estimate since ${new Date(snapshot.clockInMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-      : 'Paused at the latest saved or synced total';
+    if (snapshot.localEstimateHours > 0) {
+      accumulatedNote.textContent = `Includes ${formatWorkHoursMinutes(snapshot.localEstimateHours)} pending Paycom confirmation`;
+    } else {
+      accumulatedNote.textContent = snapshot.isActive
+        ? `Live paid-hours estimate since ${new Date(snapshot.clockInMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+        : 'Paused at the latest saved or synced total';
+    }
   }
   if (remainingNote) {
     remainingNote.textContent = snapshot.capped
