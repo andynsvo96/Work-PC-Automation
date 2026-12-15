@@ -89,7 +89,18 @@
     </div>
     <div ng-show="orderStatusApplyController.statusMessage"></div>
   </order-status-apply>
-  <div id="status-confirmation" class="modal" role="dialog" hidden><button type="button">OK</button></div>
+  <div id="status-confirmation" class="modal" uib-modal-window="modal-window" role="dialog" hidden>
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <h4 class="modal-title">&nbsp;Apply Status</h4>
+        <div class="modal-body"></div>
+        <div class="modal-footer">
+          <button type="button" ng-click="$close()">OK</button>
+          <button type="button" ng-click="$dismiss()">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 <script>
   // Stand-in for the legacy CRM controller: modifiers toggle the native model,
@@ -123,6 +134,8 @@
     const statusFeedback = statusWidget.querySelector('[ng-show="orderStatusApplyController.statusMessage"]');
     const confirmation = document.getElementById('status-confirmation');
     window.fixtureStatusRequests = [];
+    window.fixtureStatusConfirmations = 0;
+    window.fixtureConfirmationText = '';
     window.fixtureRejectStatusChoice = false;
     statusWidget.querySelector('.dropdown-toggle').onclick = () => { statusMenu.hidden = !statusMenu.hidden; };
     statusField.oninput = () => {
@@ -152,14 +165,22 @@
           for (const id of ids) saved[id] = status;
           sessionStorage.setItem('fixture-saved-statuses', JSON.stringify(saved));
           statusFeedback.textContent = 'Status updated to include ' + status;
+          statusFeedback.classList.add('text-success');
           form.classList.remove('loading');
         }, 100);
       };
       if (ids.length === 1) save();
       else {
-        confirmation.classList.add('in');
-        confirmation.hidden = false;
-        confirmation.querySelector('button').onclick = save;
+        confirmation.querySelector('.modal-body').textContent = fixtureConfirmationText ||
+          'Are you sure you want to apply the "' + status + '" status to ' + ids.length + ' orders?';
+        confirmation.querySelector('[ng-click="$close()"]').onclick = () => {
+          fixtureStatusConfirmations++;
+          save();
+        };
+        setTimeout(() => {
+          confirmation.hidden = false;
+          confirmation.classList.add('in');
+        }, 50);
       }
     };
     return () => {
@@ -167,6 +188,7 @@
       statusField.value = '';
       statusApply.disabled = true;
       statusFeedback.textContent = '';
+      statusFeedback.classList.remove('text-success');
     };
   }
   const resetStatusPreview = setupStatusPreview();

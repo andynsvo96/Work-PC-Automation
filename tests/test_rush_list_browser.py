@@ -143,16 +143,33 @@ class RushListBrowserTests(unittest.TestCase):
         wait.until_not(lambda d: d.find_elements(By.CSS_SELECTOR, "#preview-pane.loading"))
         wait.until(lambda d: d.find_element(*selector).is_enabled())
         button.click()
-        wait.until(lambda d: not d.find_element(*selector).is_enabled())
-        self.assertEqual(self.driver.execute_script("return JSON.parse(sessionStorage.getItem('fixture-saved-statuses'));"),
-                         {"1234601": "Sales Reviewed"})
-        self.driver.find_element(By.CSS_SELECTOR, "#status-confirmation button").click()
         wait.until(lambda d: d.find_element(*feedback).text == "Status updated to include Sales Reviewed")
-        self.assertEqual(self.driver.execute_script("return [fixtureStatusRequests.at(-1), fixtureMessages];"),
-                         [{"status": "Sales Reviewed", "ids": ["1234601", "1234611"]}, []])
+        self.assertEqual(self.driver.execute_script("return [fixtureStatusRequests.at(-1), fixtureStatusConfirmations, fixtureMessages];"),
+                         [{"status": "Sales Reviewed", "ids": ["1234601", "1234611"]}, 1, []])
         self.driver.refresh()
         self.assertEqual(self.driver.execute_script("return JSON.parse(sessionStorage.getItem('fixture-saved-statuses'));"),
                          {"1234601": "Sales Reviewed", "1234611": "Sales Reviewed"})
+
+    def test_sales_review_auto_confirmation_requires_the_shortcut_and_a_matching_prompt(self):
+        wait = WebDriverWait(self.driver, 5)
+        for status, count in [("Stock Auto Ordering Unlocked", 3), ("Sales Reviewed", 4), ("Sales Reviewed", 3)]:
+            with self.subTest(status=status, count=count):
+                self.show_list(route="/report/select-applicable?sales-review=1")
+                self.driver.execute_script("""
+                    sessionStorage.removeItem('fixture-saved-statuses');
+                    fixtureConfirmationText = 'Are you sure you want to apply the "' + arguments[0] +
+                        '" status to ' + arguments[1] + ' orders?';
+                """, status, count)
+                if status == "Sales Reviewed" and count == 3:
+                    self.driver.execute_script("document.querySelector('order-status-apply .dropdown > ul li:first-child a').click();")
+                    self.driver.find_element(By.CSS_SELECTOR, '#preview-pane [ng-click="orderStatusApplyController.apply()"]').click()
+                else:
+                    self.driver.find_element(By.CSS_SELECTOR, "#preview-pane .crm-order-sales-reviewed").click()
+                modal = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "#status-confirmation.in"))
+                self.driver.execute_async_script("requestAnimationFrame(() => requestAnimationFrame(arguments[0]));")
+                self.assertTrue(modal.is_displayed())
+                self.assertEqual(self.driver.execute_script("return [fixtureStatusConfirmations, sessionStorage.getItem('fixture-saved-statuses')];"),
+                                 [0, None])
 
     def test_sales_review_shortcut_requires_the_native_status_choice(self):
         self.show_list(route="/app?fixture=selection&sales-review=1#/reports/orders")

@@ -28,11 +28,12 @@ and refresh the order page to load the draft and review controls.
 
 Version **1.6.2** removes **Auto-Process** from order pages and **Process current order** from the toolbar popup. Manual Process, Cancel, Reachout, and Stock Issue remain available on order pages, with queue status and completion refreshes. Reload CRM Order Assistant at `chrome://extensions` and refresh open CRM order pages to load this removal; no local Automation app restart is needed.
 
-## Sales Reviewed on CRM lists - 1.8.77
+## Sales Reviewed on CRM lists - 1.8.78
 
 The green **✓** replaces the dropdown arrow next to **Apply** in **Order Preview**.
 Select orders and click it to apply **Sales Reviewed** when the report supports
-it. Follow any confirmation CRM shows and check the result in Order Preview.
+it. The shortcut clicks **OK** on CRM's matching confirmation. Check the
+result in Order Preview.
 For other statuses, type in the status field, choose the suggestion, and click
 **Apply**.
 
