@@ -354,6 +354,7 @@ lunch_break_state = {
     "return_message": None,
     "day_name": None,
     "force_test_url": False,
+    "clock_in_at": None,
 }
 crm_runtime = {
     "running": False,
@@ -2543,7 +2544,7 @@ _AUTOMATION_QUEUE_STATE_FIELDS = frozenset("""
     run_count run_history activated_at started_at completed_at duration_seconds
     message success cancel_requested requested_client_os task_type task_arguments
     result_context execution_descriptor restart_interrupted restore_error worker_slot
-    routine_schedule remove_after_run
+    routine_schedule remove_after_run shift_skip
 """.split())
 
 
@@ -2726,6 +2727,8 @@ def _automation_queue_task_is_retryable_order(task):
     if str(task.get("status") or "").strip().lower() not in {"failed", "canceled"}:
         return False
     task_type = str(task.get("task_type") or "").strip().lower()
+    if task_type == "communications.slack_lunch_return" and task.get("shift_skip"):
+        return False
     # Communications tasks are single, user-initiated actions.  Retrying a
     # failed or canceled one uses the original or restored callable and puts it
     # back into the same queue, just like the Processing retry control.
@@ -2772,7 +2775,7 @@ def _automation_queue_task_payload(task):
     message = task.get("message")
     if live_status and live_status.get("message"):
         message = live_status.get("message")
-    if str(task.get("status") or "").strip().lower() == "failed" and task.get("task_type") != "crm.reorder_batch":
+    if str(task.get("status") or "").strip().lower() == "failed" and task.get("task_type") != "crm.reorder_batch" and not task.get("shift_skip"):
         message = _concise_automation_failure_message(task, message)
     payload = {
         "id": task.get("id"),
@@ -2797,6 +2800,7 @@ def _automation_queue_task_payload(task):
         "completed_at": task.get("completed_at"),
         "duration_seconds": task.get("duration_seconds"),
         "message": message,
+        "shift_skip": task.get("shift_skip"),
         "success": task.get("success"),
         "cancel_requested": bool(task.get("cancel_requested")),
         "position": task.get("position"),
@@ -2955,6 +2959,7 @@ def _automation_queue_append_run_history(task, ok, message, started_at, complete
             "success": bool(ok) and not canceled,
             "canceled": canceled,
             "message": str(message),
+            "shift_skip": task.get("shift_skip"),
             "details": task.get("details"),
             "automation_signature": task.get("automation_signature"),
             "advanced_summary": task.get("advanced_summary"),
@@ -2978,6 +2983,7 @@ def _start_automation_queue_task_locked(task, worker_slot=None):
                 message=f"Starting {task.get('label') or 'queued task'}.")
     task.pop("worker_result_payload", None)
     task.pop("worker_status_file", None)
+    task.pop("shift_skip", None)
     if worker_slot:
         task["worker_slot"] = worker_slot
     else:
@@ -2994,7 +3000,7 @@ def _start_automation_queue_task_locked(task, worker_slot=None):
     return True
 
 
-def _finish_automation_queue_task(next_task, ok, message, *, worker_result_payload=None):
+def _finish_automation_queue_task(next_task, ok, message, *, worker_result_payload=None, shift_skip=False):
     global automation_queue_current_task_id
     with automation_queue_condition:
         task = next((item for item in automation_queue_tasks if item.get("id") == next_task.get("id")), None)
@@ -3006,11 +3012,18 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
             task["duration_seconds"] = _automation_queue_duration_seconds(task)
             if worker_result_payload is not None:
                 task["worker_result_payload"] = worker_result_payload
-            try:
-                task["result_context"] = _automation_queue_result_context(task, ok, message)
-            except Exception:
-                logger.exception("Could not build the queue report")
-                task["result_context"] = {"report": {"success": bool(ok), "message": str(message)}}
+            if shift_skip:
+                task["shift_skip"] = str(message)
+                task["run_count"] = max(0, int(_safe_float(task.get("run_count"), 0))) + 1
+                task.pop("worker_slot", None)
+                if (task.get("result_context") or {}).get("retrying"):
+                    task["result_context"]["retrying"] = False
+            else:
+                try:
+                    task["result_context"] = _automation_queue_result_context(task, ok, message)
+                except Exception:
+                    logger.exception("Could not build the queue report")
+                    task["result_context"] = {"report": {"success": bool(ok), "message": str(message)}}
             if task.get("worker_slot"):
                 context = task.get("result_context") or {}
                 report = context.setdefault("report", {"success": bool(ok), "message": str(message)})
@@ -3037,9 +3050,9 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
                     task["message"] = _automation_queue_idle_message(task)
             elif canceled:
                 task.update(status="canceled", success=False, cancel_requested=False)
-            elif str(task.get("queue_mode") or "").strip().lower() == "repeat" and not (
+            elif task.get("queue_mode") == "repeat" and not (
                 not ok and _automation_queue_result_requires_review(task, message)
-            ):
+            ) and not (shift_skip and task.get("repeat_interval_minutes") == 0):
                 interval_minutes = _normalize_automation_repeat_interval_minutes(task.get("repeat_interval_minutes"))
                 now = datetime.now()
                 next_run_at = now + timedelta(minutes=interval_minutes)
@@ -3052,6 +3065,7 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
                 task["message"] = _automation_queue_idle_message(task)
             else:
                 task["status"] = "completed" if ok else "failed"
+                task["next_run_at"] = None
         automation_queue_current_task_id = next((item["id"] for item in automation_queue_tasks if item.get("status") == "running"), None)
         _persist_automation_queue_locked()
         automation_queue_condition.notify_all()
@@ -3181,6 +3195,10 @@ def _run_automation_queue_order_pool():
                                and not _automation_stop_is_blocking() and not _automation_stop_requested_since(started_at))
                     if (allowed and request_data and free_slot and len(active) < limit
                             and request_data["order_id"] not in {item[1] for item in active.values()}):
+                        shift_skip = _automation_queue_shift_skip(next_task)
+                        if shift_skip:
+                            _finish_automation_queue_task(next_task, False, shift_skip, shift_skip=True)
+                            continue
                         if _start_automation_queue_task_locked(next_task, free_slot):
                             future = executor.submit(_run_queue_order_worker, next_task, request_data, free_slot)
                             active[free_slot] = (future, request_data["order_id"], next_task)
@@ -3190,6 +3208,41 @@ def _run_automation_queue_order_pool():
                     automation_queue_condition.wait(timeout=0.2)
     finally:
         crm_lock.release()
+
+
+def _automation_queue_shift_skip(task):
+    task_type = task.get("task_type") or ""
+    category = task.get("category")
+    if category == "System Power" or task_type.startswith("system."):
+        return ""
+    if category not in {"Communications", "Processing"} and not task_type.startswith(("communications.", "crm.")):
+        return ""
+    arguments = task.get("task_arguments") or {}
+    if task_type in {"communications.paycom_clock", "communications.work"} and (
+        arguments.get("action") == "in" or arguments.get("dry_run")
+        or (arguments.get("action") == "out" and task.get("queue_mode") in {None, "normal"} and not arguments.get("automatic"))
+    ):
+        return ""
+    if task_type == "communications.work_sync" or (
+        task_type == "communications.slack" and arguments.get("action") in {"in", "out"}
+    ):
+        return ""
+    if task_type in {"communications.slack_lunch", "communications.slack_lunch_return"} and arguments.get("force_test_url"):
+        return ""
+
+    now = datetime.now()
+    with state_lock:
+        state = load_work_state(now)
+    active = state.get("active_shift")
+    is_open, _reason = _active_shift_open_status(state, active, now=now)
+    if not is_open:
+        return "Skipped because there is no confirmed active shift. Clock in or use Sync hours to update the dashboard."
+    if task_type == "communications.slack_lunch_return" and arguments.get("expected_clock_in_at") != active["clock_in_at"]:
+        return "Skipped lunch return because its original shift is no longer active."
+    due_at = _automation_queue_parse_datetime(task.get("next_run_at"))
+    if due_at and due_at < datetime.fromisoformat(active["clock_in_at"]):
+        return "Skipped because the scheduled time was before the active shift."
+    return ""
 
 
 def _automation_queue_worker_loop():
@@ -3206,6 +3259,10 @@ def _automation_queue_worker_loop():
                 if next_task:
                     break
                 automation_queue_condition.wait(timeout=_automation_queue_next_idle_wait_seconds_locked())
+            shift_skip = _automation_queue_shift_skip(next_task)
+            if shift_skip:
+                _finish_automation_queue_task(next_task, False, shift_skip, shift_skip=True)
+                continue
             parallel = parallel_order_request(next_task) is not None
             if not parallel and not _start_automation_queue_task_locked(next_task):
                 automation_queue_condition.wait(timeout=5.0)
@@ -3492,6 +3549,7 @@ def retry_automation_queue_task(task_id):
             task["scheduled_for"] = None
             task["advanced_summary"] = None
         task["message"] = "Retry waiting in queue."
+        task.pop("shift_skip", None)
         task["activated_at"] = _automation_queue_now_iso()
         task["result_context"] = retry_context
         if not _persist_automation_queue_locked():
