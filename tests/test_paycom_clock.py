@@ -1,8 +1,13 @@
+import sys
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from unittest import mock
 
-from workers import paycom_clock
+WORKERS_DIR = Path(__file__).resolve().parents[1] / "workers"
+if str(WORKERS_DIR) not in sys.path:
+    sys.path.insert(0, str(WORKERS_DIR))
+import paycom_clock
 
 
 class PaycomPunchConfirmationTests(unittest.TestCase):
