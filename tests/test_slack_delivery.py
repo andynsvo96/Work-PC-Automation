@@ -104,6 +104,7 @@ class SlackRetryTests(unittest.TestCase):
             task = {
                 "id": "slack-repeat-fixture", "label": "Work In", "status": "queued",
                 "task_type": "communications.work", "queue_mode": "repeat", "repeat_interval_minutes": 0,
+                "task_arguments": {"action": "in"},
                 "fn": mock.Mock(return_value=(ok, message)),
             }
 

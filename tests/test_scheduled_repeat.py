@@ -28,6 +28,9 @@ class ScheduledRepeatTests(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(server, "_automation_version_block_reason", return_value=""))
         self.stack.enter_context(mock.patch.object(server, "_persist_automation_queue_locked", return_value=True))
         self.stack.enter_context(mock.patch.object(server, "_automation_queue_result_context", return_value={}))
+        state = server._new_work_state(Clock.value.date())
+        state["active_shift"] = {"clock_in_at": "2026-11-16T08:00:00"}
+        self.work_state = self.stack.enter_context(mock.patch.object(server, "load_work_state", return_value=state))
 
     def enqueue(self, **options):
         return server.enqueue_automation("Scheduled repeat", "Processing", lambda: (True, "Finished"), **{
@@ -108,6 +111,22 @@ class ScheduledRepeatTests(unittest.TestCase):
         Clock.value = datetime(2026, 11, 16, 15, 0)
         self.run_once()
         self.assertEqual(server.automation_queue_tasks[0]["next_run_at"], "2026-11-16T15:00:00")
+
+    def test_off_shift_repeat_skips_the_occurrence_and_keeps_its_cadence(self):
+        self.enqueue()
+        task = server.automation_queue_tasks[0]
+        task["fn"] = mock.Mock(return_value=(True, "Finished"))
+        self.work_state.return_value["active_shift"] = None
+        Clock.value = datetime(2026, 11, 16, 15, 0)
+        self.run_once()
+        task["fn"].assert_not_called()
+        self.assertEqual(task["next_run_at"], "2026-11-16T15:30:00")
+        self.assertIn("no confirmed active shift", task["run_history"][0]["shift_skip"])
+        self.work_state.return_value["active_shift"] = {"clock_in_at": "2026-11-16T15:10:00"}
+        Clock.value += timedelta(minutes=30)
+        self.run_once()
+        task["fn"].assert_called_once_with()
+        self.assertEqual(task["next_run_at"], "2026-11-16T16:00:00")
 
     def test_cancellation_before_the_start_never_runs(self):
         self.enqueue()
