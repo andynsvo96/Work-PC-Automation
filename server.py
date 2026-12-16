@@ -3259,14 +3259,15 @@ def _automation_queue_worker_loop():
                 if next_task:
                     break
                 automation_queue_condition.wait(timeout=_automation_queue_next_idle_wait_seconds_locked())
-            shift_skip = _automation_queue_shift_skip(next_task)
-            if shift_skip:
-                _finish_automation_queue_task(next_task, False, shift_skip, shift_skip=True)
-                continue
             parallel = parallel_order_request(next_task) is not None
-            if not parallel and not _start_automation_queue_task_locked(next_task):
-                automation_queue_condition.wait(timeout=5.0)
-                continue
+            if not parallel:
+                shift_skip = _automation_queue_shift_skip(next_task)
+                if shift_skip:
+                    _finish_automation_queue_task(next_task, False, shift_skip, shift_skip=True)
+                    continue
+                if not _start_automation_queue_task_locked(next_task):
+                    automation_queue_condition.wait(timeout=5.0)
+                    continue
         if parallel:
             _run_automation_queue_order_pool()
             continue
@@ -4118,8 +4119,7 @@ def load_work_state(now=None):
 
 def save_work_state(state):
     state["updated_at"] = datetime.now().isoformat()
-    with open(WORK_STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    _write_json_file_atomic(WORK_STATE_FILE, state)
 
 
 def _format_time(dt):
@@ -4154,14 +4154,14 @@ def _get_active_shift_date(active_shift, default_day=None):
     if not isinstance(active_shift, dict):
         return default_day
 
-    date_iso = (active_shift.get("date") or "").strip()
+    date_iso = str(active_shift.get("date") or "").strip()
     if date_iso:
         try:
             return datetime.fromisoformat(date_iso).date()
         except ValueError:
             pass
 
-    clock_in_iso = (active_shift.get("clock_in_at") or "").strip()
+    clock_in_iso = str(active_shift.get("clock_in_at") or "").strip()
     if clock_in_iso:
         try:
             return datetime.fromisoformat(clock_in_iso).date()
@@ -4187,6 +4187,8 @@ def _active_shift_open_status(state, active_shift, now=None):
         now = datetime.now()
     if not isinstance(active_shift, dict) or not active_shift:
         return False, "No active shift found."
+    if state.get("clock_out_pending"):
+        return False, "The latest Paycom clock-out could not be confirmed."
 
     clock_in_iso = str(active_shift.get("clock_in_at") or "").strip()
     if not clock_in_iso:
@@ -4195,8 +4197,10 @@ def _active_shift_open_status(state, active_shift, now=None):
         clock_in_dt = datetime.fromisoformat(clock_in_iso)
     except ValueError:
         return False, "Active shift has invalid clock-in time format."
-    if clock_in_dt > now + timedelta(minutes=1):
+    if clock_in_dt.tzinfo is not None or clock_in_dt > now + timedelta(minutes=1):
         return False, "Active shift has a future clock-in time."
+    if str(state.get("last_clock_out_at") or "") >= clock_in_iso:
+        return False, "The local shift is already clocked out."
 
     shift_day = _get_active_shift_date(active_shift, default_day=clock_in_dt.date())
     max_open_until = clock_in_dt + timedelta(hours=_max_auto_clock_out_horizon_hours(), minutes=10)
@@ -4558,8 +4562,6 @@ def _infer_active_shift_from_paycom_rows(state, now=None):
         paycom_in = _clean_paycom_punch_value(latest.get("clock_in"))
         paycom_out = _clean_paycom_punch_value(latest.get("clock_out"))
     else:
-        if active:
-            return False, "Active shift already exists."
         paycom_in = _clean_paycom_punch_value(today.get("paycom_clock_in"))
         paycom_out = _clean_paycom_punch_value(today.get("paycom_clock_out"))
     clock_in_iso = _parse_paycom_clock_time_to_iso(today_key, paycom_in)
@@ -4574,12 +4576,20 @@ def _infer_active_shift_from_paycom_rows(state, now=None):
             state["active_shift"] = None
             _cancel_auto_clock_timer_locked()
         today["clock_out_at"] = out_iso
+        if out_iso >= str(state.get("last_clock_out_at") or ""):
+            state["last_clock_out_at"] = out_iso
+        pending = state.get("clock_out_pending")
+        if pending and out_iso[:16] >= pending[:16]:
+            state.pop("clock_out_pending", None)
         return False, "Paycom row already has clock-out time."
-    if today.get("clock_out_at") and str(today["clock_out_at"]) >= clock_in_iso:
+    if max(str(today.get("clock_out_at") or ""), str(state.get("last_clock_out_at") or "")) >= clock_in_iso:
         return False, "Local row already has clock-out time."
+    if state.get("clock_out_pending") and clock_in_iso <= state["clock_out_pending"]:
+        return False, "Paycom has not confirmed a new shift since the clock-out attempt."
     if active and active.get("clock_in_at") == clock_in_iso:
         return False, "Active shift already matches Paycom."
     today["clock_out_at"] = None
+    state.pop("clock_out_pending", None)
     today["clock_in_at"] = clock_in_iso
     days[today_key] = today
     state["days"] = days
@@ -5170,6 +5180,15 @@ def _run_clock_action_with_retry(action, dry_run=False, retries=1, delay_seconds
     return False, msg
 
 
+def _run_real_clock_out():
+    # Leave work blocked if the app exits or Paycom cannot confirm the outcome.
+    with state_lock:
+        state = load_work_state()
+        state["clock_out_pending"] = datetime.now().isoformat()
+        save_work_state(state)
+    return _run_clock_action_with_retry("out", dry_run=False, retries=1, delay_seconds=3)
+
+
 def run_clock(action, dry_run=False):
     mode_name = "test" if dry_run else "real"
     automation_name = f"clock.{action}.{mode_name}"
@@ -5199,7 +5218,10 @@ def run_clock(action, dry_run=False):
                     f"Paycom sync before clock-in failed: {s_msg} Using local total {local_total:.2f}h."
                 )
 
-        ok, msg = _run_clock_action_with_retry(action, dry_run=dry_run, retries=1, delay_seconds=3)
+        if action == "out" and not dry_run:
+            ok, msg = _run_real_clock_out()
+        else:
+            ok, msg = _run_clock_action_with_retry(action, dry_run=dry_run, retries=1, delay_seconds=3)
         if ok and action == "in" and not dry_run:
             now = datetime.now()
             auto_out_dt = None
@@ -5207,7 +5229,7 @@ def run_clock(action, dry_run=False):
             with state_lock:
                 state = load_work_state(now)
                 active = state.get("active_shift") or {}
-                if not active:
+                if not _active_shift_open_status(state, active, now=now)[0]:
                     total_paid = _safe_float(state.get("total_paid_hours"), 0.0)
                     auto_out_note = ""
                     if WORK_CLOCK_CAPPED and total_paid < WORK_CLOCK_CAP_HOURS:
@@ -5231,6 +5253,7 @@ def run_clock(action, dry_run=False):
                         "auto_clock_out_source": "auto" if auto_out_dt else None,
                         "source": "clock-direct",
                     }
+                    state.pop("clock_out_pending", None)
                     save_work_state(state)
                 else:
                     active_already_tracked = True
@@ -5246,14 +5269,30 @@ def run_clock(action, dry_run=False):
             elif WORK_CLOCK_CAPPED:
                 prefix_notes.append(auto_out_note or "Auto clock-out was not scheduled because cap is reached.")
 
-        if ok and action == "out" and not dry_run and WORK_CLOCK_SYNC_FROM_PAYCOM:
-            s_ok, s_msg, s_hours, merged_days, pto_days = _sync_paycom_hours_into_work_state("clock-out-direct")
-            if s_ok:
-                msg = f"{msg} Paycom sync after clock-out: week is {s_hours:.2f}h ({merged_days} daily rows)."
-                if pto_days:
-                    msg += f" Possible PTO/paid leave rows detected: {pto_days}."
-            else:
-                msg = f"{msg} Paycom sync after clock-out failed: {s_msg}"
+        if ok and action == "out" and not dry_run:
+            cancel_slack_lunch_break()
+            now = datetime.now()
+            with state_lock:
+                state = load_work_state(now)
+                active = state.get("active_shift") or {}
+                day_key = active.get("date") or now.date().isoformat()
+                day_entry = state["days"].setdefault(day_key, {})
+                day_entry["clock_out_at"] = now.isoformat()
+                state["last_clock_out_at"] = now.isoformat()
+                state.pop("clock_out_pending", None)
+                _clear_active_auto_clock_out_locked(state)
+                state["active_shift"] = None
+                _cancel_auto_clock_timer_locked()
+                save_work_state(state)
+                refresh_tray_status_from_state(state)
+            if WORK_CLOCK_SYNC_FROM_PAYCOM:
+                s_ok, s_msg, s_hours, merged_days, pto_days = _sync_paycom_hours_into_work_state("clock-out-direct")
+                if s_ok:
+                    msg = f"{msg} Paycom sync after clock-out: week is {s_hours:.2f}h ({merged_days} daily rows)."
+                    if pto_days:
+                        msg += f" Possible PTO/paid leave rows detected: {pto_days}."
+                else:
+                    msg = f"{msg} Paycom sync after clock-out failed: {s_msg}"
         if prefix_notes:
             msg = f"{msg} {' '.join(prefix_notes)}".strip()
         _audit_result(automation_name, ok, msg)
