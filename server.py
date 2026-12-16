@@ -3050,7 +3050,7 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
                     task["message"] = _automation_queue_idle_message(task)
             elif canceled:
                 task.update(status="canceled", success=False, cancel_requested=False)
-            elif task.get("queue_mode") == "repeat" and not (
+            elif str(task.get("queue_mode") or "").strip().lower() == "repeat" and not (
                 not ok and _automation_queue_result_requires_review(task, message)
             ) and not (shift_skip and task.get("repeat_interval_minutes") == 0):
                 interval_minutes = _normalize_automation_repeat_interval_minutes(task.get("repeat_interval_minutes"))
@@ -3065,7 +3065,8 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
                 task["message"] = _automation_queue_idle_message(task)
             else:
                 task["status"] = "completed" if ok else "failed"
-                task["next_run_at"] = None
+                if shift_skip:
+                    task["next_run_at"] = None
         automation_queue_current_task_id = next((item["id"] for item in automation_queue_tasks if item.get("status") == "running"), None)
         _persist_automation_queue_locked()
         automation_queue_condition.notify_all()
@@ -3239,7 +3240,7 @@ def _automation_queue_shift_skip(task):
         return "Skipped because there is no confirmed active shift. Clock in or use Sync hours to update the dashboard."
     if task_type == "communications.slack_lunch_return" and arguments.get("expected_clock_in_at") != active["clock_in_at"]:
         return "Skipped lunch return because its original shift is no longer active."
-    due_at = _automation_queue_parse_datetime(task.get("next_run_at"))
+    due_at = _automation_queue_parse_datetime(task["next_run_at"]) if task.get("next_run_at") else None
     if due_at and due_at < datetime.fromisoformat(str(active["clock_in_at"]).strip()):
         return "Skipped because the scheduled time was before the active shift."
     return ""
@@ -5179,11 +5180,12 @@ def _run_clock_action_with_retry(action, dry_run=False, retries=1, delay_seconds
 
 
 def _run_real_clock_out():
-    # Leave work blocked if the app exits or Paycom cannot confirm the outcome.
     with state_lock:
         state = load_work_state()
-        state["clock_out_pending"] = datetime.now().isoformat()
-        save_work_state(state)
+        # Block a saved shift or stale timecard row if the punch outcome is unclear.
+        if state.get("active_shift") or state.get("days") or state.get("clock_out_pending"):
+            state["clock_out_pending"] = datetime.now().isoformat()
+            save_work_state(state)
     return _run_clock_action_with_retry("out", dry_run=False, retries=1, delay_seconds=3)
 
 

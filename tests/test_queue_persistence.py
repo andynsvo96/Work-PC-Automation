@@ -37,6 +37,9 @@ class QueuePersistenceTests(unittest.TestCase):
         patches.enter_context(mock.patch.object(server, "_automation_version_block_reason", return_value=""))
         patches.enter_context(mock.patch.object(server, "log_automation_event"))
         patches.enter_context(mock.patch.object(server, "_automation_queue_result_context", return_value={"report": {"message": "Saved result"}}))
+        state = server._new_work_state()
+        state["active_shift"] = {"clock_in_at": (datetime.now() - timedelta(hours=1)).isoformat()}
+        patches.enter_context(mock.patch.object(server, "load_work_state", return_value=state))
         server.restore_automation_queue()
 
     def enqueue(self, label="Slack In", **options):
@@ -305,13 +308,7 @@ class QueuePersistenceTests(unittest.TestCase):
 
     def test_completed_clock_out_without_result_context_survives_restart(self):
         task = self.enqueue("Automatic Work Clock Out", task_type="communications.automatic_work_out", task_arguments={})
-        state = server._new_work_state()
-        clock_in = datetime.now() - timedelta(hours=1)
-        state["active_shift"] = {"date": clock_in.date().isoformat(), "clock_in_at": clock_in.isoformat()}
-        with (
-            mock.patch.object(server, "load_work_state", return_value=state),
-            mock.patch.object(server, "_automation_queue_result_context", return_value=None),
-        ):
+        with mock.patch.object(server, "_automation_queue_result_context", return_value=None):
             self.run_once()
         self.assertIsNone(self.saved()[0]["result_context"])
         with mock.patch.object(server, "_run_automatic_work_clock_out_queued") as run:
