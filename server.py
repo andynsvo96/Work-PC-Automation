@@ -3018,6 +3018,12 @@ def _finish_automation_queue_task(next_task, ok, message, *, worker_result_paylo
                 task.pop("worker_slot", None)
                 if (task.get("result_context") or {}).get("retrying"):
                     task["result_context"]["retrying"] = False
+                if task.get("task_type") == "crm.extension_order":
+                    with crm_extension_order_runtime_lock:
+                        runtime = crm_extension_order_runtime
+                        if runtime.get("queued") and runtime.get("orderId") == _automation_queue_order_id(task):
+                            runtime.update(queued=False, currentStep=None, completedAt=completed_at,
+                                           lastSuccess=False, lastMessage=str(message))
             else:
                 try:
                     task["result_context"] = _automation_queue_result_context(task, ok, message)
@@ -3236,7 +3242,9 @@ def _automation_queue_shift_skip(task):
         state = load_work_state(now)
     active = state.get("active_shift")
     is_open, _reason = _active_shift_open_status(state, active, now=now)
-    if not is_open or state.get("clock_out_pending"):
+    if state.get("clock_out_pending"):
+        return "Skipped while the latest Paycom clock-out is unconfirmed. Check Paycom and sync hours."
+    if not is_open:
         return "Skipped because there is no confirmed active shift. Clock in or use Sync hours to update the dashboard."
     if task_type == "communications.slack_lunch_return" and arguments.get("expected_clock_in_at") != active["clock_in_at"]:
         return "Skipped lunch return because its original shift is no longer active."
@@ -4578,12 +4586,12 @@ def _infer_active_shift_from_paycom_rows(state, now=None):
         if out_iso >= str(state.get("last_clock_out_at") or ""):
             state["last_clock_out_at"] = out_iso
         pending = state.get("clock_out_pending")
-        if pending and out_iso[:16] >= pending[:16]:
+        if pending and out_iso[:16] >= str(pending)[:16]:
             state.pop("clock_out_pending", None)
         return False, "Paycom row already has clock-out time."
     if max(str(today.get("clock_out_at") or ""), str(state.get("last_clock_out_at") or "")) >= clock_in_iso:
         return False, "Local row already has clock-out time."
-    if state.get("clock_out_pending") and clock_in_iso <= state["clock_out_pending"]:
+    if clock_in_iso <= str(state.get("clock_out_pending") or ""):
         return False, "Paycom has not confirmed a new shift since the clock-out attempt."
     if active and active.get("clock_in_at") == clock_in_iso:
         return False, "Active shift already matches Paycom."

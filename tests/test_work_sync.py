@@ -138,7 +138,7 @@ class WorkSyncTests(unittest.TestCase):
             self.assertFalse(server.run_clock("out")[0])
             saved = server.load_work_state()
             self.assertEqual(saved["clock_out_pending"], now.isoformat())
-            self.assertIn("no confirmed active shift", server._automation_queue_shift_skip({"task_type": "crm.processing"}))
+            self.assertIn("clock-out is unconfirmed", server._automation_queue_shift_skip({"task_type": "crm.processing"}))
             self.assertFalse(server._infer_active_shift_from_paycom_rows(saved, now)[0])
             self.assertIn("clock_out_pending", saved)
 
