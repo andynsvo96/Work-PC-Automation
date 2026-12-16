@@ -123,6 +123,9 @@ class ParallelQueueTests(unittest.TestCase):
             self.patches.enter_context(mock.patch.object(server, key, return_value=value))
         self.patches.enter_context(mock.patch.object(server, "_queue_order_profiles", return_value=("crm-slot", "slack-slot")))
         self.patches.enter_context(mock.patch.object(server, "_report_salesforce_email_result", side_effect=lambda *args: args))
+        state = server._new_work_state()
+        state["active_shift"] = {"clock_in_at": (server.datetime.now() - server.timedelta(hours=1)).isoformat()}
+        self.work_state = self.patches.enter_context(mock.patch.object(server, "load_work_state", return_value=state))
         self.release = threading.Event()
         self.addCleanup(self.release.set)
         self.started = {}
@@ -174,6 +177,17 @@ class ParallelQueueTests(unittest.TestCase):
     def wait_started(self, order_id):
         event = self.started.setdefault(order_id, threading.Event())
         self.assertTrue(event.wait(5), f"Order {order_id} never started: {self.errors}")
+
+    def test_off_shift_order_never_prepares_a_profile_or_starts_a_worker(self):
+        task = self.enqueue("1000001")
+        self.work_state.return_value["active_shift"] = None
+        runner = mock.Mock()
+        self.start_pool(runner)
+        self.pool_thread.join(5)
+        runner.assert_not_called()
+        server._queue_order_profiles.assert_not_called()
+        self.assertIn("no confirmed active shift", task["shift_skip"])
+        self.assertFalse(task.get("worker_slot"))
 
     def test_new_arrivals_fill_free_slots_without_waiting_for_running_orders(self):
         first = self.enqueue("1000001")

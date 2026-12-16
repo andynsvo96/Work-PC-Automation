@@ -305,7 +305,13 @@ class QueuePersistenceTests(unittest.TestCase):
 
     def test_completed_clock_out_without_result_context_survives_restart(self):
         task = self.enqueue("Automatic Work Clock Out", task_type="communications.automatic_work_out", task_arguments={})
-        with mock.patch.object(server, "_automation_queue_result_context", return_value=None):
+        state = server._new_work_state()
+        clock_in = datetime.now() - timedelta(hours=1)
+        state["active_shift"] = {"date": clock_in.date().isoformat(), "clock_in_at": clock_in.isoformat()}
+        with (
+            mock.patch.object(server, "load_work_state", return_value=state),
+            mock.patch.object(server, "_automation_queue_result_context", return_value=None),
+        ):
             self.run_once()
         self.assertIsNone(self.saved()[0]["result_context"])
         with mock.patch.object(server, "_run_automatic_work_clock_out_queued") as run:
@@ -318,6 +324,65 @@ class QueuePersistenceTests(unittest.TestCase):
             self.assertIsNone(restored["result_context"])
             self.assertEqual(server.get_automation_queue_payload()["queued_count"], 0)
             run.assert_not_called()
+
+    def test_restored_lunch_routine_skips_after_clock_out_then_runs_on_the_next_shift(self):
+        initial_time = datetime(2026, 12, 4, 12)
+        with (
+            mock.patch.object(server, "datetime", RoutineTestClock),
+            mock.patch.object(RoutineTestClock, "current", initial_time),
+            mock.patch.object(server, "load_work_state", return_value=server._new_work_state(initial_time.date())) as work_state,
+            mock.patch.object(server, "start_slack_lunch_break", return_value=(True, "Lunch started")) as lunch,
+        ):
+            self.enqueue("Slack Lunch Start", task_type="communications.slack_lunch", task_arguments={},
+                         queue_mode="routine", routine_schedule={"frequency": "daily", "time": "13:00"})
+            task, = self.restart()
+            RoutineTestClock.current = datetime(2026, 12, 4, 13)
+            self.run_once()
+            lunch.assert_not_called()
+            self.assertEqual(task["status"], "idle")
+            self.assertEqual(task["next_run_at"], "2026-12-05T13:00:00")
+            self.assertIn("no confirmed active shift", self.saved()[0]["run_history"][0]["shift_skip"])
+            RoutineTestClock.current = datetime(2026, 12, 5, 13)
+            work_state.return_value["active_shift"] = {"date": "2026-12-05", "clock_in_at": "2026-12-05T08:00:00"}
+            self.run_once()
+            lunch.assert_called_once_with()
+            self.assertEqual(task["next_run_at"], "2026-12-06T13:00:00")
+            self.assertNotIn("shift_skip", task)
+
+    def test_off_shift_occurrence_does_not_run_after_a_later_clock_in(self):
+        task = self.enqueue("Processing", task_type="crm.processing", task_arguments={},
+                            queue_mode="scheduled", scheduled_for=(datetime.now() + timedelta(minutes=1)).isoformat())
+        now = datetime.now()
+        task["next_run_at"] = (now - timedelta(minutes=20)).isoformat()
+        state = server._new_work_state()
+        state["active_shift"] = {"clock_in_at": (now - timedelta(minutes=10)).isoformat()}
+        task["fn"] = mock.Mock()
+        with mock.patch.object(server, "load_work_state", return_value=state):
+            self.run_once()
+        task["fn"].assert_not_called()
+        self.assertIn("scheduled time was before the active shift", task["shift_skip"])
+
+    def test_zero_interval_repeat_stops_when_clocked_out(self):
+        task = self.enqueue("Processing", task_type="crm.processing", task_arguments={},
+                            queue_mode="repeat", repeat_interval_minutes=0)
+        task["fn"] = mock.Mock()
+        with mock.patch.object(server, "load_work_state", return_value=server._new_work_state()):
+            self.run_once()
+        task["fn"].assert_not_called()
+        self.assertEqual(task["status"], "failed")
+        self.assertIsNone(task["next_run_at"])
+        self.assertEqual(len(task["run_history"]), 1)
+
+    def test_system_power_and_clock_in_do_not_read_shift_state(self):
+        self.enqueue("Sleep PC", task_type="system.power", task_arguments={"action": "sleep"})
+        self.enqueue("Work In", task_type="communications.work", task_arguments={"action": "in"})
+        self.enqueue("Sync Paycom Hours", task_type="communications.work_sync", task_arguments={})
+        self.enqueue("Slack Out", task_type="communications.slack", task_arguments={"action": "out"})
+        with mock.patch.object(server, "load_work_state") as work_state:
+            for _ in range(4):
+                self.run_once()
+            work_state.assert_not_called()
+        self.assertTrue(all(task["status"] == "completed" for task in self.saved()))
 
     def test_worker_restores_due_task_and_persists_repeat_wait(self):
         task = self.enqueue(queue_mode="scheduled", scheduled_for=(datetime.now() + timedelta(minutes=1)).isoformat())
