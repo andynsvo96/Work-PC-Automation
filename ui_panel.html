@@ -3554,14 +3554,14 @@ function queueRunHistoryHtml(task) {
       <thead><tr><th>Run</th><th>Finished</th><th>Duration</th><th>Status</th><th>Message</th>${reportHeading}</tr></thead>
       <tbody>${rows.map((row, rowIndex) => {
         const ok = row && row.success;
-        const status = row.canceled ? 'Canceled' : ok ? 'Completed' : 'Needs attention';
+        const status = row.shift_skip ? 'Skipped' : row.canceled ? 'Canceled' : ok ? 'Completed' : 'Needs attention';
         const runNumber = row.run_number || Math.max(1, rows.length - rowIndex);
         const when = row.completed_at || row.timestamp || row.started_at;
         const processingReport = isProcessing
           ? `<td><button class='secondary tiny' type='button' onclick='event.stopPropagation();openCrmProcessingRunReport(${Number(row.processing_history_index)})'>View Report</button></td>`
           : '';
-        const historyMessage = ok || task.queue_mode === 'routine' ? (row.message || '') : 'Failure detected';
-        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${row.canceled ? 'muted' : ok ? 'ok' : 'bad'}'>${esc(status)}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}</tr>`;
+        const historyMessage = row.shift_skip || (ok || task.queue_mode === 'routine' ? (row.message || '') : 'Failure detected');
+        return `<tr><td>${esc(runNumber)}</td>${historyWhenCellHtml(fmtDateTime(when), latestRows.has(row))}<td>${esc(fmtDuration(row.duration_seconds))}</td><td class='${row.shift_skip || row.canceled ? 'muted' : ok ? 'ok' : 'bad'}'>${esc(status)}</td><td>${crmOrderTextHtml(historyMessage)}</td>${processingReport}</tr>`;
       }).join('')}</tbody>
     </table>`;
 }
@@ -3732,7 +3732,9 @@ function renderQueue(payload) {
     const isProcessingTask = String(task.label || '').toLowerCase().includes('processing');
     const orderProgressLabel = isProcessingTask ? currentCrmProcessingOrderProgressLabel() : '';
     let messageText = status === 'idle' ? '' : (task.message || '');
-    if (status === 'failed') {
+    if (task.shift_skip) {
+      messageText = task.shift_skip;
+    } else if (status === 'failed') {
       messageText = isRoutine ? 'Routine paused for review' : 'Failure detected';
     } else if (isProcessingTask) {
       messageText = stripDuplicateCrmProcessingProgress(messageText, orderProgressLabel);
@@ -3743,7 +3745,7 @@ function renderQueue(payload) {
     const progressText = progressLabel && !String(messageText).includes(progressLabel) ? ` | ${progressLabel}` : '';
     if (task.remove_after_run) messageText = 'Removing after this run';
     else if (task.cancel_requested) messageText = 'Cancel requested';
-    else if (isRoutine && status === 'idle' && task.success === false) messageText = 'Last run needs attention';
+    else if (isRoutine && status === 'idle' && task.success === false && !task.shift_skip) messageText = 'Last run needs attention';
     const msg = messageText ? ` | ${messageText}` : '';
     const canExpand = isRoutine || task.queue_mode === 'repeat';
     const expanded = canExpand && queueExpandedTaskId === task.id;
@@ -3850,7 +3852,7 @@ function openQueueTaskReport(taskId) {
   }
   const context = task && task.result_context && typeof task.result_context === 'object' ? task.result_context : {};
   const interruptedRoutine = task.queue_mode === 'routine' && task.restart_interrupted;
-  const report = !interruptedRoutine && context.report && typeof context.report === 'object' ? context.report : {};
+  const report = !task.shift_skip && !interruptedRoutine && context.report && typeof context.report === 'object' ? context.report : {};
   if (task.task_type === 'crm.processing' && !interruptedRoutine) {
     const history = Array.isArray(task.run_history) ? task.run_history : [];
     const lastRun = history[0] || {};
@@ -3873,8 +3875,8 @@ function openQueueTaskReport(taskId) {
       order_id: '',
       function_label: String(task && task.label || 'Automation'),
       success: false,
-      status: 'Failed',
-      message: String((task.status === 'idle' ? task.run_history?.[0]?.message : report.message)
+      status: task.shift_skip ? 'Skipped' : 'Failed',
+      message: String(task.shift_skip || (task.status === 'idle' ? task.run_history?.[0]?.message : report.message)
         || task.message || 'No error message recorded.'),
     }];
   }

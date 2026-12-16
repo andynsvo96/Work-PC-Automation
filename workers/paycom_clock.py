@@ -208,6 +208,7 @@ def _is_retryable_exception(err):
 
 def _run_once(action, effective_dry_run, profile_path, headless_mode):
     driver = None
+    punch_attempted = False
     start_time = time.time()
     mode_name = "headless" if headless_mode else "visible"
     try:
@@ -341,6 +342,7 @@ def _run_once(action, effective_dry_run, profile_path, headless_mode):
                 msg = f"Dry run success: detected '{btn_text}' button and skipped click. ({elapsed:.1f}s)"
                 return True, msg, False
 
+            punch_attempted = True
             punch_btn.click()
             print(f"Clicked '{btn_text}' successfully!")
 
@@ -360,12 +362,16 @@ def _run_once(action, effective_dry_run, profile_path, headless_mode):
             if confirm_btn:
                 confirm_btn.click()
                 print("Confirmed the punch.")
-                time.sleep(0.5)
 
+            try:
+                WebDriverWait(driver, 5, poll_frequency=0.2).until(
+                    lambda current_driver: detect_clock_state(current_driver)[0] == action
+                )
+            except TimeoutException:
+                return False, "Paycom punch unconfirmed. Check the latest punch in Paycom before retrying.", False
             safe_take_screenshot(driver, f"clock_{action}_success")
             elapsed = time.time() - start_time
             msg = f"Clock-{action} completed successfully! ({elapsed:.1f}s)"
-            time.sleep(1)
             return True, msg, False
 
         page_state = dump_page_state(driver)
@@ -387,6 +393,8 @@ def _run_once(action, effective_dry_run, profile_path, headless_mode):
                 safe_take_screenshot(driver, f"clock_{action}_error_{mode_name}")
         except Exception:
             pass
+        if punch_attempted:
+            return False, "Paycom punch unconfirmed. Check the latest punch in Paycom before retrying.", False
         error_msg = f"Clock-{action} failed: {type(err).__name__}: {err}"
         return False, error_msg, bool(headless_mode and _is_retryable_exception(err))
     finally:

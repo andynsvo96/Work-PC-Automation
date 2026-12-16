@@ -2711,7 +2711,7 @@ def _automation_queue_result_requires_review(task, message):
     text = str(message or "").lower()
     if task.get("restart_interrupted") and str(task.get("task_type") or "").startswith("communications."):
         return True
-    return "slack delivery unconfirmed" in text or (
+    return "slack delivery unconfirmed" in text or "paycom punch unconfirmed" in text or (
         str(task.get("task_type") or "").lower() == "communications.work" and any(marker in text for marker in (
             "paycom punch was recorded", "work clock-in completed", "work clock-out completed",
         ))
@@ -3235,12 +3235,12 @@ def _automation_queue_shift_skip(task):
         state = load_work_state(now)
     active = state.get("active_shift")
     is_open, _reason = _active_shift_open_status(state, active, now=now)
-    if not is_open:
+    if not is_open or state.get("clock_out_pending"):
         return "Skipped because there is no confirmed active shift. Clock in or use Sync hours to update the dashboard."
     if task_type == "communications.slack_lunch_return" and arguments.get("expected_clock_in_at") != active["clock_in_at"]:
         return "Skipped lunch return because its original shift is no longer active."
     due_at = _automation_queue_parse_datetime(task.get("next_run_at"))
-    if due_at and due_at < datetime.fromisoformat(active["clock_in_at"]):
+    if due_at and due_at < datetime.fromisoformat(str(active["clock_in_at"]).strip()):
         return "Skipped because the scheduled time was before the active shift."
     return ""
 
@@ -4187,8 +4187,6 @@ def _active_shift_open_status(state, active_shift, now=None):
         now = datetime.now()
     if not isinstance(active_shift, dict) or not active_shift:
         return False, "No active shift found."
-    if state.get("clock_out_pending"):
-        return False, "The latest Paycom clock-out could not be confirmed."
 
     clock_in_iso = str(active_shift.get("clock_in_at") or "").strip()
     if not clock_in_iso:
@@ -5144,7 +5142,7 @@ def _is_retryable_clock_failure(message):
     if is_paycom_ip_block(message):
         return False
     text = str(message or "").lower()
-    if "force-stopped" in text or "force stopped" in text:
+    if "force-stopped" in text or "force stopped" in text or "paycom punch unconfirmed" in text:
         return False
     retry_signals = (
         "session not created",
@@ -5229,7 +5227,7 @@ def run_clock(action, dry_run=False):
             with state_lock:
                 state = load_work_state(now)
                 active = state.get("active_shift") or {}
-                if not _active_shift_open_status(state, active, now=now)[0]:
+                if state.get("clock_out_pending") or not _active_shift_open_status(state, active, now=now)[0]:
                     total_paid = _safe_float(state.get("total_paid_hours"), 0.0)
                     auto_out_note = ""
                     if WORK_CLOCK_CAPPED and total_paid < WORK_CLOCK_CAP_HOURS:
@@ -5471,6 +5469,7 @@ def _clear_lunch_break_timer_locked():
     lunch_break_state["return_message"] = None
     lunch_break_state["day_name"] = None
     lunch_break_state["force_test_url"] = False
+    lunch_break_state["clock_in_at"] = None
 
 
 def get_slack_lunch_payload(now=None):
@@ -5528,12 +5527,15 @@ def _run_slack_custom_when_available(custom_message, wait_seconds=120, force_tes
         time.sleep(1.0)
 
 
-def _slack_lunch_return_timer_callback():
+def _slack_lunch_return_timer_callback(return_at):
     with lunch_timer_lock:
         scheduled_at = lunch_break_state.get("return_at")
+        if scheduled_at != return_at or not lunch_break_state.get("active"):
+            return
         return_message = str(lunch_break_state.get("return_message") or SLACK_LUNCH_RETURN_MESSAGE_FALLBACK)
         force_test_url = bool(lunch_break_state.get("force_test_url"))
         day_name = lunch_break_state.get("day_name")
+        clock_in_at = lunch_break_state.get("clock_in_at")
         _clear_lunch_break_timer_locked()
 
     arguments = {
@@ -5541,6 +5543,7 @@ def _slack_lunch_return_timer_callback():
         "force_test_url": force_test_url,
         "scheduled_at": scheduled_at.isoformat() if isinstance(scheduled_at, datetime) else None,
         "day_name": day_name,
+        "expected_clock_in_at": clock_in_at,
     }
     enqueue_automation(
         "Slack Lunch Return",
@@ -5551,7 +5554,7 @@ def _slack_lunch_return_timer_callback():
     )
 
 
-def _run_slack_lunch_return_queued(return_message, force_test_url=False, scheduled_at=None, day_name=None):
+def _run_slack_lunch_return_queued(return_message, force_test_url=False, scheduled_at=None, day_name=None, expected_clock_in_at=None):
     ok, msg = _run_slack_custom_when_available(
         return_message,
         wait_seconds=120,
@@ -5571,6 +5574,14 @@ def _run_slack_lunch_return_queued(return_message, force_test_url=False, schedul
 def _start_slack_lunch_break_locked(force_test_url=False):
     global lunch_return_timer
     now = datetime.now()
+    clock_in_at = None
+    if not force_test_url:
+        with state_lock:
+            state = load_work_state(now)
+        active = state.get("active_shift")
+        if state.get("clock_out_pending") or not _active_shift_open_status(state, active, now=now)[0]:
+            return False, "Lunch requires a confirmed active shift."
+        clock_in_at = active["clock_in_at"]
     day_name, start_message, return_message = _resolve_slack_lunch_messages(now=now)
     if not start_message.strip():
         return False, f"Slack lunch message is empty for {day_name}. Check config.py."
@@ -5588,9 +5599,8 @@ def _start_slack_lunch_break_locked(force_test_url=False):
     with lunch_timer_lock:
         had_active = bool(lunch_break_state.get("active") and lunch_return_timer is not None)
         _clear_lunch_break_timer_locked()
-        timer = threading.Timer(SLACK_LUNCH_BREAK_SECONDS, _slack_lunch_return_timer_callback)
+        timer = threading.Timer(SLACK_LUNCH_BREAK_SECONDS, _slack_lunch_return_timer_callback, args=(return_at,))
         timer.daemon = True
-        timer.start()
         lunch_return_timer = timer
         lunch_break_state["active"] = True
         lunch_break_state["started_at"] = now
@@ -5599,6 +5609,8 @@ def _start_slack_lunch_break_locked(force_test_url=False):
         lunch_break_state["return_message"] = return_message
         lunch_break_state["day_name"] = day_name
         lunch_break_state["force_test_url"] = bool(force_test_url)
+        lunch_break_state["clock_in_at"] = clock_in_at
+        timer.start()
 
     when = return_at.strftime("%I:%M:%S %p").lstrip("0")
     replace_note = " Replaced a previous active lunch timer." if had_active else ""
@@ -13590,7 +13602,7 @@ def run_work(action, automatic=False, expected_clock_in_at=None):
                 return _finish(False, reason)
 
         if action == "in":
-            if active_shift:
+            if not state.get("clock_out_pending") and _active_shift_open_status(state, active_shift, now=now)[0]:
                 return _finish(False, "Work clock-in rejected: an active shift already exists.")
 
             # If a previous Paycom sync already shows an open shift today, import it first.
@@ -13701,6 +13713,7 @@ def run_work(action, automatic=False, expected_clock_in_at=None):
                     "manual_auto_clock_out": False,
                     "auto_clock_out_source": "auto" if auto_out_dt else None,
                 }
+                state.pop("clock_out_pending", None)
                 save_work_state(state)
 
             if auto_out_dt:
@@ -13739,13 +13752,14 @@ def run_work(action, automatic=False, expected_clock_in_at=None):
                     refresh_tray_status_from_state(state)
                     return _finish(False, reason)
 
-        c_ok, c_msg = _run_clock_action_with_retry("out", dry_run=False, retries=1, delay_seconds=3)
+        c_ok, c_msg = _run_real_clock_out()
         if not c_ok:
             if is_paycom_ip_block(c_msg):
                 return _finish(*_continue_work_after_paycom_ip_block("out", c_msg))
             return _finish(False, c_msg)
 
         paycom_punch_recorded = True
+        cancel_slack_lunch_break()
         now = datetime.now()
         paid = 0.0
         gross = 0.0
@@ -13786,6 +13800,8 @@ def run_work(action, automatic=False, expected_clock_in_at=None):
                 state["last_reset_at"] = now.isoformat()
                 did_reset = True
 
+            state["last_clock_out_at"] = now.isoformat()
+            state.pop("clock_out_pending", None)
             save_work_state(state)
             refresh_tray_status_from_state(state)
 
