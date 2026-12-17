@@ -5719,10 +5719,11 @@ def _record_crm_manual_order(
     if form_refreshes:
         # Clicking Save ends preparation retries. Reconcile only the persisted PO.
         wait_for_record(timeout)
-        reopen_order(driver, order_id, order_url=order_url)
-        select_target()
-        if wait_for_record(timeout):
-            return "recorded"
+        for _ in range(form_refreshes):
+            reopen_order(driver, order_id, order_url=order_url)
+            select_target()
+            if wait_for_record(timeout):
+                return "recorded"
         raise RuntimeError(f"CRM could not verify the saved {vendor_label} Manual Order for PO {po}.")
     attempts = record_attempts or 1
     for attempt in range(attempts):

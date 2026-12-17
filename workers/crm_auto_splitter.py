@@ -64,6 +64,7 @@ SOURCE = "crm_auto_splitter.py"
 DEFAULT_MINIMUM_SPLIT_TABS = 10
 DEFAULT_MAX_TABS_PER_SPLIT = DEFAULT_MINIMUM_SPLIT_TABS
 AUTO_SPLITTER_SCRIPT_TIMEOUT_SECONDS = 5 * 60
+ORDER_LOAD_TIMEOUT_SECONDS = max(90, PROCESSOR_PAGE_LOAD_TIMEOUT)
 ORDER_SAVE_TIMEOUT_SECONDS = 300
 COPY_QUOTE_BASE_TIMEOUT_SECONDS = 90
 COPY_QUOTE_SECONDS_PER_DESIGN = 6
@@ -185,7 +186,7 @@ def _build_splitter_driver(profile, visible=False):
         profile,
         headless_mode=headless,
         page_load_strategy="eager",
-        page_load_timeout=PROCESSOR_PAGE_LOAD_TIMEOUT,
+        page_load_timeout=ORDER_LOAD_TIMEOUT_SECONDS,
         script_timeout=max(PROCESSOR_ACTION_TIMEOUT, AUTO_SPLITTER_SCRIPT_TIMEOUT_SECONDS),
     )
 
@@ -937,7 +938,7 @@ function runInAngular(scope, fn) {
 """
 
 
-def _wait_for_order_scope(driver, order_id=None, timeout=45, *, recover_login=None):
+def _wait_for_order_scope(driver, order_id=None, timeout=ORDER_LOAD_TIMEOUT_SECONDS, *, recover_login=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if recover_login is not None and recover_login():
@@ -968,7 +969,8 @@ def _wait_for_order_scope(driver, order_id=None, timeout=45, *, recover_login=No
 
 
 def _open_order_scope_with_reload(
-    driver, order_url, order_id=None, label="CRM order", timeout=45, *, max_refreshes=CRM_RECOVERY_REFRESHES,
+    driver, order_url, order_id=None, label="CRM order", timeout=ORDER_LOAD_TIMEOUT_SECONDS,
+    *, max_refreshes=CRM_RECOVERY_REFRESHES,
 ):
     for attempt in range(max_refreshes + 1):
         load_label = f"{label} recovery reload {attempt}/{max_refreshes}" if attempt else label

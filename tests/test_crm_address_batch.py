@@ -4370,6 +4370,22 @@ class CrmAutoSplitterTests(unittest.TestCase):
         self.assertEqual(result["detected_tab_count"], 1)
         self.assertEqual(result["designs"][0]["design_name"], "Recovered")
 
+    def test_original_scan_waits_for_all_tabs_without_refreshing_a_partial_load(self):
+        driver = mock.Mock()
+        driver.execute_script.return_value = ""
+        tabs = [{"tab_number": 1}, {"tab_number": 2}]
+        with mock.patch.object(crm_auto_splitter, "_visible_design_tab_numbers", side_effect=[tabs[:1], tabs]), \
+             mock.patch.object(crm_auto_splitter, "_order_design_ids", return_value=[101, 102]), \
+             mock.patch.object(crm_auto_splitter, "_click_design_tab", return_value=True), \
+             mock.patch.object(crm_auto_splitter, "_scan_current_design_detail", side_effect=[
+                 {"tab_number": 1, "design_name": "First", "stock": {}},
+                 {"tab_number": 2, "design_name": "Second", "stock": {}},
+             ]), mock.patch.object(crm_auto_splitter.time, "sleep"):
+            result = crm_auto_splitter._scan_original_order(driver)
+
+        self.assertEqual(result["detected_tab_count"], 2)
+        driver.refresh.assert_not_called()
+
     def test_payment_detection_uses_explicit_paid_amount(self):
         self.assertTrue(crm_auto_splitter._payment_is_detected({"amount_paid": "125.00", "transactions": []}))
         self.assertFalse(
@@ -4909,7 +4925,9 @@ class CrmAutoSplitterTests(unittest.TestCase):
             for index in range(1, 13)
         ]
 
-        with mock.patch.object(crm_auto_splitter, "_visible_design_tab_numbers", return_value=[]), \
+        with mock.patch.object(crm_auto_splitter.time, "monotonic", side_effect=[0, 100]), \
+             mock.patch.object(crm_auto_splitter.time, "sleep"), \
+             mock.patch.object(crm_auto_splitter, "_visible_design_tab_numbers", return_value=[]), \
              mock.patch.object(crm_auto_splitter, "_design_total_tab_numbers_from_page_text", return_value=list(range(1, 13))), \
              mock.patch.object(crm_auto_splitter, "_click_design_tab", return_value=True), \
              mock.patch.object(crm_auto_splitter, "_scan_current_design_detail", side_effect=designs):
