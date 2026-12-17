@@ -68,6 +68,7 @@ ORDER_SAVE_TIMEOUT_SECONDS = 300
 COPY_QUOTE_BASE_TIMEOUT_SECONDS = 90
 COPY_QUOTE_SECONDS_PER_DESIGN = 6
 COPY_QUOTE_MAX_TIMEOUT_SECONDS = 300
+CRM_RECOVERY_REFRESHES = 2
 SPLIT_TOTAL_TOLERANCE = Decimal("0.01")
 
 
@@ -943,6 +944,9 @@ def _wait_for_order_scope(driver, order_id=None, timeout=45, *, recover_login=No
             deadline = time.monotonic() + timeout
         try:
             _wait_for_crm_context(driver, timeout=3)
+            error = _visible_crm_error_message(driver)
+            if error:
+                raise RecoverableCrmError(f"CRM error while loading order {order_id or ''}: {error}")
             summary = _order_scope(
                 driver,
                 """
@@ -955,20 +959,25 @@ def _wait_for_order_scope(driver, order_id=None, timeout=45, *, recover_login=No
             )
             if summary.get("design_count", 0) > 0 and (not order_id or summary.get("id") == str(order_id)):
                 return summary
+        except RecoverableCrmError:
+            raise
         except Exception:
             pass
         time.sleep(0.75)
     raise SplitterError(f"Could not find loaded CRM order scope for order {order_id or ''}.")
 
 
-def _open_order_scope_with_reload(driver, order_url, order_id=None, label="CRM order", timeout=45):
-    safe_get_with_partial_load(driver, order_url, label)
-    try:
-        return _wait_for_order_scope(driver, order_id=order_id, timeout=timeout)
-    except SplitterError:
-        safe_get_with_partial_load(driver, order_url, f"{label} recovery reload")
-        _wait_for_crm_context_with_reload(driver, order_url, label, timeout=timeout)
-        return _wait_for_order_scope(driver, order_id=order_id, timeout=timeout)
+def _open_order_scope_with_reload(
+    driver, order_url, order_id=None, label="CRM order", timeout=45, *, max_refreshes=CRM_RECOVERY_REFRESHES,
+):
+    for attempt in range(max_refreshes + 1):
+        load_label = f"{label} recovery reload {attempt}/{max_refreshes}" if attempt else label
+        safe_get_with_partial_load(driver, order_url, load_label)
+        try:
+            return _wait_for_order_scope(driver, order_id=order_id, timeout=timeout)
+        except SplitterError:
+            if attempt == max_refreshes:
+                raise
 
 
 def _wait_for_quote_scope(driver, timeout=60):
@@ -1591,7 +1600,9 @@ def _remove_order_design_by_id(driver, design_id):
     raise SplitterError(f"Original design ID {design_id} was not removed after confirmation.")
 
 
-def _configure_retained_original_order(driver, original_order_id, original_order_url, retained_split, max_attempts=2):
+def _configure_retained_original_order(
+    driver, original_order_id, original_order_url, retained_split, max_attempts=CRM_RECOVERY_REFRESHES + 1,
+):
     """Trim the original to split 1, set its shipping share, and verify after reload."""
     keep_ids = sorted(int(value) for value in retained_split.get("keep_design_ids") or [])
     if not keep_ids:
@@ -1759,9 +1770,9 @@ def _prepare_and_save_split_quote(
     expected_design_count,
     split,
     original_state,
-    max_attempts=2,
+    max_attempts=CRM_RECOVERY_REFRESHES + 1,
 ):
-    """Build and save one split quote, recovering once before conversion starts."""
+    """Build and save one split quote, refreshing before retrying preparation."""
     max_attempts = max(1, int(max_attempts or 1))
     last_error = None
     for attempt in range(1, max_attempts + 1):
@@ -1807,7 +1818,7 @@ def _prepare_and_save_split_quote(
             _dismiss_crm_error_modal(driver)
             print(
                 f"CRM error before split {split['split_index']} conversion; "
-                "reloading the original order, rechecking the pending design set, and retrying once."
+                f"reloading the original order and rechecking the pending design set ({attempt}/{max_attempts - 1})."
             )
     raise last_error
 
@@ -2170,20 +2181,24 @@ def _verify_order_payment_allocation(totals, expected_paid):
 
 def _verify_payment_with_refresh(driver, order_id, expected_paid, totals):
     """Retry persisted totals, never the financial transaction itself."""
-    for attempt in range(3):
+    for attempt in range(CRM_RECOVERY_REFRESHES + 1):
         try:
             return _verify_order_payment_allocation(totals, expected_paid)
         except SplitterError as err:
-            if attempt == 2:
+            if attempt == CRM_RECOVERY_REFRESHES:
                 raise SplitterError(
                     f"Order {order_id}: {err} Still incorrect after two verification refreshes; "
                     "the transaction was not resubmitted."
                 ) from err
-            print(f"Order {order_id}: payment totals have not settled; refreshing verification ({attempt + 1}/2).")
+            print(
+                f"Order {order_id}: payment totals have not settled; "
+                f"refreshing verification ({attempt + 1}/{CRM_RECOVERY_REFRESHES})."
+            )
             time.sleep(3)
             _open_order_scope_with_reload(
                 driver, _order_url(order_id=order_id), order_id=order_id,
                 label=f"payment verification retry for order {order_id}",
+                max_refreshes=0,
             )
             totals = _read_order_totals(driver)
 
