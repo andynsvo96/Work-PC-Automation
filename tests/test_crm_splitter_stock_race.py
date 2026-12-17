@@ -79,6 +79,24 @@ class RetainedOriginalVerificationTests(unittest.TestCase):
 
 
 class SplitStockCopyVerificationTests(unittest.TestCase):
+    def test_manual_order_refreshes_only_before_submit_and_verifies_after_reload(self):
+        worker = splitter._product_separator._shipping_bypasser
+        driver = mock.Mock()
+        reopen = mock.Mock()
+        unavailable = worker._CrmManualOrderFormError("Local Inventory vendor option not found.")
+        with mock.patch.object(worker, "_activate_stock_tab", return_value={"tab_number": 1}), \
+             mock.patch.object(worker, "_crm_manual_order_row_exists", side_effect=[False, False, False, True, True]), \
+             mock.patch.object(worker, "_save_crm_manual_order_form", side_effect=[unavailable, unavailable, None]) as form:
+            result = worker._record_crm_manual_order(
+                driver, "5422490", "H-Source-WK01", stock_tab_index=1, order_already_open=True,
+                vendor_name="Local Inventory", reopen_order=reopen, wait_for_order_ready=mock.Mock(return_value=True),
+                form_refreshes=2, target_matches=mock.Mock(return_value=True),
+            )
+
+        self.assertEqual(result, "recorded")
+        self.assertEqual(form.call_count, 3)
+        self.assertEqual(reopen.call_count, 3)
+
     def test_accepts_saved_po_on_design_with_different_tab_label(self):
         driver = mock.Mock()
         row = {"vendor": "S&S Activewear", "po": "H-Source-WK01"}

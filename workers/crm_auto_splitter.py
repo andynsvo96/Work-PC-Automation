@@ -77,7 +77,7 @@ class SplitterError(Exception):
 
 
 class TransactionSaveButtonMissing(SplitterError):
-    """The transaction was not submitted because its Save control is absent."""
+    """The transaction form or its Save control was unavailable before submission."""
 
 
 class QuotePaymentConversionError(SplitterError):
@@ -2059,7 +2059,7 @@ def _save_transaction_modal_once(driver, tag, transaction_id, amount=None, valid
             _wait_for_transaction_modal_submission(driver)
             return True
         time.sleep(0.5)
-    raise SplitterError("Transaction modal did not open with a saveable transaction form.")
+    raise TransactionSaveButtonMissing("Transaction modal did not open with a saveable transaction form.")
 
 
 def _quote_visible_total(driver):
@@ -2154,6 +2154,8 @@ def _verify_paid_split_order_totals(totals):
 
 def _verify_order_payment_allocation(totals, expected_paid):
     totals = totals if isinstance(totals, dict) else {}
+    if any(totals.get(key) in ("", None) for key in ("grand_total", "paid", "balance_due")):
+        raise SplitterError("Could not read Grand Total, Paid, and Balance Due from the saved order.")
     grand_total = _parse_money(totals.get("grand_total"))
     paid = _parse_money(totals.get("paid"))
     balance_due = _parse_money(totals.get("balance_due"))
@@ -3892,6 +3894,11 @@ def _finalize_original_order_after_split(
                 "verification": {"passed": True, "attempts": attempt},
             }
 
+    if isinstance(progress, dict) and "manual Refund transaction" in missing:
+        step = "manual_refund_transaction"
+        progress["completed"] = [item for item in progress["completed"] if item != step]
+        progress["incomplete"] = [item for item in progress.get("required", []) if item not in progress["completed"]]
+        progress["status"] = "in_progress"
     raise SplitterError(
         "Original order finalization did not persist after two verification retries. "
         f"Still missing: {', '.join(missing)}."

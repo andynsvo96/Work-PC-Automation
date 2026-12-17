@@ -4761,6 +4761,29 @@ class CrmAutoSplitterTests(unittest.TestCase):
         self.assertEqual(verify.call_count, 2)
         self.assertEqual(result["verification"], {"passed": True, "attempts": 2})
 
+    def test_original_finalization_does_not_resubmit_unverified_refund(self):
+        driver = mock.Mock()
+        progress = {"required": ["manual_refund_transaction"], "completed": []}
+        with ExitStack() as stack:
+            for name in ("_original_refund_fee_already_present", "_original_order_is_cancelled", "_original_transfer_note_is_present"):
+                stack.enter_context(mock.patch.object(crm_auto_splitter, name, return_value=True))
+            for name in ("_open_record_transaction", "_reload_and_verify_original_after_cancellation", "_read_order_totals"):
+                stack.enter_context(mock.patch.object(crm_auto_splitter, name))
+            stack.enter_context(mock.patch.object(crm_auto_splitter, "_original_refund_transaction_is_present", return_value=False))
+            stack.enter_context(mock.patch.object(crm_auto_splitter.time, "sleep"))
+            verify = stack.enter_context(mock.patch.object(
+                crm_auto_splitter, "_verify_original_finalization_after_reload", return_value=["manual Refund transaction"],
+            ))
+            save = stack.enter_context(mock.patch.object(crm_auto_splitter, "_save_transaction_modal_with_amount"))
+            with self.assertRaisesRegex(crm_auto_splitter.SplitterError, "Still missing: manual Refund transaction"):
+                crm_auto_splitter._finalize_original_order_after_split(
+                    driver, True, crm_auto_splitter.Decimal("125"), crm_auto_splitter.Decimal("125"),
+                    "transferred to 5261517", "5261516", progress=progress,
+                )
+        save.assert_called_once()
+        self.assertEqual(verify.call_count, 3)
+        self.assertEqual(progress["incomplete"], ["manual_refund_transaction"])
+
     def test_cancel_confirmation_accepts_crm_cancel_order_status(self):
         self.assertTrue(crm_auto_splitter._is_cancel_order_status("Cancel Order"))
         self.assertTrue(crm_auto_splitter._is_cancel_order_status("Cancelled"))
