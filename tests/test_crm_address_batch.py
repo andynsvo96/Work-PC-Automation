@@ -7085,16 +7085,21 @@ class CrmProductSeparatorTests(unittest.TestCase):
         self.assertEqual(ng_click, "saveQuote();")
         self.assertEqual(text, "save quote")
 
-    def test_auto_splitter_quote_save_reloads_original_and_retries_once(self):
+    def test_auto_splitter_quote_save_reloads_original_and_retries_twice(self):
         driver = mock.Mock()
         split = {"split_index": 2, "promo_credit": "0.00"}
         with mock.patch.object(crm_auto_splitter, "_copy_order_to_quote") as mock_copy, \
-             mock.patch.object(crm_auto_splitter, "_configure_quote_split", side_effect=[{"attempt": 1}, {"attempt": 2}]), \
-             mock.patch.object(crm_auto_splitter, "_add_discount_fee_to_split_quote", return_value={"skipped": True}), \
+             mock.patch.object(
+                 crm_auto_splitter, "_configure_quote_split", side_effect=[{"attempt": 1}, {"attempt": 2}, {"attempt": 3}],
+             ), \
              mock.patch.object(
                  crm_auto_splitter,
                  "_save_quote",
-                 side_effect=[crm_auto_splitter.SplitterError("Quote save did not complete. Last quote state: {}"), {"quote_id": 77}],
+                 side_effect=[
+                     crm_auto_splitter.SplitterError("Quote save did not complete. Last quote state: {}"),
+                     crm_auto_splitter.RecoverableCrmError("CRM error while saving quote"),
+                     {"quote_id": 77},
+                 ],
              ) as mock_save, \
              mock.patch.object(crm_auto_splitter, "_visible_crm_error_message", return_value=""), \
              mock.patch.object(crm_auto_splitter, "_dismiss_crm_error_modal") as mock_dismiss, \
@@ -7108,17 +7113,18 @@ class CrmProductSeparatorTests(unittest.TestCase):
                 {"grand_total": "419.83"},
             )
 
-        self.assertEqual(mock_copy.call_count, 2)
-        self.assertEqual(mock_save.call_count, 2)
-        mock_dismiss.assert_called_once_with(driver)
-        mock_reload.assert_called_once_with(
+        self.assertEqual(mock_copy.call_count, 3)
+        self.assertEqual(mock_save.call_count, 3)
+        self.assertEqual(mock_dismiss.call_args_list, [mock.call(driver)] * 2)
+        reload_call = mock.call(
             driver,
             "https://crm2.legacy.printfly.com/order/4995270",
             order_id="4995270",
             label="original CRM order before split 2 quote-save recovery",
         )
-        self.assertEqual(configured, {"attempt": 2})
-        self.assertEqual(promo_fee, {"skipped": True})
+        self.assertEqual(mock_reload.call_args_list, [reload_call] * 2)
+        self.assertEqual(promo_fee, {"skipped": True, "reason": "deferred_to_split_order", "amount": "0.00"})
+        self.assertEqual(configured, {"attempt": 3})
         self.assertEqual(saved, {"quote_id": 77})
 
     def test_auto_splitter_visible_error_during_prepare_rebuilds_pending_split(self):
