@@ -5642,6 +5642,8 @@ def _manual_order_vendor_label(vendor_name):
         return "S&S Activewear"
     if "sanmar" in normalized:
         return "Sanmar"
+    if re.fullmatch(r"local[\s-]*inventory", normalized):
+        return "Local Inventory"
     return vendor
 
 
