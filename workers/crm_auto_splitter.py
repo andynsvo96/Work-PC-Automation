@@ -4031,27 +4031,32 @@ def _extract_order_totals_from_text(body_text):
 
 
 def _scan_original_order(driver, expected_tab_count=None):
+    expected_count = int(expected_tab_count) if expected_tab_count is not None else None
+
     def detect_tabs():
-        detected = []
-        deadline = time.monotonic() + max(45, PROCESSOR_PAGE_LOAD_TIMEOUT)
+        count = expected_count
+        wait_started = time.monotonic()
+        minimum_wait = max(45, PROCESSOR_PAGE_LOAD_TIMEOUT)
+        deadline = wait_started + min(180, minimum_wait + 3 * (count or 0))
         while time.monotonic() < deadline:
+            error = _visible_crm_error_message(driver)
+            if error:
+                raise RecoverableCrmError(f"CRM error while loading design tabs: {error}")
             detected = _visible_design_tab_numbers(driver)
             if detected:
-                break
+                if count is None:
+                    try:
+                        count = len(_order_design_ids(driver)) or None
+                    except Exception:
+                        pass
+                    if count:
+                        deadline = wait_started + min(180, minimum_wait + 3 * count)
+                if count and [tab["tab_number"] for tab in detected] == list(range(1, count + 1)):
+                    return detected
             time.sleep(1)
-        if detected:
-            return detected
         total_numbers = _design_total_tab_numbers_from_page_text(driver)
-        if expected_tab_count is not None:
-            expected_numbers = list(range(1, int(expected_tab_count) + 1))
-        else:
-            expected_numbers = []
-            for number in total_numbers:
-                if number == len(expected_numbers) + 1:
-                    expected_numbers.append(number)
-                else:
-                    break
-        if expected_numbers and total_numbers[: len(expected_numbers)] == expected_numbers:
+        expected_numbers = list(range(1, (count or len(total_numbers)) + 1))
+        if expected_numbers and total_numbers == expected_numbers:
             return [
                 {
                     "tab_number": number,
@@ -4062,30 +4067,22 @@ def _scan_original_order(driver, expected_tab_count=None):
             ]
         return []
 
-    tabs = detect_tabs()
-    expected_mismatch = expected_tab_count is not None and len(tabs) != int(expected_tab_count)
-    if not tabs or expected_mismatch:
+    for attempt in range(CRM_RECOVERY_REFRESHES + 1):
         try:
-            driver.switch_to.default_content()
-        except Exception:
-            pass
-        driver.refresh()
-        _wait_for_crm_context(driver)
-        tabs = detect_tabs()
+            if attempt:
+                driver.switch_to.default_content()
+                driver.refresh()
+                _wait_for_crm_context(driver)
+            tabs = detect_tabs()
+            if tabs:
+                break
+        except SplitterError:
+            if attempt == CRM_RECOVERY_REFRESHES:
+                raise
+    else:
+        expected = f" (expected {expected_count})" if expected_count is not None else ""
+        raise SplitterError(f"CRM did not show a complete set of design tabs{expected} after two refreshes.")
     detected_count = len(tabs)
-    if not tabs:
-        body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';"))
-        raise SplitterError(
-            f"No CRM design tabs were detected after one refresh. Visible text starts: {body_text[:300]}"
-        )
-    if expected_tab_count is not None and detected_count != int(expected_tab_count):
-        body_text = _clean_text(driver.execute_script("return document.body ? document.body.innerText : '';"))
-        current_url = driver.current_url
-        title = driver.title
-        raise SplitterError(
-            f"Incorrect number of tabs. User expected {expected_tab_count}, but CRM shows {detected_count}. "
-            f"Page title: {title}. URL: {current_url}. Visible text starts: {body_text[:300]}"
-        )
 
     designs = []
     for tab in tabs:
