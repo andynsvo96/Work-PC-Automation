@@ -5718,6 +5718,7 @@ def _record_crm_manual_order(
                 raise
     if form_refreshes:
         # Clicking Save ends preparation retries. Reconcile only the persisted PO.
+        wait_for_record(timeout)
         reopen_order(driver, order_id, order_url=order_url)
         select_target()
         if wait_for_record(timeout):

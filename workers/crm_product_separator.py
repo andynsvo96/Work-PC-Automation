@@ -2355,7 +2355,7 @@ def _apply_live_split(driver, plan, order_id, target_url, login_wait_seconds=0, 
     )
 
 
-def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wait_seconds=0):
+def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wait_seconds=0, *, record_options=None):
     records = plan.get("manual_order_records") or []
     if not records:
         return {"attempted": False, "records": []}
@@ -2385,6 +2385,7 @@ def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wai
         vendor = _clean_text(record.get("vendor"))
         if not target_tab_number or not po or not vendor:
             raise ProductSeparatorError(f"Manual Order record is incomplete: {record}")
+        options = record_options(record) if record_options else {}
         state = _record_crm_stock_manual_order(
             driver,
             order_id,
@@ -2396,6 +2397,7 @@ def _record_separator_manual_orders(driver, order_id, order_url, plan, login_wai
             order_already_open=True,
             reopen_order=_separator_reopen,
             wait_for_order_ready=_separator_wait,
+            **options,
         )
         actions.append(
             {

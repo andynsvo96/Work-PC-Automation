@@ -3164,6 +3164,21 @@ def _switch_split_method_for_ordered_stock(
     return transfer_note
 
 
+def _split_stock_target_matches(driver, record):
+    design = _scan_current_design_detail(driver, record["target_tab_number"])
+    if record["target_design_id"]:
+        return design["design_id"] == record["target_design_id"]
+    return _normalize_design_name(design["design_name"]) == _normalize_design_name(record["target_tab_name"])
+
+
+def _split_stock_record_options(record):
+    return {
+        "form_refreshes": CRM_RECOVERY_REFRESHES,
+        "action_timeout": 45,
+        "target_matches": lambda driver: _split_stock_target_matches(driver, record),
+    }
+
+
 def _verify_split_stock_records(driver, records):
     missing = []
     for record in records:
@@ -3173,13 +3188,7 @@ def _verify_split_stock_records(driver, records):
             missing.append({**record, "missing_reason": "target stock tab could not be selected"})
             continue
         # CRM can label the tab with a stock PO unrelated to its design name.
-        design = _scan_current_design_detail(driver, tab_number)
-        design_id = record["target_design_id"]
-        if design_id:
-            matches_design = design["design_id"] == design_id
-        else:
-            matches_design = _normalize_design_name(design["design_name"]) == _normalize_design_name(record["target_tab_name"])
-        if not matches_design:
+        if not _split_stock_target_matches(driver, record):
             missing.append({**record, "missing_reason": "active design did not match the target design"})
         elif not _crm_manual_order_row_exists(driver, record["po"], vendor_name=record["vendor"], strict=True):
             missing.append({**record, "missing_reason": "matching vendor and PO were not visible on the target design"})
@@ -3221,6 +3230,7 @@ def _copy_stock_records_to_split_orders(driver, split_orders, login_wait_seconds
                 order_url,
                 {"manual_order_records": missing_records},
                 login_wait_seconds=login_wait_seconds,
+                record_options=_split_stock_record_options,
             )
         except Exception as exc:
             raise SplitterError(
