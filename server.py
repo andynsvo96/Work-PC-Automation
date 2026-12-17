@@ -11653,6 +11653,12 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
         payload = payload if isinstance(payload, dict) else {"success": bool(ok), "message": str(message)}
         payload["state"] = state
         _finish_crm_auto_splitter_runtime(ok, message, payload, release_lock=False)
+        pending_orders = set()
+        for row in payload.get("order_results") or []:
+            if row.get("success") or not _crm_auto_splitter_payload_has_partial_mutation(row.get("result")):
+                continue
+            pending_orders.update(_extract_crm_order_ids({"order_ids": [row.get("order_id")]}))
+            pending_orders.update(_crm_auto_splitter_recovery_order_ids_from_payload(row["result"]))
         return {
             "key": step_key,
             "label": _crm_processing_step_label(step_key),
@@ -11662,6 +11668,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
             "message": str(message),
             "errors": _crm_processing_step_error_details(step_key, payload, ok, message),
             "split_orders": _normalize_crm_auto_split_orders(payload),
+            "pending_split_order_ids": sorted(pending_orders),
         }
 
     if step_key == "order_goods":
@@ -12035,7 +12042,10 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
                     if report_hold_ids:
                         hold_options["held_order_ids"] = report_hold_ids
                 result = _run_crm_processing_step(step_key, normalized_filter, processing_state=processing_state, **hold_options)
-                pending_split_orders.update(result.get("pending_split_order_ids") or ())
+                newly_held = result.get("pending_split_order_ids") or ()
+                pending_split_orders.update(newly_held)
+                if report_hold_ids is not None:
+                    report_hold_ids.update(newly_held)
             result["duration_seconds"] = _normalize_duration_seconds(time.monotonic() - step_started_at)
             step_results.append(result)
             with crm_processing_runtime_lock:
@@ -12044,7 +12054,7 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
                 crm_processing_runtime["lastMessage"] = result["message"]
         overall_success, summary = _build_crm_processing_summary(step_results)
         if report_hold_ids:
-            summary += f" Held orders {_format_product_separator_order_ids(sorted(report_hold_ids))} for Product Separator review during later steps."
+            summary += f" Held orders {_format_product_separator_order_ids(sorted(report_hold_ids))} for split review during later steps."
     except Exception as e:
         logger.exception("Automate Processing run failed unexpectedly")
         overall_success = False
