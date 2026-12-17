@@ -5248,7 +5248,7 @@ class CrmAutoSplitterTests(unittest.TestCase):
         transaction_call = driver.execute_script.call_args_list[0]
         self.assertNotIn("s.save();", transaction_call.args[0])
 
-    def test_missing_transaction_save_refreshes_and_retries_once(self):
+    def test_missing_transaction_save_refreshes_at_most_twice(self):
         for quote in (False, True):
             for fails_again in (False, True):
                 with self.subTest(quote=quote, fails_again=fails_again):
@@ -5257,20 +5257,20 @@ class CrmAutoSplitterTests(unittest.TestCase):
                     driver.execute_script.return_value = True
                     missing = crm_auto_splitter.TransactionSaveButtonMissing("Transaction modal Save button was not found.")
                     with ExitStack() as stack:
-                        click = stack.enter_context(mock.patch.object(crm_auto_splitter, "_click_transaction_modal_save_button", side_effect=[missing, missing if fails_again else True]))
+                        click = stack.enter_context(mock.patch.object(crm_auto_splitter, "_click_transaction_modal_save_button", side_effect=[missing, missing, missing if fails_again else True]))
                         wait = stack.enter_context(mock.patch.object(crm_auto_splitter, "_wait_for_transaction_modal_submission"))
                         reload = stack.enter_context(mock.patch.object(crm_auto_splitter, "safe_get_with_partial_load"))
                         stack.enter_context(mock.patch.object(crm_auto_splitter, "_wait_for_order_scope"))
                         stack.enter_context(mock.patch.object(crm_auto_splitter, "_wait_for_quote_scope", return_value={"order_id": None}))
                         reopen = stack.enter_context(mock.patch.object(crm_auto_splitter, "_open_record_transaction"))
                         if fails_again:
-                            with self.assertRaisesRegex(crm_auto_splitter.TransactionSaveButtonMissing, "retrying once"):
+                            with self.assertRaisesRegex(crm_auto_splitter.TransactionSaveButtonMissing, "after two refreshes"):
                                 crm_auto_splitter._save_transaction_modal_with_amount(driver, "PayPal", "test", amount="20.00")
                         else:
                             self.assertTrue(crm_auto_splitter._save_transaction_modal_with_amount(driver, "PayPal", "test", amount="20.00"))
-                        self.assertEqual(click.call_count, 2)
-                        self.assertEqual(reload.call_count, 1)
-                        reopen.assert_called_once_with(driver, quote=quote)
+                        self.assertEqual(click.call_count, 3)
+                        self.assertEqual(reload.call_count, 2)
+                        self.assertEqual(reopen.call_args_list, [mock.call(driver, quote=quote)] * 2)
                         self.assertEqual(wait.call_count, 0 if fails_again else 1)
 
     def test_manual_payment_waits_for_save_and_does_not_retry_rejection(self):

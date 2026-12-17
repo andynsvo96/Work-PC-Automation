@@ -223,18 +223,29 @@ class CustomCrmProcessingTests(unittest.TestCase):
                 "order_id": "1234567", "success": False, "resolution": "split_save_pending",
                 "manual_review_required": True, "message": "Review the saved tabs in CRM.",
             }]})
+            workers["auto_splitter"].return_value = (False, "Stock transfer needs review.", {"order_results": [{
+                "order_id": "4567890", "success": False,
+                "result": {"target_order_id": "4567890", "new_order_ids": ["5678901"]},
+            }, {
+                "order_id": "6789012", "success": True,
+                "result": {"target_order_id": "6789012", "new_order_ids": ["7890123"]},
+            }]})
 
             server._crm_processing_run_thread(STEPS, "rush", processing_state={})
 
             for step in STEPS:
                 workers[step].assert_called_once()
-            for step in STEPS[2:]:
-                self.assertEqual(workers[step].call_args.kwargs["held_order_ids"], {"1234567", "2345678"})
+            self.assertEqual(workers["auto_splitter"].call_args.kwargs["held_order_ids"], {"1234567", "2345678"})
+            for step in STEPS[3:]:
+                self.assertEqual(
+                    workers[step].call_args.kwargs["held_order_ids"], {"1234567", "2345678", "4567890", "5678901"},
+                )
             results = server.crm_processing_runtime["completedSteps"]
             self.assertEqual([step["key"] for step in results], STEPS)
             self.assertEqual(results[1]["pending_split_order_ids"], ["1234567"])
+            self.assertEqual(results[2]["pending_split_order_ids"], ["4567890", "5678901"])
             self.assertFalse(server.crm_processing_runtime["lastSuccess"])
-            self.assertIn("Held orders 1234567, 2345678", server.crm_processing_runtime["lastMessage"])
+            self.assertIn("Held orders 1234567, 2345678, 4567890, and 5678901", server.crm_processing_runtime["lastMessage"])
 
     def test_downstream_single_order_waits_for_separator_checkpoint_to_clear(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

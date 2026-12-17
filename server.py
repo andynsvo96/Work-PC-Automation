@@ -12040,7 +12040,7 @@ def _crm_processing_run_thread(selected_steps, processing_filter, retry_plan=Non
                     if report_hold_ids is None:
                         report_hold_ids = pending_split_orders | _pending_product_separator_checkpoint_ids()
                     if report_hold_ids:
-                        hold_options["held_order_ids"] = report_hold_ids
+                        hold_options["held_order_ids"] = frozenset(report_hold_ids)
                 result = _run_crm_processing_step(step_key, normalized_filter, processing_state=processing_state, **hold_options)
                 newly_held = result.get("pending_split_order_ids") or ()
                 pending_split_orders.update(newly_held)
