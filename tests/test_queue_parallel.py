@@ -114,6 +114,7 @@ class ParallelQueueTests(unittest.TestCase):
             "automation_queue_tasks": [], "automation_queue_current_task_id": None,
             "automation_queue_persistence_enabled": False, "automation_queue_persistence_error": None,
             "automation_stop_requested_at": 0, "automation_stop_block_until": 0,
+            "paycom_bypass_enabled": False,
             "crm_lock": threading.Lock(), "active_automation_processes": {}, "force_stopped_process_pids": set(),
         }.items():
             self.patches.enter_context(mock.patch.object(server, key, value))

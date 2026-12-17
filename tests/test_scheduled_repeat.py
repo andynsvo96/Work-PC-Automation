@@ -23,6 +23,7 @@ class ScheduledRepeatTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         for name, value in (("datetime", Clock), ("automation_queue_tasks", []), ("automation_queue_current_task_id", None)):
             self.stack.enter_context(mock.patch.object(server, name, value))
+        self.stack.enter_context(mock.patch.object(server, "paycom_bypass_enabled", False))
         for name in ("_ensure_automation_queue_worker", "log_automation_event"):
             self.stack.enter_context(mock.patch.object(server, name))
         self.stack.enter_context(mock.patch.object(server, "_automation_version_block_reason", return_value=""))

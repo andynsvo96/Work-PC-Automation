@@ -1961,7 +1961,7 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
         <button class='settings-nav-btn' type='button' data-settings-target='crm' data-search='crm automation links reports lists batch workers browser retry credentials dry run' onclick="showSettingsSection('crm')"><span class='settings-nav-icon'>▤</span><span>CRM automation</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='salesforce-templates' data-search='salesforce template email title subject body html formatting auto' onclick="showSettingsSection('salesforce-templates')"><span class='settings-nav-icon'>✉</span><span>Salesforce Template</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='shipping-mappings' data-search='shipping bypasser mappings crm sanmar products colors ids aliases brands rules bella canvas' onclick="showSettingsSection('shipping-mappings')"><span class='settings-nav-icon'>↔</span><span>Shipping mappings</span></button>
-        <button class='settings-nav-btn' type='button' data-settings-target='work' data-search='work paycom weekly hours cap clock in out sync break schedule pin' onclick="showSettingsSection('work')"><span class='settings-nav-icon'>◷</span><span>Work &amp; Paycom</span></button>
+        <button class='settings-nav-btn' type='button' data-settings-target='work' data-search='work paycom bypass off shift weekly hours cap clock in out sync break schedule pin' onclick="showSettingsSection('work')"><span class='settings-nav-icon'>◷</span><span>Work &amp; Paycom</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='slack' data-search='slack messages channel clock in out lunch return day' onclick="showSettingsSection('slack')"><span class='settings-nav-icon'>▢</span><span>Slack messages</span></button>
         <button class='settings-nav-btn' type='button' data-settings-target='system' data-search='system hardware computer cpu memory ram workers auto detect manual automatic updates publish git' onclick="showSettingsSection('system')"><span class='settings-nav-icon'>⚙</span><span>System &amp; workers</span></button>
         <button class='settings-nav-btn' id='settingsAdvancedNavBtn' type='button' data-settings-target='advanced' data-search='advanced other queue remote clipboard screenshots system application' onclick="showSettingsSection('advanced')"><span class='settings-nav-icon'>⌁</span><span>Advanced</span></button>
@@ -2173,6 +2173,12 @@ button.toggle-btn.processing-tool-toggle.subcontractor-mode.active:hover,
       <section class='settings-section' data-settings-section='work'>
         <div class='settings-section-heading'>
           <div><h2>Work &amp; Paycom</h2><p>Set weekly hour rules, sync behavior, and Paycom automation options.</p></div>
+        </div>
+        <div class='settings-panel-card'>
+          <div class='settings-panel-title'>
+            <div><h3>Bypass Paycom</h3><p id='paycomBypassDescription'>Allow Communications and Processing automations, including Routines, to run outside your shift on this computer.</p></div>
+            <button class='secondary' id='paycomBypassToggle' type='button' aria-label='Bypass Paycom' aria-describedby='paycomBypassDescription' aria-pressed='false' disabled onclick='togglePaycomBypass(this)'>Loading…</button>
+          </div>
         </div>
         <div class='settings-form-grid'>
           <div class='settings-panel-card'><div class='settings-panel-title'><div><h3>Work schedule</h3><p>Cap, hours, break, and synchronization behavior.</p></div></div><div id='workFields'></div></div>
@@ -4554,6 +4560,7 @@ function renderNodeRuntime(payload) {
   const overviewComputer = document.getElementById('systemOverviewThisComputer');
   if (overviewComputer) overviewComputer.textContent = platform.node_name || platform.os_display_name || 'This computer';
   renderHeadlessMode(nodeRuntimePayload.headless);
+  renderPaycomBypassToggle(nodeRuntimePayload.paycom_bypass);
   const recommendation = settings.recommendation || {};
   const git = nodeRuntimePayload.git || {};
   const appUpdate = nodeRuntimePayload.app_update || {};
@@ -4633,6 +4640,36 @@ function renderNodeRuntime(payload) {
   syncWorkerModeControls();
   syncCrmWorkerSettings();
   updateSettingsOverview();
+}
+
+function renderPaycomBypassToggle(enabled) {
+  const button = document.getElementById('paycomBypassToggle');
+  if (!button) return;
+  const saving = button.dataset.saving === 'true';
+  button.disabled = saving || typeof enabled !== 'boolean';
+  button.setAttribute('aria-pressed', String(enabled === true));
+  button.classList.toggle('secondary', enabled !== true);
+  button.textContent = saving ? 'Saving…' : typeof enabled !== 'boolean' ? 'Loading…' : enabled ? 'On' : 'Off';
+}
+
+async function togglePaycomBypass(button) {
+  const enabled = nodeRuntimePayload?.paycom_bypass;
+  if (button.disabled || typeof enabled !== 'boolean') return;
+  button.dataset.saving = 'true';
+  renderPaycomBypassToggle(enabled);
+  try {
+    const response = await api('/api/work/paycom-bypass', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled: !enabled}),
+    });
+    nodeRuntimePayload = {...nodeRuntimePayload, paycom_bypass: response.enabled};
+  } catch (error) {
+    setErrorStatus('Could not change Bypass Paycom. ' + error.message, 'settings');
+  } finally {
+    delete button.dataset.saving;
+    renderPaycomBypassToggle(nodeRuntimePayload?.paycom_bypass);
+  }
 }
 
 function renderAutomaticUpdatesToggle(update) {

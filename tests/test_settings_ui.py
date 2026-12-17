@@ -35,6 +35,7 @@ class SettingsUiStructureTests(unittest.TestCase):
             "shippingMappingSaveBtn",
             "workFields",
             "paycomFields",
+            "paycomBypassToggle",
             "slackFields",
             "otherFields",
             "nodeHardwareSummary",
@@ -64,6 +65,7 @@ class SettingsUiStructureTests(unittest.TestCase):
             "updateSettingsOverview",
             "setSettingsSaveState",
             "reloadSettingsPage",
+            "togglePaycomBypass",
         ):
             with self.subTest(function_name=function_name):
                 self.assertIn(f"function {function_name}(", self.html)

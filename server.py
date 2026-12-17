@@ -498,6 +498,7 @@ automation_stop_requested_at = 0.0
 automation_stop_block_until = 0.0
 automation_queue_lock = threading.RLock()
 automation_queue_condition = threading.Condition(automation_queue_lock)
+paycom_bypass_enabled = load_node_preferences().get("paycom_bypass") is True
 automation_queue_tasks = []
 automation_queue_worker_started = False
 automation_queue_current_task_id = None
@@ -1793,6 +1794,7 @@ def get_node_runtime_payload():
         "platform": snapshot.to_dict(),
         "worker_settings": workers,
         "headless": bool(preferences.get("headless", True)),
+        "paycom_bypass": paycom_bypass_enabled,
         "git": git_state,
         "version_eligible": version_eligible,
         "version_block_reason": version_block_reason or None,
@@ -3218,6 +3220,8 @@ def _run_automation_queue_order_pool():
 
 
 def _automation_queue_shift_skip(task):
+    if paycom_bypass_enabled:
+        return ""
     task_type = task.get("task_type") or ""
     category = task.get("category")
     if category == "System Power" or task_type.startswith("system."):
@@ -5589,9 +5593,10 @@ def _start_slack_lunch_break_locked(force_test_url=False):
         with state_lock:
             state = load_work_state(now)
         active = state.get("active_shift")
-        if state.get("clock_out_pending") or not _active_shift_open_status(state, active, now=now)[0]:
+        if not state.get("clock_out_pending") and _active_shift_open_status(state, active, now=now)[0]:
+            clock_in_at = active["clock_in_at"]
+        elif not paycom_bypass_enabled:
             return False, "Lunch requires a confirmed active shift."
-        clock_in_at = active["clock_in_at"]
     day_name, start_message, return_message = _resolve_slack_lunch_messages(now=now)
     if not start_message.strip():
         return False, f"Slack lunch message is empty for {day_name}. Check config.py."
@@ -15342,6 +15347,24 @@ def api_m6_posting():
         return jsonify({"success": False, "message": str(exc)}), 400
     except M6PostingError as exc:
         return jsonify({"success": False, "message": str(exc)}), 500
+
+
+@app.post("/api/work/paycom-bypass")
+def api_paycom_bypass():
+    global paycom_bypass_enabled
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        return jsonify({"success": False, "message": "Bypass Paycom must be on or off."}), 400
+    enabled = data["enabled"]
+    with automation_queue_condition:
+        try:
+            update_node_preferences({"paycom_bypass": enabled})
+        except OSError:
+            logger.exception("Could not save Bypass Paycom")
+            return jsonify({"success": False, "message": "Could not save Bypass Paycom."}), 500
+        paycom_bypass_enabled = enabled
+    log_automation_event("settings.paycom_bypass", "UPDATED", f"Bypass Paycom {'on' if enabled else 'off'}.", source="server.py")
+    return jsonify({"success": True, "enabled": enabled})
 
 
 @app.route("/api/worker-settings", methods=["POST"])

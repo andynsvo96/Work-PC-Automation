@@ -18,6 +18,7 @@ class NodePreferencesTests(unittest.TestCase):
                 "headless": True,
                 "clipboard_auto_sync": False,
                 "automatic_updates": False,
+                "paycom_bypass": False,
             },
         )
 
@@ -61,6 +62,17 @@ class NodePreferencesTests(unittest.TestCase):
             payload = node_preferences.update_node_preferences({"headless": False}, path)
             self.assertFalse(payload["headless"])
             self.assertFalse(node_preferences.load_node_preferences(path)["headless"])
+
+    def test_paycom_bypass_is_opt_in_and_survives_other_settings_saves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "node.json")
+            node_preferences.update_node_preferences({"paycom_bypass": "true"}, path)
+            self.assertFalse(node_preferences.load_node_preferences(path)["paycom_bypass"])
+            node_preferences.update_node_preferences({"paycom_bypass": True}, path)
+            node_preferences.update_node_preferences({"headless": False}, path)
+            self.assertTrue(node_preferences.load_node_preferences(path)["paycom_bypass"])
+            node_preferences.update_node_preferences({"paycom_bypass": False}, path)
+            self.assertFalse(node_preferences.load_node_preferences(path)["paycom_bypass"])
 
 
 if __name__ == "__main__":

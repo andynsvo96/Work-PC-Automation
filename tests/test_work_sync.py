@@ -8,6 +8,11 @@ import server
 
 
 class WorkSyncTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(server, "paycom_bypass_enabled", False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_auto_clock_out_uses_a_local_timer(self):
         auto_out_at = datetime.now() + timedelta(hours=1)
         timer = mock.Mock()
@@ -157,6 +162,28 @@ class WorkSyncTests(unittest.TestCase):
             self.assertIn("original shift is no longer active", server._automation_queue_shift_skip(task))
             task["task_arguments"]["expected_clock_in_at"] = state["active_shift"]["clock_in_at"]
             self.assertEqual(server._automation_queue_shift_skip(task), "")
+
+    def test_paycom_bypass_allows_off_shift_lunch_and_its_return(self):
+        with (
+            mock.patch.object(server, "load_work_state", return_value=server._new_work_state()),
+            mock.patch.object(server, "lunch_break_state", {}),
+            mock.patch.object(server, "lunch_return_timer", None),
+            mock.patch.object(server.threading, "Timer"),
+            mock.patch.object(server, "_resolve_slack_lunch_messages", return_value=("monday", "break", "back")),
+            mock.patch.object(server, "_run_slack_custom_action_with_retry", return_value=(True, "Sent")) as send,
+            mock.patch.object(server, "enqueue_automation") as enqueue,
+        ):
+            self.assertFalse(server._start_slack_lunch_break_locked()[0])
+            send.assert_not_called()
+            server.paycom_bypass_enabled = True
+            self.assertTrue(server._start_slack_lunch_break_locked()[0])
+            send.assert_called_once_with("break", retries=1, delay_seconds=3, force_test_url=False)
+            server._slack_lunch_return_timer_callback(server.lunch_break_state["return_at"])
+            task = enqueue.call_args.kwargs
+            self.assertIsNone(task["task_arguments"]["expected_clock_in_at"])
+            self.assertEqual(server._automation_queue_shift_skip(task), "")
+            server.paycom_bypass_enabled = False
+            self.assertIn("no confirmed active shift", server._automation_queue_shift_skip(task))
 
 
 if __name__ == "__main__":

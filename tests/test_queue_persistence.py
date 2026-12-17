@@ -31,6 +31,7 @@ class QueuePersistenceTests(unittest.TestCase):
             "automation_queue_current_task_id": None,
             "automation_queue_persistence_enabled": False,
             "automation_queue_persistence_error": None,
+            "paycom_bypass_enabled": False,
         }.items():
             patches.enter_context(mock.patch.object(server, name, value))
         patches.enter_context(mock.patch.object(server, "_ensure_automation_queue_worker"))

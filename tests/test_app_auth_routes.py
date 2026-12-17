@@ -86,5 +86,41 @@ class AppAuthRouteTests(unittest.TestCase):
             self.assertTrue(response.get_json()["app_update"]["automatic_publish_enabled"])
             save.assert_called_once_with({"automatic_updates": True})
 
+    def test_paycom_bypass_requires_login_and_csrf_and_applies_to_dispatch(self):
+        path = "/api/work/paycom-bypass"
+        routine = {"task_type": "communications.slack_lunch", "queue_mode": "routine"}
+        processing = {"task_type": "crm.processing"}
+        with (
+            mock.patch.object(server, "_app_update_activity_reason", return_value=""),
+            mock.patch.object(server, "_automation_version_block_reason", return_value=""),
+            mock.patch.object(server, "paycom_bypass_enabled", False),
+            mock.patch.object(server, "update_node_preferences") as save,
+            mock.patch.object(server, "load_work_state", return_value=server._new_work_state()) as work_state,
+            mock.patch.object(server, "log_automation_event"),
+        ):
+            self.assertEqual(self.client.post(path, json={"enabled": True}).status_code, 401)
+            login = self.client.post("/api/auth/login", json={"pin": "123456"})
+            self.assertEqual(self.client.post(path, json={"enabled": True}).status_code, 403)
+            headers = {"X-CSRF-Token": login.get_json()["csrf_token"]}
+            self.assertEqual(self.client.post(path, json={"enabled": "true"}, headers=headers).status_code, 400)
+            save.assert_not_called()
+
+            self.assertIn("no confirmed active shift", server._automation_queue_shift_skip(routine))
+            response = self.client.post(path, json={"enabled": True}, headers=headers)
+            self.assertEqual(response.get_json(), {"success": True, "enabled": True})
+            work_state.reset_mock()
+            self.assertEqual(server._automation_queue_shift_skip(routine), "")
+            self.assertEqual(server._automation_queue_shift_skip(processing), "")
+            work_state.assert_not_called()
+
+            save.side_effect = OSError("Disk unavailable")
+            with self.assertLogs(server.logger, level="ERROR"):
+                self.assertEqual(self.client.post(path, json={"enabled": False}, headers=headers).status_code, 500)
+            self.assertEqual(server._automation_queue_shift_skip(processing), "")
+            save.side_effect = None
+            response = self.client.post(path, json={"enabled": False}, headers=headers)
+            self.assertEqual(response.get_json(), {"success": True, "enabled": False})
+            self.assertIn("no confirmed active shift", server._automation_queue_shift_skip(processing))
+
 if __name__ == "__main__":
     unittest.main()

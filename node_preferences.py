@@ -26,6 +26,7 @@ def default_node_preferences():
         # Clipboard monitoring is always opt-in on each computer.
         "clipboard_auto_sync": False,
         "automatic_updates": False,
+        "paycom_bypass": False,
     }
 
 
@@ -48,6 +49,7 @@ def normalize_node_preferences(values):
         "headless": bool(values.get("headless", True)),
         "clipboard_auto_sync": bool(values.get("clipboard_auto_sync", False)),
         "automatic_updates": values.get("automatic_updates") is True,
+        "paycom_bypass": values.get("paycom_bypass") is True,
     }
 
 
@@ -102,4 +104,6 @@ def update_node_preferences(updates, path=NODE_PREFERENCES_FILE):
             current["clipboard_auto_sync"] = bool(updates.get("clipboard_auto_sync"))
         if "automatic_updates" in updates:
             current["automatic_updates"] = updates["automatic_updates"] is True
+        if "paycom_bypass" in updates:
+            current["paycom_bypass"] = updates["paycom_bypass"] is True
         return save_node_preferences(current, path)
