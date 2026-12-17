@@ -5955,6 +5955,7 @@ function vendorPatternFor(value) {
   if (normalized.includes('s and s activewear') || normalized.includes('ss activewear')) {
     return /\b(?:s\s*&\s*s(?:\s+activewear)?|ssactivewear|s\s+and\s+s(?:\s+activewear)?)\b/i;
   }
+  if (/^local[\s-]*inventory$/.test(normalized)) return /\blocal[\s-]*inventory\b/i;
   return new RegExp(escapeRegex(value).replace(/\\\s+/g, '\\s+'), 'i');
 }
 const stockVendorPattern = vendorPatternFor(vendorName);

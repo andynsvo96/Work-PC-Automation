@@ -4055,6 +4055,7 @@ def _scan_original_order(driver, expected_tab_count=None):
 
     def detect_tabs():
         count = expected_count
+        detected = []
         wait_started = time.monotonic()
         minimum_wait = max(45, PROCESSOR_PAGE_LOAD_TIMEOUT)
         deadline = wait_started + max(minimum_wait, min(180, minimum_wait + 3 * (count or 0)))
@@ -4076,7 +4077,7 @@ def _scan_original_order(driver, expected_tab_count=None):
             time.sleep(1)
         total_numbers = _design_total_tab_numbers_from_page_text(driver)
         expected_numbers = list(range(1, (count or len(total_numbers)) + 1))
-        if expected_numbers and total_numbers == expected_numbers:
+        if not detected and expected_numbers and total_numbers == expected_numbers:
             return [
                 {
                     "tab_number": number,
