@@ -1936,15 +1936,19 @@ def _click_transaction_modal_save_button(driver):
                       return rect.width > 0 && rect.height > 0 &&
                         style.display !== 'none' && style.visibility !== 'hidden';
                     };
-                    const modals = Array.from(document.querySelectorAll('.modal, .modal-content, [role=dialog]'))
-                      .filter(visible);
-                    const root = modals.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+                    const amounts = Array.from(
+                      document.querySelectorAll('.modal input[name="amount"][ng-model="transaction.amount"]')
+                    ).filter(visible);
+                    if (amounts.length !== 1) return false;
+                    const root = amounts[0].closest('.modal-content, [role="dialog"], .modal');
                     if (!root) return false;
-                    const button = Array.from(root.querySelectorAll('button,a,input,[role=button]')).find((el) => {
+                    const buttons = Array.from(root.querySelectorAll('button,a,input,[role=button]')).filter((el) => {
                       const text = clean(`${el.innerText || ''} ${el.value || ''} ${el.getAttribute('aria-label') || ''}`);
-                      return visible(el) && text === 'save' && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+                      return visible(el) && text === 'save' && /^save\(\);?$/.test(el.getAttribute('ng-click') || '') &&
+                        !el.disabled && el.getAttribute('aria-disabled') !== 'true';
                     });
-                    if (!button) return false;
+                    if (buttons.length !== 1) return false;
+                    const [button] = buttons;
                     button.scrollIntoView({block: 'center', inline: 'center'});
                     button.click();
                     return true;
@@ -1989,19 +1993,19 @@ def _wait_for_transaction_modal_submission(driver, timeout=30):
 
 
 def _save_transaction_modal_with_amount(driver, tag, transaction_id, amount=None, validate_refund=True):
-    for attempt in range(2):
+    for attempt in range(CRM_RECOVERY_REFRESHES + 1):
         try:
             return _save_transaction_modal_once(driver, tag, transaction_id, amount, validate_refund)
         except TransactionSaveButtonMissing as err:
-            if attempt:
+            if attempt == CRM_RECOVERY_REFRESHES:
                 raise TransactionSaveButtonMissing(
-                    f"{err} Still missing after refreshing and retrying once; payment needs manual review."
+                    f"{err} Still missing after two refreshes; payment needs manual review."
                 ) from err
             url = str(driver.current_url)
             quote = "/quote/" in url or "/quotes/" in url
             if not quote and not re.search(r"/order/\d+", url):
                 raise
-            print("Transaction modal Save button was not found; refreshing and retrying once.")
+            print(f"Transaction modal Save button was not found; refreshing ({attempt + 1}/{CRM_RECOVERY_REFRESHES}).")
             safe_get_with_partial_load(driver, url, "transaction Save recovery")
             if quote:
                 state = _wait_for_quote_scope(driver)
@@ -2027,25 +2031,20 @@ def _save_transaction_modal_once(driver, tag, transaction_id, amount=None, valid
             saved = driver.execute_script(
                 ANGULAR_APPLY_JS
                 + """
-                function findTransactionScope() {
-                  const nodes = Array.from(document.querySelectorAll('.modal *, .modal'));
-                  for (const el of nodes) {
-                    let scope = null;
-                    try { scope = angular.element(el).scope && angular.element(el).scope(); } catch (err) {}
-                    for (let hops = 0; scope && hops < 6; scope = scope.$parent, hops++) {
-                      if (scope.transaction && typeof scope.save === 'function') return scope;
-                    }
-                  }
-                  return null;
-                }
-                const s = findTransactionScope();
+                const fields = Array.from(
+                  document.querySelectorAll('.modal input[name="amount"][ng-model="transaction.amount"]')
+                ).filter((field) => field.getBoundingClientRect().width && field.getBoundingClientRect().height);
+                if (fields.length !== 1) return false;
+                let s = angular.element(fields[0]).scope();
+                while (s && !(s.transaction && typeof s.save === 'function')) s = s.$parent;
                 if (!s) return false;
                 runInAngular(s, () => {
                   s.transaction.tag = arguments[0];
                   s.transaction.note = arguments[1];
                   if (arguments[2]) s.transaction.amount = arguments[2];
                 });
-                return true;
+                return s.transaction.tag === arguments[0] && s.transaction.note === arguments[1] &&
+                  (!arguments[2] || String(s.transaction.amount) === arguments[2]);
                 """,
                 tag,
                 transaction_id,
