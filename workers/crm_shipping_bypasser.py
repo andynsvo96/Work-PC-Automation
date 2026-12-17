@@ -5656,6 +5656,7 @@ def _record_crm_manual_order(
     driver, order_id, po, dry_run=False, stock_tab_index=None, vendor_name=None,
     order_url=None, add_box=False, *, order_already_open=False,
     reopen_order=None, wait_for_order_ready=None, record_attempts=None,
+    form_refreshes=0, action_timeout=None, target_matches=None,
 ):
     """Save the CRM PO and verify it after reload when an attempt count is supplied."""
     vendor_label = _manual_order_vendor_label(vendor_name)
@@ -5663,13 +5664,13 @@ def _record_crm_manual_order(
         return "dry_run_manual_order_ready"
     reopen_order = reopen_order or _reopen_crm_manual_order_target
     wait_for_order_ready = wait_for_order_ready or _wait_for_order_goods_page_ready
-    timeout = max(10, CRM_ACTION_TIMEOUT)
+    timeout = max(10, CRM_ACTION_TIMEOUT, action_timeout or 0)
     wait = WebDriverWait(driver, timeout, poll_frequency=0.3,
                          ignored_exceptions=(JavascriptException, StaleElementReferenceException))
 
     def select_target():
         if not wait_for_order_ready(driver, order_id, timeout=timeout):
-            raise RuntimeError(f"CRM order {order_id} did not become ready for Manual Order.")
+            raise _CrmManualOrderFormError(f"CRM order {order_id} did not become ready for Manual Order.")
         if stock_tab_index is None:
             return
         tab_number = int(stock_tab_index)
@@ -5680,12 +5681,14 @@ def _record_crm_manual_order(
                     and not _find_stock_tabs(page) and not _visible_design_tab_number_hints(page)):
                 return True
             tab = _activate_stock_tab(page, tab_number - 1)
-            return bool(tab and tab.get("tab_number") == tab_number)
+            return bool(tab and tab.get("tab_number") == tab_number and (not target_matches or target_matches(page)))
 
         try:
             wait.until(activate)
         except TimeoutException as exc:
-            raise RuntimeError(f"CRM could not select stock tab {tab_number} for Manual Order.") from exc
+            raise _CrmManualOrderFormError(
+                f"CRM could not verify the selected stock tab {tab_number} for Manual Order."
+            ) from exc
 
     def recorded(page):
         return _crm_manual_order_row_exists(page, po, vendor_name=vendor_label, strict=True)
@@ -5698,9 +5701,28 @@ def _record_crm_manual_order(
 
     if not order_already_open:
         reopen_order(driver, order_id, order_url=order_url)
-    select_target()
-    if recorded(driver):
-        return "already_recorded"
+    for refresh in range(form_refreshes + 1):
+        if refresh:
+            reopen_order(driver, order_id, order_url=order_url)
+        try:
+            select_target()
+            if recorded(driver):
+                return "already_recorded"
+            if form_refreshes:
+                _save_crm_manual_order_form(driver, wait, po, vendor_label, add_box)
+            break
+        except _CrmManualOrderFormError as exc:
+            if refresh == form_refreshes:
+                if form_refreshes:
+                    raise _CrmManualOrderFormError(f"{exc} Still unavailable after {refresh} refreshes.") from exc
+                raise
+    if form_refreshes:
+        # Clicking Save ends preparation retries. Reconcile only the persisted PO.
+        reopen_order(driver, order_id, order_url=order_url)
+        select_target()
+        if wait_for_record(timeout):
+            return "recorded"
+        raise RuntimeError(f"CRM could not verify the saved {vendor_label} Manual Order for PO {po}.")
     attempts = record_attempts or 1
     for attempt in range(attempts):
         form_error = None
@@ -5831,6 +5853,7 @@ function vendorAliases(value) {
 }
 function vendorMatches(text, wanted) {
   const haystack = String(text || '').replace(/&/g, 'and').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (/^local[\s-]*inventory$/i.test(wanted)) return /\blocal[\s-]*inventory\b/.test(haystack);
   return vendorAliases(wanted).some((alias) => {
     const needle = String(alias || '').replace(/&/g, 'and').replace(/\s+/g, ' ').trim().toLowerCase();
     return needle && haystack.includes(needle);
@@ -5866,7 +5889,7 @@ if (matches.length === 1) {
   const options = Array.from(list.querySelectorAll('[role="option"],.dropdown-menu li,.ui-select-choices-row'))
     .filter(node => isVisible(node) && vendorMatches(node.innerText || node.textContent, vendorName));
   if (options.length !== 1) {
-  if (!options.length && dropdown.getAttribute('aria-expanded') !== 'true' && !dropdown.dataset.manualOrderOpened) {
+    if (!options.length && dropdown.getAttribute('aria-expanded') !== 'true' && !dropdown.dataset.manualOrderOpened) {
       dropdown.dataset.manualOrderOpened = 'true';
       dropdown.click();
     }
