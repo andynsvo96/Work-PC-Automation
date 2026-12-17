@@ -810,6 +810,8 @@ Optional local browser verification for NJ pickup, distinct CRM POs, Add box sel
 
 Auto Splitter's stock-race and recovery regressions run with `python -m unittest discover -s tests -p test_crm_splitter_stock_race.py`. To include its local empty-tab browser fixture, set `SPLITTER_FIXTURE_CHROMEDRIVER` to a local ChromeDriver path and optionally `SPLITTER_FIXTURE_CHROME` to the Chrome executable. It uses an isolated profile under `runtime/generated_profiles/` and opens only `tests/fixtures/crm_retained_order.html`.
 
+Auto Splitter waits for all design tabs and allows longer loads for large orders. It can refresh up to twice when a CRM page, quote preparation step, or Manual Order form fails before submission. After a payment or refund submission, it checks saved CRM totals and receipts. Main Processing holds incomplete splits and their known replacements out of later steps in the same report run. Restart the app to load the report hold and refresh the dashboard. See the [CRM save runbook](docs/CRM_ORDER_EDIT_SAVE_RUNBOOK.md#auto-splitter-stock-po-verification) for verification details.
+
 You can also run a syntax compile pass:
 
 ```powershell

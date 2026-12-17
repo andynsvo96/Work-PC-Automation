@@ -563,10 +563,20 @@ report lists the held order IDs. Restart the local app to load this behavior.
 
 After reloading a replacement order, Auto Splitter selects the stock tab, checks
 the active CRM design, and verifies the copied vendor and PO on that design.
-A tab label can show the replacement's PO instead of the design name. Retry uses
-existing matching vendor and PO rows and stops before cleaning up the original
-if a required row is still missing. New worker runs load the fix. No app restart
-or extension reload is needed.
+A tab label can show the replacement's PO instead of the design name. Before a
+Manual Order save, the worker allows two refreshes for missing controls or
+vendor options. Each refresh reselects the design and checks for the exact
+vendor and PO. After Save, the worker verifies the record after reload. A
+missing row leaves the original open for review. In a main Processing report,
+an incomplete split holds both the original and the known replacement orders
+out of later steps in that run. Restart the app to load the report hold.
+
+Order scans wait for the full design count and allow longer waits for orders
+with more design tabs. Readiness and recoverable quote preparation failures
+get up to two refreshes. Manual payment and refund saves use the specific
+transaction form. Missing Save controls can be refreshed twice. After a
+transaction submission, refreshes check for the persisted result. The next
+worker run loads these changes. No extension reload is needed.
 
 ### Auto Splitter retained originals
 

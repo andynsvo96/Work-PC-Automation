@@ -245,7 +245,7 @@ class CustomCrmProcessingTests(unittest.TestCase):
             self.assertEqual(results[1]["pending_split_order_ids"], ["1234567"])
             self.assertEqual(results[2]["pending_split_order_ids"], ["4567890", "5678901"])
             self.assertFalse(server.crm_processing_runtime["lastSuccess"])
-            self.assertIn("Held orders 1234567, 2345678, 4567890, and 5678901", server.crm_processing_runtime["lastMessage"])
+            self.assertIn("Held orders 1234567, 2345678, 4567890, 5678901", server.crm_processing_runtime["lastMessage"])
 
     def test_downstream_single_order_waits_for_separator_checkpoint_to_clear(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

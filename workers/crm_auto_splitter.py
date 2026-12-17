@@ -2182,6 +2182,18 @@ def _verify_payment_with_refresh(driver, order_id, expected_paid, totals):
     """Retry persisted totals, never the financial transaction itself."""
     for attempt in range(CRM_RECOVERY_REFRESHES + 1):
         try:
+            if attempt:
+                print(
+                    f"Order {order_id}: payment totals have not settled; "
+                    f"refreshing verification ({attempt}/{CRM_RECOVERY_REFRESHES})."
+                )
+                time.sleep(3)
+                _open_order_scope_with_reload(
+                    driver, _order_url(order_id=order_id), order_id=order_id,
+                    label=f"payment verification retry for order {order_id}",
+                    max_refreshes=0,
+                )
+                totals = _read_order_totals(driver)
             return _verify_order_payment_allocation(totals, expected_paid)
         except SplitterError as err:
             if attempt == CRM_RECOVERY_REFRESHES:
@@ -2189,17 +2201,6 @@ def _verify_payment_with_refresh(driver, order_id, expected_paid, totals):
                     f"Order {order_id}: {err} Still incorrect after two verification refreshes; "
                     "the transaction was not resubmitted."
                 ) from err
-            print(
-                f"Order {order_id}: payment totals have not settled; "
-                f"refreshing verification ({attempt + 1}/{CRM_RECOVERY_REFRESHES})."
-            )
-            time.sleep(3)
-            _open_order_scope_with_reload(
-                driver, _order_url(order_id=order_id), order_id=order_id,
-                label=f"payment verification retry for order {order_id}",
-                max_refreshes=0,
-            )
-            totals = _read_order_totals(driver)
 
 
 def _record_split_payment_on_order(driver, order_id, tag, transaction_id, amount, expected_grand_total=None):
@@ -3534,7 +3535,7 @@ def _original_refund_transaction_is_present(driver, transfer_note, original_gran
             if (
                 "refund" in tag
                 and _clean_text(transfer_note).lower() in note
-                and _money_amount_matches(transaction.get("amount"), original_grand_total)
+                and _parse_money(transaction.get("amount")) == -_parse_money(original_grand_total).copy_abs()
             ):
                 return True
     except Exception:
@@ -3824,13 +3825,12 @@ def _finalize_original_order_after_split(
 ):
     """Complete and persist the original-order cleanup after all split orders exist.
 
-    CRM can occasionally report a completed order save before the edit reaches the
-    server.  Each action is therefore idempotent, and the whole final state is
-    checked after a full order reload.  One repair pass is allowed; a remaining
-    mismatch fails the split rather than reporting a misleading success.
+    Verify every change after reloading the order. Retry missing order edits
+    against the persisted state and reconcile any submitted refund by reading it.
     """
     refunded_totals = None
-    for attempt in range(1, 3):
+    refund_submitted = False
+    for attempt in range(1, CRM_RECOVERY_REFRESHES + 2):
         if payment_detected:
             if not _original_refund_fee_already_present(driver, refund_amount):
                 _add_refund_fee_to_original(driver, refund_amount)
@@ -3846,7 +3846,7 @@ def _finalize_original_order_after_split(
         )
         _set_original_cleanup_progress(progress, "cancellation")
 
-        if payment_detected and not _original_refund_transaction_is_present(
+        if payment_detected and not refund_submitted and not _original_refund_transaction_is_present(
             driver, transfer_note, original_grand_total
         ):
             _open_record_transaction(driver, quote=False)
@@ -3862,6 +3862,7 @@ def _finalize_original_order_after_split(
                     _add_original_transfer_note(driver, transfer_note)
                 _set_original_cleanup_progress(progress, "sales_note")
                 raise err
+            refund_submitted = True
             time.sleep(2)
         if payment_detected:
             _set_original_cleanup_progress(progress, "manual_refund_transaction")
@@ -3892,7 +3893,7 @@ def _finalize_original_order_after_split(
             }
 
     raise SplitterError(
-        "Original order finalization did not persist after refreshing and retrying once. "
+        "Original order finalization did not persist after two verification retries. "
         f"Still missing: {', '.join(missing)}."
     )
 
@@ -4047,7 +4048,7 @@ def _scan_original_order(driver, expected_tab_count=None):
         count = expected_count
         wait_started = time.monotonic()
         minimum_wait = max(45, PROCESSOR_PAGE_LOAD_TIMEOUT)
-        deadline = wait_started + min(180, minimum_wait + 3 * (count or 0))
+        deadline = wait_started + max(minimum_wait, min(180, minimum_wait + 3 * (count or 0)))
         while time.monotonic() < deadline:
             error = _visible_crm_error_message(driver)
             if error:
@@ -4060,7 +4061,7 @@ def _scan_original_order(driver, expected_tab_count=None):
                     except Exception:
                         pass
                     if count:
-                        deadline = wait_started + min(180, minimum_wait + 3 * count)
+                        deadline = wait_started + max(minimum_wait, min(180, minimum_wait + 3 * count))
                 if count and [tab["tab_number"] for tab in detected] == list(range(1, count + 1)):
                     return detected
             time.sleep(1)
