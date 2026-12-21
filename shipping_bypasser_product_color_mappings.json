@@ -803,6 +803,16 @@
           "sanmar_color_id": "Red/ Light Stone"
         }
       ]
+    },
+    {
+      "crm_product_id": "363L",
+      "sanmar_product_id": "363L",
+      "colors": [
+        {
+          "crm_color_id": "Black",
+          "sanmar_color_id": "Black Ink"
+        }
+      ]
     }
   ]
 }
