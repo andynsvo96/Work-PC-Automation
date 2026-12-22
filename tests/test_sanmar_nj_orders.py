@@ -303,16 +303,20 @@ class NjStockOrderTests(unittest.TestCase):
         ):
             options = {"list_url": "https://crm.example/report", "batch_size": 1, "visible": True}
             automatic = worker._run_batch(**options)
+            self.inventory[0]["stock"] = self.product["quantities"].copy()
+            below_buffer = worker._run_batch(**options, allow_nj_only_pickup=True)
+            self.assertEqual(self.purchases(), [])
+            self.inventory[0]["stock"] = {size: 50 for size in self.product["quantities"]}
             custom = worker._run_batch(**options, allow_nj_only_pickup=True)
             repeated = worker._run_batch(**options, allow_nj_only_pickup=True)
 
         self.assertFalse(automatic["nj_only_pickup_allowed"])
         self.assertEqual(automatic["report"][0]["outcome"], "nj_only_crm_ordering_required")
+        self.assertEqual(below_buffer["report"][0]["outcome"], "no_single_warehouse")
         self.assertTrue(custom["success"], custom["message"])
         self.assertTrue(custom["nj_only_pickup_allowed"])
         self.assertEqual([(event[1], event[2]) for event in self.purchases()], [(self.order["po"], "pickup")])
         self.assertEqual([event for event in self.events if event[0] == "record"], [("record", self.order["po"], False)])
-        self.assertFalse(custom["report"][0]["stock_buffer_override"])
         self.assertEqual(repeated["report"][0]["outcome"], "already_stock_ordered")
 
     def test_manual_nj_only_confirmation_recovers_crm_record_without_second_purchase(self):
