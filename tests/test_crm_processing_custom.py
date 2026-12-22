@@ -295,7 +295,7 @@ class CustomCrmProcessingTests(unittest.TestCase):
             execute = self._mock_workers(stack)["shipping_bypasser"]
             for mode, state, allowed in (
                 ("custom", {"custom_list_url": LINK}, True),
-                ("custom", {"custom_order_ids": ["1234567", "2345678"]}, True),
+                ("custom", {"custom_input_type": "orders", "custom_order_ids": ["1234567", "2345678"]}, True),
                 ("rush", {}, False),
             ):
                 with self.subTest(mode=mode, state=state):
