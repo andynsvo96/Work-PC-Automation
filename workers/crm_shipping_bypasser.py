@@ -7700,7 +7700,7 @@ def _run_single(order_id, dry_run=False, profile_path=None, visible=False, allow
     return last_payload
 
 
-def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_path=None, list_url=None):
+def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_path=None, list_url=None, *, allow_nj_only_pickup=False):
     batch_started_at = time.monotonic()
     target_url = _validate_runtime_config(list_url)
     requested_batch_size = _normalize_requested_batch_size(batch_size)
@@ -7808,7 +7808,9 @@ def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_
                 )
                 order_started_at = time.monotonic()
                 try:
-                    order_report = _run_order_with_drivers(crm_driver, sanmar_driver, order_id, dry_run=dry_run)
+                    order_report = _run_order_with_drivers(
+                        crm_driver, sanmar_driver, order_id, dry_run=dry_run, allow_nj_only_pickup=allow_nj_only_pickup,
+                    )
                     if _post_submit_crm_record_recovery_needed(order_report):
                         _relaunch_crm_driver(
                             "CRM Shipping Bypasser lost its CRM browser session after SanMar submit; relaunching CRM Chrome to record the Manual Order..."
@@ -7887,6 +7889,7 @@ def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_
         "headless": bool(headless_mode),
         "shipping_filter": RUSH_FILTER,
         "list_url": target_url,
+        "nj_only_pickup_allowed": bool(allow_nj_only_pickup),
         "batch_size": requested_batch_size,
         "parallel_workers": 1,
         "refresh_passes": refresh_passes,
@@ -7897,7 +7900,7 @@ def _run_batch_with_mode(headless_mode, dry_run=False, batch_size=None, profile_
     }
 
 
-def _run_batch(dry_run=False, batch_size=None, profile_path=None, list_url=None, visible=False):
+def _run_batch(dry_run=False, batch_size=None, profile_path=None, list_url=None, visible=False, *, allow_nj_only_pickup=False):
     batch_started_at = time.monotonic()
     modes = [False] if visible else _crm_attempt_modes()
     last_payload = None
@@ -7909,6 +7912,7 @@ def _run_batch(dry_run=False, batch_size=None, profile_path=None, list_url=None,
                 batch_size=batch_size,
                 profile_path=profile_path,
                 list_url=list_url,
+                allow_nj_only_pickup=allow_nj_only_pickup,
             )
             payload["headless"] = bool(headless_mode)
             return payload
@@ -7923,6 +7927,7 @@ def _run_batch(dry_run=False, batch_size=None, profile_path=None, list_url=None,
                 "dry_run": bool(dry_run),
                 "headless": bool(headless_mode),
                 "shipping_filter": RUSH_FILTER,
+                "nj_only_pickup_allowed": bool(allow_nj_only_pickup),
                 "manual_review_required": True,
                 "retryable": _is_retryable_exception(exc),
                 "error_type": type(exc).__name__,
@@ -7948,7 +7953,14 @@ def run(action="shipping_bypass_batch", dry_run=False, batch_size=None, profile_
             allow_nj_only_pickup=allow_nj_only_pickup,
         )
     else:
-        payload = _run_batch(dry_run=dry_run, batch_size=batch_size, profile_path=profile_path, list_url=list_url, visible=visible)
+        payload = _run_batch(
+            dry_run=dry_run,
+            batch_size=batch_size,
+            profile_path=profile_path,
+            list_url=list_url,
+            visible=visible,
+            allow_nj_only_pickup=bool(allow_nj_only_pickup and str(list_url or "").strip()),
+        )
     write_result_payload(
         AUTOMATION_NAME,
         "crm_shipping_bypasser.py",
@@ -7978,7 +7990,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--allow-nj-only-pickup",
         action="store_true",
-        help="Allow a manually queued single order to use Robbinsville pickup for NJ-only in-house stock.",
+        help="Allow Robbinsville pickup for NJ-only in-house stock on a single order or an explicit --list-url batch.",
     )
     return parser.parse_args(argv)
 

@@ -9651,6 +9651,7 @@ def _execute_crm_shipping_bypasser_worker(
         normalized_batch_size = 1
     normalized_list_url = _normalize_crm_list_url(list_url)
     action = "shipping_bypass_single" if normalized_order_id else "shipping_bypass_batch"
+    nj_only_pickup_allowed = bool(allow_nj_only_pickup and (normalized_order_id or normalized_list_url))
     args = ["--action", action]
     visible = bool(dry_run) if visible is None else bool(visible)
     show_terminal = bool(dry_run) if show_terminal is None else bool(show_terminal)
@@ -9666,7 +9667,7 @@ def _execute_crm_shipping_bypasser_worker(
         args.append("--dry-run")
     if normalized_order_id and allow_low_stock_buffer:
         args.append("--allow-low-stock-buffer")
-    if normalized_order_id and allow_nj_only_pickup:
+    if nj_only_pickup_allowed:
         args.append("--allow-nj-only-pickup")
     ok, message, payload = _run_script(
         CRM_SHIPPING_BYPASSER_SCRIPT,
@@ -9684,7 +9685,7 @@ def _execute_crm_shipping_bypasser_worker(
     payload.setdefault("batch_size", normalized_batch_size)
     payload.setdefault("parallel_workers", 1)
     payload.setdefault("stock_buffer_override", bool(normalized_order_id and allow_low_stock_buffer))
-    payload.setdefault("nj_only_pickup_allowed", bool(normalized_order_id and allow_nj_only_pickup))
+    payload.setdefault("nj_only_pickup_allowed", nj_only_pickup_allowed)
     if normalized_order_id:
         payload.setdefault("target_order_id", normalized_order_id)
         payload.setdefault("order_ids", [normalized_order_id])
@@ -11489,6 +11490,7 @@ def _run_crm_processing_auto_splitter_order(order_id):
 
 def _run_crm_processing_step(step_key, processing_filter, processing_state=None, target_order_id=None, held_order_ids=()):
     target_order_id = _normalize_crm_single_order_id(target_order_id)
+    requested_filter = _normalize_crm_shipping_filter(processing_filter)
     if target_order_id and step_key in CRM_PROCESSING_STEPS_AFTER_SEPARATOR and (
         Path(STATE_DIR, "product_separator", f"{target_order_id}.json").is_file()
     ):
@@ -11501,7 +11503,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
     hold_options = {"held_order_ids": held_order_ids} if held_order_ids else {}
     contracted_list_url = None
     if (
-        _normalize_crm_shipping_filter(processing_filter) == "rush"
+        requested_filter == "rush"
         and step_key in (processing_state or {}).get("rush_contracted_steps", [])
         and step_key in CRM_RUSH_REPORT_KEYS
         and (not target_order_id or step_key == "stock_unlocker")
@@ -11518,7 +11520,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                 "message": f"Set a valid Contracted Orders link for {label} in Settings > CRM links & defaults.",
             }
     custom_list_url = None
-    if _normalize_crm_shipping_filter(processing_filter) == "custom":
+    if requested_filter == "custom":
         try:
             custom_target = normalize_custom_crm_target(state=processing_state)
             if custom_target["custom_input_type"] == "orders" and not target_order_id:
@@ -11756,6 +11758,7 @@ def _run_crm_processing_step(step_key, processing_filter, processing_state=None,
                     visible=False,
                     show_terminal=False,
                     order_id=target_order_id,
+                    allow_nj_only_pickup=requested_filter == "custom",
                     **hold_options,
                 )
             except Exception as e:
