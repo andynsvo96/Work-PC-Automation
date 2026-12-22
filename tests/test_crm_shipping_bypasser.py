@@ -703,7 +703,7 @@ class ShippingBypassSingleCleanupTests(unittest.TestCase):
         self.assertEqual(payload["report"][0]["outcome"], "worker_exception")
         cleanup.assert_called_once_with(sanmar_driver, "5039567", payload["report"])
 
-    def test_nj_only_pickup_option_is_limited_to_single_order_dispatch(self):
+    def test_nj_only_pickup_option_requires_a_single_order_or_explicit_list(self):
         options = crm_shipping_bypasser.parse_args(["--order-id", "5000001", "--allow-nj-only-pickup", "--dry-run"])
         with (
             mock.patch.object(crm_shipping_bypasser, "_run_single", return_value={"success": True}) as single,
@@ -714,9 +714,11 @@ class ShippingBypassSingleCleanupTests(unittest.TestCase):
             single.assert_called_once()
             self.assertTrue(single.call_args.kwargs["allow_nj_only_pickup"])
             self.assertFalse(single.call_args.kwargs["allow_low_stock_buffer"])
-            self.assertEqual(crm_shipping_bypasser.run(allow_nj_only_pickup=True, dry_run=True), 0)
-            batch.assert_called_once()
-            self.assertNotIn("allow_nj_only_pickup", batch.call_args.kwargs)
+            list_url = "https://crm.example/report"
+            for url, requested, allowed in ((None, True, False), (list_url, False, False), (list_url, True, True)):
+                with self.subTest(list_url=url, requested=requested):
+                    self.assertEqual(crm_shipping_bypasser.run(list_url=url, allow_nj_only_pickup=requested, dry_run=True), 0)
+                    self.assertEqual(batch.call_args.kwargs["allow_nj_only_pickup"], allowed)
 
 
 class ShippingBypassStockBufferTests(unittest.TestCase):

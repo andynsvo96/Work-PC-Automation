@@ -84,8 +84,9 @@ startup, remote-access, or clipboard changes.
   before continuing. Do not broaden a single-order request into a report run.
 - Shipping Bypasser and Reorder Stock share SanMar mappings. Preserve cart,
   product/color/size/quantity, PO, warehouse, subcontractor, and fulfillment checks,
-  including NJ/ADD allocation receipts. Manual NJ-only pickup permission must
-  remain scoped to the explicitly supported single-order path.
+  including NJ/ADD allocation receipts. NJ-only pickup permission is scoped to
+  manual single-order Shipping Bypasser tasks and Custom Processing's Shipping
+  Bypasser step.
 - Preserve Salesforce recipient/From checks, Activity confirmation, bounded
   recovery, and duplicate-send receipts. Template changes must retain stable worker
   references, placeholder validation, revision checks, HTML cleanup, and backups;

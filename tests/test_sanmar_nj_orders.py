@@ -290,6 +290,31 @@ class NjStockOrderTests(unittest.TestCase):
         for name in ("_select_ups_eta_for_shipping_plan", "_change_crm_production_date", "_change_crm_due_date", "_append_crm_production_note"):
             self.mocks[name].assert_not_called()
 
+    def test_custom_report_batch_uses_nj_pickup_with_original_po(self):
+        self.inventory = [{"warehouse": NJ, "stock": {size: 50 for size in self.product["quantities"]}}]
+        with (
+            mock.patch.object(worker, "_build_crm_session_driver", return_value=self.crm),
+            mock.patch.object(worker, "_build_sanmar_driver", return_value=self.sanmar),
+            mock.patch.object(worker, "_collect_batch_order_ids_with_driver", return_value=[self.order["order_id"]]),
+            mock.patch.object(worker, "_open_target_order"),
+            mock.patch.object(worker, "_find_stock_tabs", return_value=[{"label": self.order["po"]}]),
+            mock.patch.object(worker, "_visible_design_tab_number_hints", return_value=[]),
+            mock.patch.object(worker, "safe_driver_quit"),
+        ):
+            options = {"list_url": "https://crm.example/report", "batch_size": 1, "visible": True}
+            automatic = worker._run_batch(**options)
+            custom = worker._run_batch(**options, allow_nj_only_pickup=True)
+            repeated = worker._run_batch(**options, allow_nj_only_pickup=True)
+
+        self.assertFalse(automatic["nj_only_pickup_allowed"])
+        self.assertEqual(automatic["report"][0]["outcome"], "nj_only_crm_ordering_required")
+        self.assertTrue(custom["success"], custom["message"])
+        self.assertTrue(custom["nj_only_pickup_allowed"])
+        self.assertEqual([(event[1], event[2]) for event in self.purchases()], [(self.order["po"], "pickup")])
+        self.assertEqual([event for event in self.events if event[0] == "record"], [("record", self.order["po"], False)])
+        self.assertFalse(custom["report"][0]["stock_buffer_override"])
+        self.assertEqual(repeated["report"][0]["outcome"], "already_stock_ordered")
+
     def test_manual_nj_only_confirmation_recovers_crm_record_without_second_purchase(self):
         self.inventory = [{"warehouse": NJ, "stock": {size: 50 for size in self.product["quantities"]}}]
         self.fail_record = self.order["po"]

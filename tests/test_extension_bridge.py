@@ -336,15 +336,23 @@ class ChromeExtensionBridgeTests(unittest.TestCase):
         self.assertIn("--allow-low-stock-buffer", manual_args)
         self.assertNotIn("--allow-nj-only-pickup", manual_args)
 
-    def test_nj_only_pickup_requires_explicit_single_order_worker_option(self):
+    def test_nj_only_pickup_requires_explicit_option_and_order_or_list(self):
+        list_url = "https://crm.example/report"
         with mock.patch("server._run_script", return_value=(True, "Completed", {"success": True})) as run_script:
             server._execute_crm_shipping_bypasser_worker(order_id="4917538", allow_nj_only_pickup=True)
             single_args = run_script.call_args.args[1]
             server._execute_crm_shipping_bypasser_worker(allow_nj_only_pickup=True)
-            batch_args = run_script.call_args.args[1]
+            default_batch_args = run_script.call_args.args[1]
+            server._execute_crm_shipping_bypasser_worker(list_url=list_url)
+            report_args = run_script.call_args.args[1]
+            server._execute_crm_shipping_bypasser_worker(list_url=list_url, allow_nj_only_pickup=True, allow_low_stock_buffer=True)
+            custom_batch_args = run_script.call_args.args[1]
         self.assertIn("--allow-nj-only-pickup", single_args)
         self.assertNotIn("--allow-low-stock-buffer", single_args)
-        self.assertNotIn("--allow-nj-only-pickup", batch_args)
+        self.assertNotIn("--allow-nj-only-pickup", default_batch_args)
+        self.assertNotIn("--allow-nj-only-pickup", report_args)
+        self.assertIn("--allow-nj-only-pickup", custom_batch_args)
+        self.assertNotIn("--allow-low-stock-buffer", custom_batch_args)
 
     def test_standalone_single_order_and_retry_allow_nj_pickup_without_lowering_stock_buffer(self):
         for order_id in ("4917538", None):

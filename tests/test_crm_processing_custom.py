@@ -118,6 +118,7 @@ class CustomCrmProcessingTests(unittest.TestCase):
                     self.assertEqual(link, LINK)
             self.assertEqual(workers["address_validator_batch"].call_args.args[1], "all")
             self.assertEqual(workers["product_separator"].call_args.kwargs["list_mode"], "rush")
+            self.assertTrue(workers["shipping_bypasser"].call_args.kwargs["allow_nj_only_pickup"])
             self.assertEqual(workers["push_back"].call_args.kwargs["processing_filter"], "rush")
 
     def test_missing_custom_link_cannot_fall_back_to_configured_reports(self):
@@ -150,7 +151,8 @@ class CustomCrmProcessingTests(unittest.TestCase):
                     else:
                         self.assertIsNone(call.kwargs["list_url"])
                     if step == "shipping_bypasser":
-                        self.assertFalse(call.kwargs.get("allow_nj_only_pickup", False))
+                        self.assertTrue(call.kwargs["allow_nj_only_pickup"])
+                        self.assertFalse(call.kwargs.get("allow_low_stock_buffer", False))
 
     def test_order_preferences_and_queue_snapshot_keep_both_inputs_independent(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -235,6 +237,8 @@ class CustomCrmProcessingTests(unittest.TestCase):
 
             for step in STEPS:
                 workers[step].assert_called_once()
+            self.assertEqual(workers["shipping_bypasser"].call_args.kwargs["list_url"], LINK)
+            self.assertFalse(workers["shipping_bypasser"].call_args.kwargs["allow_nj_only_pickup"])
             self.assertEqual(workers["auto_splitter"].call_args.kwargs["held_order_ids"], {"1234567", "2345678"})
             for step in STEPS[3:]:
                 self.assertEqual(
@@ -284,6 +288,24 @@ class CustomCrmProcessingTests(unittest.TestCase):
             targeted = workers["stock_unlocker"].call_args.kwargs["list_url"]
             self.assertIn("1234567", targeted)
             self.assertIn("reports/orders", targeted)
+
+    def test_shipping_bypasser_retries_preserve_pickup_permission_from_processing_mode(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(mock.patch.object(server, "STATE_DIR", directory))
+            execute = self._mock_workers(stack)["shipping_bypasser"]
+            for mode, state, allowed in (
+                ("custom", {"custom_list_url": LINK}, True),
+                ("custom", {"custom_order_ids": ["1234567", "2345678"]}, True),
+                ("rush", {}, False),
+            ):
+                with self.subTest(mode=mode, state=state):
+                    execute.reset_mock()
+                    result = server._run_crm_processing_retry_step("shipping_bypasser", mode, ["1234567"], processing_state=state)
+                    self.assertTrue(result["success"])
+                    execute.assert_called_once()
+                    self.assertEqual(execute.call_args.kwargs["order_id"], "1234567")
+                    self.assertIsNone(execute.call_args.kwargs["list_url"])
+                    self.assertEqual(execute.call_args.kwargs["allow_nj_only_pickup"], allowed)
 
     def test_start_passes_queued_link_snapshot_to_thread_without_overwriting_preferences(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
